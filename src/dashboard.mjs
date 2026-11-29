@@ -175,10 +175,11 @@ export function createDashboardStream({
      */
     connect(response, lastEventId) {
       // The server closes only when every response has ended. A dashboard that reconnects after close() has ended the
-      // streams, as a browser does at once, would otherwise hold the shutdown open for good.
+      // streams, as a browser does at once, would otherwise hold the shutdown open for good. The connection is cut, as
+      // when nothing listens: an answer with a status makes the browser give up on the stream, while a network failure
+      // makes it retry until the next process listens.
       if (closed) {
-        response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
-        response.end('Mu is shutting down');
+        response.destroy();
         return;
       }
       response.writeHead(200, {
