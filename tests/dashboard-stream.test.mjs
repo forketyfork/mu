@@ -8,7 +8,7 @@ import { createApp, ROOT } from '../src/server.mjs';
 import { Store } from '../src/store.mjs';
 import { createDashboardStream } from '../src/dashboard.mjs';
 import { applyChanges, conversationActivity } from '../public/model.js';
-import { freePort, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { freePort, listenLocal, shortTempDir, temporaryMuHome } from './isolation.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 
@@ -697,6 +697,25 @@ test('a dashboard that connects between two changes of one record in one turn st
   }
   assert.equal(late.events[0].data.agents[0].pending, 1, 'the snapshot holds the record between the changes');
   dashboard.close();
+});
+
+test('a dashboard that connects after the stream closed gets a network failure, so it retries and cannot hold the shutdown open', async (t) => {
+  const records = { agents: {}, tasks: {}, waiting: {}, activities: {}, conversations: {}, visuals: {} };
+  const { dashboard } = memoryStream(records);
+  dashboard.close();
+  const server = http.createServer((request, response) => dashboard.connect(response, undefined));
+  t.after(() => server.close());
+  const port = await listenLocal(server);
+  const outcome = await new Promise((resolve) => {
+    const request = http.get({ host: '127.0.0.1', port, path: '/api/events', agent: false });
+    request.on('response', (response) => {
+      response.resume();
+      resolve(`answered ${response.statusCode}`);
+    });
+    request.on('error', (error) => resolve(`failed ${/** @type {NodeJS.ErrnoException} */ (error).code}`));
+  });
+  assert.equal(outcome, 'failed ECONNRESET');
+  await new Promise((resolve) => server.close(resolve));
 });
 
 test('a change named after the stream closed reads no source', async () => {

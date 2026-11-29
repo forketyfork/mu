@@ -1,7 +1,7 @@
 // A check of HTML attachments in a real browser, for what JSDOM cannot show: the sandbox and the policy of the frame
 // that runs an agent's page, and how the dashboard sizes, enlarges and keeps that frame. It starts a throwaway Mu app
 // with a fake chat and drives headless Chrome over the DevTools protocol; `npm run test:browser` runs it, and so does
-// the pre-commit hook when a commit touches what it covers.
+// continuous integration on every pull request.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -496,6 +496,12 @@ test('the page of an HTML attachment can play sound after the user clicked Run',
   await until('the audio running', async () => (await inFrame(`window.audio.state`)) === 'running', 5000);
 });
 
+// The browser moves the keyboard from the frame to the dashboard in a step of its own, after a click there. A check
+// that types within that step sends the key to the page, which a user, who is slower than the browser, never does.
+async function keyboardLeaves(inFrame) {
+  await until('the keyboard to leave the page', async () => (await inFrame(`document.hasFocus()`)) === false);
+}
+
 test('the page of an HTML attachment gets the keys the user types right after clicking Run', async (t) => {
   const { browser, sessionId, evaluate, inFrame } = await runAttachment(t, AUDIO_PAGE);
   await typeKeys(browser, sessionId, 'go');
@@ -511,6 +517,7 @@ test('the page of an HTML attachment gets the keys the user types right after cl
   await until('the shield back over the page', () =>
     evaluate(`!document.querySelector('.message-attachment-shield').hidden`),
   );
+  await keyboardLeaves(inFrame);
   await typeKeys(browser, sessionId, 'x');
   await sleep(300);
   assert.equal(await inFrame(`window.keys`), 'go');
@@ -546,6 +553,7 @@ test('a page that rewrites itself does not keep the keyboard the user took back'
   await until('the shield back over the page', () =>
     evaluate(`!document.querySelector('.message-attachment-shield').hidden`),
   );
+  await keyboardLeaves(inFrame);
   // The page may rewrite itself for a while before it would use a key.
   await sleep(600);
   assert.equal(await evaluate(`document.querySelector('.message-attachment-shield').hidden`), false);

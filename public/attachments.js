@@ -133,6 +133,9 @@ export function createAttachments({ document, window, request }) {
     const shield = engaged && parts.get(engaged)?.shield;
     if (shield) shield.hidden = false;
     engaged = null;
+    // The poll runs when the dashboard's active element is no longer the frame, but the browser can still leave the
+    // keyboard with the page; the keys that the user types then reach the page behind its shield.
+    window.focus();
   }
 
   /**
