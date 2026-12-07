@@ -11,6 +11,7 @@ import { MODEL_REQUIRED_ADAPTERS, SANDBOXED_ADAPTERS, claudeLeadArgs, effortErro
 import { AgentSockets, Identity, bearer } from './identity.mjs';
 import { createTasks } from './tasks.mjs';
 import { createWaiting } from './waiting.mjs';
+import { createReminders, systemClock } from './reminders.mjs';
 import { answerText, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createVisuals } from './visuals.mjs';
@@ -106,6 +107,7 @@ export async function createApp({
   env = process.env,
   restartWaitMs = 15 * 60_000,
   reconnectDelayMs = 5000,
+  clock = systemClock,
 } = {}) {
   if (!home) throw new Error('createApp needs the initialized Mu home');
   const resolvedHome = resolve(home);
@@ -208,6 +210,7 @@ export async function createApp({
   const waiting = createWaiting({ store, tasks });
   leadPromptState.waiting = waiting;
   const activities = createActivities({ store, tasks });
+  const reminders = createReminders({ store, chat, clock });
   const visuals = createVisuals({
     store,
     runner,
@@ -286,6 +289,7 @@ export async function createApp({
     tasks: tasks.list(),
     waiting: waiting.list(),
     activities: activities.list(),
+    reminders: reminders.list(),
     conversations: store.conversations(),
     messages: store
       .conversations()
@@ -620,6 +624,8 @@ export async function createApp({
       conversations: { list: () => store.conversations(), get: (id) => store.conversation(id) },
       // A visual's record only; the viewer loads the content of the version it shows.
       visuals: { list: () => visuals.list(), get: (id) => visuals.find(id) },
+      // Only pending reminders; a delivered or cancelled one leaves the list.
+      reminders: { list: () => reminders.list(), get: (id) => reminders.find(id) },
     },
     lastMessageIds: () => store.lastMessageIds(),
     transport: () => ({ ...chat.state }),
@@ -1020,6 +1026,7 @@ export async function createApp({
       if (await tasks.handle({ request, response, pathname, body, send, actor })) return;
       if (await waiting.handle({ request, response, pathname, body, send, actor })) return;
       if (await activities.handle({ request, response, pathname, body, send, actor })) return;
+      if (await reminders.handle({ request, response, pathname, body, send, actor })) return;
       if (await visuals.handle({ request, response, pathname, body, send, actor })) return;
       const match = pathname.match(/^\/api\/agents\/([a-z][a-z0-9-]{0,23})(?:\/(stop|inbox|ack))?$/);
       if (match) {
@@ -1213,6 +1220,7 @@ export async function createApp({
     tasks,
     waiting,
     activities,
+    reminders,
     visuals,
     pricing,
     transcripts,
@@ -1230,6 +1238,8 @@ export async function createApp({
       await pricing.start();
       // Prices Codex sessions that are still unpriced, including those recorded before Mu priced Codex usage.
       runner.reprice({ fetchMissing: true });
+      // Started before the chat, so that reminders that fell due while Mu was down go out as soon as it connects.
+      void reminders.start();
       try {
         await chat.start();
       } catch (error) {
@@ -1296,6 +1306,7 @@ export async function createApp({
       return (closing ??= (async () => {
         stopEventLoopMonitor?.();
         stopEventLoopMonitor = null;
+        const remindersStopped = reminders.stop();
         // The rest of the shutdown still runs, so turns that were terminated are recorded as interrupted.
         let failure = null;
         try {
@@ -1311,6 +1322,7 @@ export async function createApp({
         while (runner.active.size) await new Promise((resolveWait) => setTimeout(resolveWait, 20));
         await runner.repricing;
         chat.close();
+        await remindersStopped;
         store.close();
         lock.release();
         if (failure) throw failure;

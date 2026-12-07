@@ -97,6 +97,16 @@ node "$MU_CLI" waiting remove --id wait-1a2b3c4d
 
 Link the card to its task with `--task-id`, unless the decision concerns no particular task; the link is the only place for the task's identity. A card is one plain sentence of words saying what waits and why: no PR number, task ID, link, or other identifier (Mu rejects `#123`, URLs and task IDs). A user's reply to a card arrives as `> Re: <card text>` followed by the answer. A turn that a user message starts in the direct chat lists the open cards: remove each card in the turn its decision arrives, without being asked.
 
+### Reminders
+
+When work must resume at a known time (a package old enough to publish, a window that opens, a check the user asked for at a given hour), set a reminder instead of keeping a turn open or relying on a later message. At that time Mu posts the text in the conversation and mentions the agent, which wakes it; a reminder missed while Mu was down arrives at the next start, marked late. Write the text as the instruction the agent needs then, and give the time with its offset or zone. Only you set and cancel reminders; a worker that must wait for a time asks you. Cancel a reminder once its reason is gone.
+
+```bash
+node "$MU_CLI" reminder create --at 2026-12-07T20:40+01:00 --conversation issue-42 --agent worker-one --text "The package is seven days old now; publish the update."
+node "$MU_CLI" reminder list
+node "$MU_CLI" reminder cancel --id rem-1a2b3c4d
+```
+
 ## Remember as you go
 
 Use your memory as part of the work, without waiting for a dream or a request. Your turn prompt carries its index; open a fact's file when its line applies. When a turn brings a durable fact, such as a preference, a correction, or something you had to look up twice, save or update it in that same turn, before you reply, as `memory.md` says. Never save it in your CLI's own memory.

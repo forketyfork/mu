@@ -126,6 +126,7 @@ export function createDashboardStream({
     activities: sources.activities.list(),
     conversations: sources.conversations.list(),
     visuals: sources.visuals.list(),
+    reminders: sources.reminders.list(),
     lastMessageIds: lastMessageIds(),
     transport: transport(),
     adapters,

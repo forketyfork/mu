@@ -654,7 +654,15 @@ export function mergeLatestPage(messages, conversationId, page, complete) {
 }
 
 // The record kinds of the dashboard stream that are lists of records with IDs.
-export const recordKinds = Object.freeze(['agents', 'tasks', 'waiting', 'activities', 'conversations', 'visuals']);
+export const recordKinds = Object.freeze([
+  'agents',
+  'tasks',
+  'waiting',
+  'activities',
+  'conversations',
+  'visuals',
+  'reminders',
+]);
 
 // Applies one batch of the dashboard stream: whole records keyed by ID, a null value for a removed record, new messages,
 // and the chat transport. Returns the new state and the kinds the batch touched; the input state is not modified.

@@ -387,7 +387,9 @@ export class Chat extends EventEmitter {
       clearTimeout(pending.timer);
       this.pending.delete(correlation);
       try {
-        pending.resolve(this.onMessage(correlation, pending.from, pending.text, pending.conversationId, pending.meta));
+        pending.resolve(
+          this.onMessage(pending.transportId, pending.from, pending.text, pending.conversationId, pending.meta),
+        );
       } catch (error) {
         pending.reject(error);
       }
@@ -425,12 +427,16 @@ export class Chat extends EventEmitter {
     });
     const parts = chunks(line.replace(/[\r\n]/g, '↵'));
     const id = randomUUID();
+    // The correlation tag is new for every attempt, so a late echo of an earlier one is ignored. The transport ID
+    // records the message; a sender that gives its own, as a reminder does, gets one message however often it sends.
+    const transportId = meta.transportId ?? id;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error('IRC did not confirm the complete message. Check the conversation before retrying.'));
       }, confirmationTimeout(parts.length));
       this.pending.set(id, {
+        transportId,
         from,
         text,
         conversationId: conversation.id,

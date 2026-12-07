@@ -620,16 +620,19 @@ function memoryStream(records) {
   const source = (kind) => ({
     list: () => {
       reads += 1;
-      return Object.values(records[kind]);
+      return Object.values(records[kind] ?? {});
     },
     get: (id) => {
       reads += 1;
-      return records[kind][id] ?? null;
+      return records[kind]?.[id] ?? null;
     },
   });
   const dashboard = createDashboardStream({
     sources: Object.fromEntries(
-      ['agents', 'tasks', 'waiting', 'activities', 'conversations', 'visuals'].map((kind) => [kind, source(kind)]),
+      ['agents', 'tasks', 'waiting', 'activities', 'conversations', 'visuals', 'reminders'].map((kind) => [
+        kind,
+        source(kind),
+      ]),
     ),
     lastMessageIds: () => ({}),
     transport: () => ({ connected: true }),

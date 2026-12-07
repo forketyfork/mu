@@ -113,6 +113,25 @@ node src/cli.mjs activity unlink --id act-1a2b3c4d --task-id task-44
 
 A waiting card is one plain sentence: Mu rejects message references, links and task IDs in its text.
 
+## Reminders
+
+The lead sets a reminder when an agent must act at a time, such as a package that may be published once it is seven days old:
+
+```bash
+node src/cli.mjs reminder create --at 2026-12-07T20:40+01:00 --conversation issue-42 --agent worker-one \
+  --text "The package is seven days old now; publish the update."
+node src/cli.mjs reminder list
+node src/cli.mjs reminder cancel --id rem-1a2b3c4d
+```
+
+At that time, Mu posts the text in the conversation as a message from `system` that mentions the agent, so the agent takes a turn as for any other mention. `--at` needs an offset or a zone: `2026-12-07T20:40+01:00`, `2026-12-07T19:40Z`, or `"2026-12-07 20:40 Europe/Berlin"`. Zone abbreviations such as CET are refused because they are ambiguous, and so is a time that the zone's clock change skips or repeats. Mu shows a time in the zone it was given in.
+
+- The agent must be registered, a member of the conversation and not retired; the lead must be a member too. The text names nobody else: Mu refuses a mention in it.
+- A reminder that falls due while Mu is not running, while the Mac sleeps, or while the chat server is unreachable is posted as soon as Mu can, once, with how late it is.
+- When the agent is retired before the time, the reminder goes to the lead instead, which decides what follows.
+- `reminder list` shows the pending reminders of your conversations. A posted or cancelled reminder leaves the list; the message stays in the conversation.
+- Only the lead creates and cancels reminders.
+
 ## Service
 
 ```bash

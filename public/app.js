@@ -503,6 +503,7 @@ function renderConversations() {
   );
   $('conversation-members').title = members.map((member) => member.textContent).join(' · ');
   $('invite-members').hidden = selected?.kind !== 'room';
+  renderReminders(selected);
   const prompt = selected
     ? `Message ${selected.kind === 'direct' ? '@' : '# '}${conversationName(selected)}${selected.kind === 'direct' ? ' privately' : ''}`
     : 'Choose a conversation';
@@ -512,6 +513,21 @@ function renderConversations() {
     'aria-label',
     selected ? `${conversationName(selected)} conversation` : 'Selected conversation',
   );
+}
+
+// The pending reminders of the open conversation, as one quiet note beside the message count; the title lists them.
+function renderReminders(conversation = state.conversations.find((item) => item.id === conversationId)) {
+  const pending = (state.reminders ?? []).filter((reminder) => reminder.conversationId === conversation?.id);
+  const note = $('conversation-reminders');
+  note.hidden = !pending.length;
+  if (!pending.length) {
+    note.textContent = '';
+    note.removeAttribute('title');
+    return;
+  }
+  note.textContent =
+    pending.length === 1 ? `Reminder ${pending[0].due}` : `${pending.length} reminders, next ${pending[0].due}`;
+  note.title = pending.map((reminder) => `${reminder.due} for ${reminder.agentId}: ${reminder.text}`).join('\n');
 }
 
 function renderConversationActivity(conversation) {
@@ -2178,6 +2194,7 @@ const allKinds = new Set([
   'activities',
   'conversations',
   'visuals',
+  'reminders',
   'messages',
   'transport',
 ]);
@@ -2201,6 +2218,7 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   if (has('agents', 'tasks')) renderAgents();
   if (has('agents', 'tasks')) renderStatusMotion(changes);
   if (has('agents', 'tasks', 'conversations', 'messages')) renderConversations();
+  else if (has('reminders')) renderReminders();
   if (has('agents', 'tasks', 'conversations', 'messages', 'visuals')) renderMessages(changes.messages);
   if (has('agents', 'tasks', 'visuals')) renderBrag();
   if (has('agents', 'tasks', 'visuals')) visualsView.update();
@@ -2237,6 +2255,7 @@ function applySnapshot(snapshot) {
     activities: snapshot.activities,
     conversations: snapshot.conversations,
     visuals: snapshot.visuals,
+    reminders: snapshot.reminders,
     transport: snapshot.transport,
     adapters: snapshot.adapters,
     lastMessageIds: snapshot.lastMessageIds,

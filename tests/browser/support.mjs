@@ -42,7 +42,7 @@ export class FakeChat extends EventEmitter {
   close() {}
   async syncConversation() {}
   async send(from, text, conversationId, meta = {}) {
-    return this.options.onMessage(crypto.randomUUID(), from, text, conversationId, meta);
+    return this.options.onMessage(meta.transportId ?? crypto.randomUUID(), from, text, conversationId, meta);
   }
 }
 

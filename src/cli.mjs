@@ -36,6 +36,12 @@ Usage: node src/cli.mjs COMMAND [options]
   waiting add     --text TEXT [--task-id ID]  (lead; one plain sentence about a decision that blocks a task, no PR or task IDs)
   waiting list
   waiting remove  --id CARD_ID  (lead; once the decision is made)
+  reminder create --at TIME --conversation ID --agent ID --text TEXT
+                  (lead; at TIME Mu posts TEXT in the conversation, mentioning the agent, which wakes it. TIME has an
+                   offset or zone: 2026-12-07T20:40+01:00, 2026-12-07T19:40Z or "2026-12-07 20:40 Europe/Berlin".
+                   A reminder due while Mu was not running is posted at its next start, with how late it is)
+  reminder list   (pending reminders of your conversations)
+  reminder cancel --id ID  (lead)
   activity add    --text TEXT [--lane focus|control] [--task-ids IDS]  (lead; focus: waits on the user, control: waits on others)
   activity list   [--include-checked]
   activity edit   --id ID [--text TEXT] [--lane focus|control] [--position N]  (lead; position 1 is the top of the lane)
@@ -121,6 +127,9 @@ const commandOptions = {
   'waiting:add': ['text', 'task-id', 'from'],
   'waiting:list': [],
   'waiting:remove': ['id', 'from'],
+  'reminder:create': ['at', 'conversation', 'room', 'agent', 'text', 'from'],
+  'reminder:list': [],
+  'reminder:cancel': ['id', 'from'],
   'activity:add': ['text', 'lane', 'task-ids', 'from'],
   'activity:list': ['include-checked'],
   'activity:edit': ['id', 'text', 'lane', 'position', 'from'],
@@ -415,7 +424,7 @@ export async function main(
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     return help;
   }
-  if (['room', 'task', 'waiting', 'activity', 'visual'].includes(command)) {
+  if (['room', 'task', 'waiting', 'reminder', 'activity', 'visual'].includes(command)) {
     const [action, ...rest] = args;
     if (!action || action === '--help' || action === '-h') return help;
     command = `${command}:${action}`;
@@ -626,6 +635,24 @@ export async function main(
       return request(url, '/api/waiting');
     case 'waiting:remove':
       return request(url, `/api/waiting/${encodeURIComponent(required(values.id, '--id'))}`, {
+        method: 'DELETE',
+        body: { from: values.from ?? env.MU_AGENT_ID ?? 'user' },
+      });
+    case 'reminder:create':
+      return request(url, '/api/reminders', {
+        method: 'POST',
+        body: {
+          at: required(values.at, '--at'),
+          conversationId: required(selectedConversation, '--conversation'),
+          agentId: required(values.agent, '--agent'),
+          text: required(values.text, '--text'),
+          from: values.from ?? env.MU_AGENT_ID ?? 'user',
+        },
+      });
+    case 'reminder:list':
+      return request(url, '/api/reminders');
+    case 'reminder:cancel':
+      return request(url, `/api/reminders/${encodeURIComponent(required(values.id, '--id'))}`, {
         method: 'DELETE',
         body: { from: values.from ?? env.MU_AGENT_ID ?? 'user' },
       });

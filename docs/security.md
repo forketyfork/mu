@@ -22,6 +22,7 @@ The service identifies every caller by its credential, never by a `--from` optio
 | Verify a task | yes | no | no |
 | Retire a verified task's workers | no | yes | no |
 | Add and remove "Waiting for you" cards | no | yes | no |
+| Set and cancel reminders | no | yes | no |
 | Change focus-list cards | yes | yes | no |
 | Read conversations, rooms and tasks | all | its conversations | its conversations |
 | Write a visual, and change one it wrote | as a manual agent | yes | yes |
