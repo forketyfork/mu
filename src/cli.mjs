@@ -41,8 +41,8 @@ Usage: node src/cli.mjs COMMAND [options]
                    offset or zone: 2026-12-07T20:40+01:00, 2026-12-07T19:40Z or "2026-12-07 20:40 Europe/Berlin".
                    A reminder due while Mu was not running is posted at its next start, with how late it is)
   reminder list   (pending reminders of your conversations)
-  reminder update --id ID [--at TIME] [--agent ID] [--text TEXT]  (lead; a pending reminder, checked as at create)
-  reminder cancel --id ID  (lead)
+  reminder update --id ID [--at TIME] [--agent ID] [--text TEXT]  (lead or user; a pending reminder, checked as at create)
+  reminder cancel --id ID  (lead or user)
   activity add    --text TEXT [--lane focus|control] [--task-ids IDS]  (lead; focus: waits on the user, control: waits on others)
   activity list   [--include-checked]
   activity edit   --id ID [--text TEXT] [--lane focus|control] [--position N]  (lead; position 1 is the top of the lane)

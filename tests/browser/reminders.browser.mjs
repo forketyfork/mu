@@ -176,6 +176,11 @@ test('reminders show in the header dropdown and the overview list, where they ar
     true,
     'Escape answers the question first, and does not close the dropdown behind it',
   );
+  assert.equal(
+    await evaluate('document.activeElement.dataset.action'),
+    'remove',
+    'the focus returns to the Remove button, inside the dropdown',
+  );
   assert.deepEqual(pending().length, 2, 'keeping removes nothing');
   await click(secondRemove);
   await click(`#conversation-reminder-rows [data-reminder="${second.id}"] [data-confirm="remove"]`);

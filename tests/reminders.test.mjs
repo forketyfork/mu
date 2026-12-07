@@ -467,7 +467,8 @@ const pendingReminder = (id, due, agentId = 'lead', conversationId = 'room-a') =
   dueAt: '2026-12-07T19:40:00.000Z',
   zone: '+01:00',
   due,
-  at: due,
+  // What the service returns: the time in the form that `create` accepts.
+  at: due.replace(/ \(UTC[^)]*\)$/, ''),
   conversationId,
   agentId,
   text: `Check ${id}`,
@@ -644,7 +645,7 @@ test('a reminder is edited in the overview: only changed fields are sent, errors
   const row = () => ui.$('#reminder-list [data-reminder="rem-00000002"]');
   row().querySelector('[data-action="edit"]').click();
   const form = () => row().querySelector('form');
-  assert.equal(form().elements.at.value, '2026-12-08 09:00 Europe/Berlin (UTC+01:00)');
+  assert.equal(form().elements.at.value, '2026-12-08 09:00 Europe/Berlin');
   assert.deepEqual(
     [...form().elements.agentId.options].map((option) => option.value),
     ['lead', 'worker', 'gone'].filter((id) => id !== 'gone'),
@@ -696,6 +697,11 @@ test('a form being filled in survives unrelated updates, and Escape or Cancel di
     .querySelector('form')
     .dispatchEvent(new ui.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(row().querySelector('form'), null);
+  assert.equal(
+    ui.window.document.activeElement,
+    row().querySelector('[data-action="edit"]'),
+    'the focus returns to the Edit button',
+  );
   assert.equal(row().querySelector('.reminder-text').textContent, 'Check rem-00000002', 'nothing was saved');
   row().querySelector('[data-action="edit"]').click();
   row().querySelector('form').requestSubmit();
@@ -703,11 +709,49 @@ test('a form being filled in survives unrelated updates, and Escape or Cancel di
   assert.deepEqual(calls, [], 'saving without a change asks nothing of the service');
   assert.equal(row().querySelector('form'), null);
 
+  // Changed elsewhere while it is edited: the form says so and keeps what the user typed.
   row().querySelector('[data-action="edit"]').click();
+  row().querySelector('form').elements.text.value = 'my wording';
+  const lead = { ...pendingReminder('rem-00000002', '2026-12-08 11:00 +01:00', 'lead'), text: "The lead's wording" };
+  ui.update({
+    ...reminderState(),
+    reminders: reminderState().reminders.map((item) => (item.id === lead.id ? lead : item)),
+  });
+  await ui.settle();
+  assert.match(
+    row().querySelector('.reminder-stale').textContent,
+    /Changed elsewhere .* now 2026-12-08 11:00 \+01:00, for @lead: The lead's wording/,
+  );
+  assert.equal(row().querySelector('.reminder-stale').hidden, false);
+  assert.equal(row().querySelector('form').elements.text.value, 'my wording');
+
+  // Posted or cancelled while it is edited: the user is told, with what they typed.
+  row().querySelector('form').elements.at.value = '2026-12-09 10:00 Europe/Berlin';
   ui.update({ ...reminderState(), reminders: reminderState().reminders.filter((item) => item.id !== 'rem-00000002') });
   await ui.settle();
-  assert.equal(row(), null, 'a reminder posted while it is edited leaves the list');
+  assert.equal(row(), null, 'the reminder left the list');
   assert.equal(ui.window.document.querySelector('.reminder-form'), null);
+  assert.equal(ui.$('#reminders-notice').hidden, false);
+  assert.match(
+    ui.$('#reminders-notice').textContent,
+    /The reminder for 2026-12-08 09:00 Europe\/Berlin \(UTC\+01:00\) was posted or cancelled before your change was saved/,
+  );
+  assert.equal(
+    ui.$('#reminders-notice .reminder-notice-draft').textContent,
+    'Time: 2026-12-09 10:00 Europe/Berlin\nText: my wording',
+  );
+  ui.$('#reminders-notice .text-button').click();
+  assert.equal(ui.$('#reminders-notice').hidden, true);
+
+  // The notice stays visible when it was the last reminder.
+  ui.update({ ...reminderState(), reminders: [reminderState().reminders[0]] });
+  await ui.settle();
+  ui.$('#reminder-list [data-action="edit"]').click();
+  ui.update({ ...reminderState(), reminders: [] });
+  await ui.settle();
+  assert.equal(ui.$('#reminders-section').hidden, false, 'the section stays for the notice');
+  assert.equal(ui.$('#reminder-list').children.length, 0);
+  assert.match(ui.$('#reminders-notice').textContent, /posted or cancelled/);
   assert.deepEqual(ui.consoleErrors, []);
 });
 
@@ -858,7 +902,16 @@ test('an edit cannot race a post: one in flight is refused, one queued behind it
   assert.ok(clock.timers.size > 0, 'a timer waits for the postponed one');
 });
 
-test('moving a reminder re-arms the timer for its new time', async (t) => {
+test('moving a reminder earlier re-arms the timer for its new time', async (t) => {
+  const { app, lead, user, clock } = await team(t);
+  const created = await remind(lead, utc(START + 30 * MINUTE));
+  const moved = await user('PATCH', `/api/reminders/${created.body.id}`, { at: utc(START + 30_000) });
+  assert.equal(moved.status, 200);
+  await clock.advance(30_000, app.reminders);
+  assert.equal(reminderMessages(app).length, 1, 'posted at its new, earlier time');
+});
+
+test('moving a reminder later posts it at its new time only', async (t) => {
   const { app, lead, user, clock } = await team(t);
   const created = await remind(lead, utc(START + 10 * MINUTE));
   const moved = await user('PATCH', `/api/reminders/${created.body.id}`, { at: utc(START + 30 * MINUTE) });

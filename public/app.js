@@ -522,6 +522,10 @@ let reminderEditing = null;
 let reminderConfirming = null;
 let reminderSignature = '';
 let reminderPickerId = 0;
+// What the user is told when the reminder they were editing was posted or cancelled first, with what they had typed.
+let reminderNotice = null;
+// The reminder each open form was made from, to tell when it was changed elsewhere meanwhile.
+const reminderBases = new WeakMap();
 const reminderErrors = new Map();
 
 const reminderPath = (reminder) => `/api/reminders/${encodeURIComponent(reminder.id)}`;
@@ -532,6 +536,35 @@ function applyReminder(reminder, removed = false) {
   state = { ...state, reminders: removed ? others : others.concat(reminder).sort(compareReminders) };
 }
 const compareReminders = (a, b) => a.dueAt.localeCompare(b.dueAt) || a.createdAt.localeCompare(b.createdAt);
+
+// Rebuilding the rows drops the focus; it goes back to the control that the user was working with.
+const focusReminderControl = (list, id, action) =>
+  list?.querySelector(`[data-reminder="${id}"] [data-action="${action}"]`)?.focus();
+
+// The notice and the typed values when the edited reminder is gone, and when it was changed elsewhere.
+function lostEditNotice(form) {
+  const base = form && reminderBases.get(form);
+  if (!base) return { text: 'The reminder you were editing was posted or cancelled before your change was saved.' };
+  const typed = [
+    ['Time', form.elements.at.value.trim(), base.at],
+    ['Agent', form.elements.agentId.value, base.agentId],
+    ['Text', form.elements.text.value.trim(), base.text],
+  ].filter(([, value, was]) => value !== was);
+  return {
+    text: `The reminder for ${base.due} was posted or cancelled before your change was saved.`,
+    draft: typed.map(([name, value]) => `${name}: ${value}`).join('\n'),
+  };
+}
+
+function markReminderStale(form, current) {
+  const base = reminderBases.get(form);
+  const notice = form.querySelector('.reminder-stale');
+  const changed = ['at', 'agentId', 'text'].some((key) => base[key] !== current[key]);
+  notice.hidden = !changed;
+  notice.textContent = changed
+    ? `Changed elsewhere while you edit: now ${current.due}, for @${current.agentId}: ${current.text} Fields you change here replace it; the others keep the new value.`
+    : '';
+}
 
 async function removeReminder(reminder) {
   reminderConfirming = null;
@@ -554,8 +587,10 @@ function reminderConfirmation(reminder) {
   remove.dataset.confirm = 'remove';
   for (const button of [keep, remove]) button.type = 'button';
   keep.addEventListener('click', () => {
+    const list = keep.closest('.reminder-rows');
     reminderConfirming = null;
     renderReminders();
+    focusReminderControl(list, reminder.id, 'remove');
   });
   remove.addEventListener('click', () => void removeReminder(reminder));
   box.addEventListener('keydown', (event) => {
@@ -579,6 +614,7 @@ function reminderAgents(reminder) {
 function reminderEditor(reminder) {
   const form = node('form', 'reminder-form');
   form.dataset.reminderForm = reminder.id;
+  reminderBases.set(form, reminder);
   const field = (label, control) => {
     const wrapper = node('label', 'reminder-field');
     wrapper.append(node('span', 'reminder-field-label', label), control);
@@ -610,6 +646,9 @@ function reminderEditor(reminder) {
   const error = node('p', 'reminder-error');
   error.setAttribute('role', 'alert');
   error.hidden = true;
+  const stale = node('p', 'reminder-hint reminder-stale');
+  stale.setAttribute('role', 'status');
+  stale.hidden = true;
   const cancel = node('button', 'text-button', 'Cancel');
   cancel.type = 'button';
   const save = node('button', 'text-button reminder-save', 'Save');
@@ -617,6 +656,7 @@ function reminderEditor(reminder) {
   const close = () => {
     reminderEditing = null;
     renderReminders();
+    focusReminderControl($('reminder-list'), reminder.id, 'edit');
   };
   cancel.addEventListener('click', close);
   form.addEventListener('keydown', (event) => {
@@ -636,6 +676,7 @@ function reminderEditor(reminder) {
       applyReminder(await request(reminderPath(reminder), { method: 'PATCH', body: JSON.stringify(changes) }));
       reminderEditing = null;
       renderReminders();
+      focusReminderControl($('reminder-list'), reminder.id, 'edit');
     } catch (failure) {
       error.textContent = failure.message;
       error.hidden = false;
@@ -649,7 +690,7 @@ function reminderEditor(reminder) {
   );
   const actions = node('div', 'reminder-actions');
   actions.append(cancel, save);
-  form.append(field('Time', time), hint, agentField, field('Text', text), error, actions);
+  form.append(field('Time', time), hint, agentField, field('Text', text), stale, error, actions);
   return form;
 }
 
@@ -728,14 +769,35 @@ $('conversation-reminder-list').addEventListener('toggle', (event) =>
   $('conversation-reminders').setAttribute('aria-expanded', String(event.newState === 'open')),
 );
 
+function renderReminderNotice() {
+  const box = $('reminders-notice');
+  box.hidden = !reminderNotice;
+  if (!reminderNotice) return box.replaceChildren();
+  const dismiss = node('button', 'text-button', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.addEventListener('click', () => {
+    reminderNotice = null;
+    renderReminders();
+  });
+  box.replaceChildren(
+    node('p', '', reminderNotice.text),
+    ...(reminderNotice.draft ? [node('p', 'reminder-notice-draft', reminderNotice.draft)] : []),
+    dismiss,
+  );
+}
+
 function renderReminders(conversation = state.conversations.find((item) => item.id === conversationId)) {
   const all = state.reminders ?? [];
   const here = all.filter((reminder) => reminder.conversationId === conversation?.id);
-  if (reminderEditing && !all.some((reminder) => reminder.id === reminderEditing)) reminderEditing = null;
+  const editingForm = $('reminder-list').querySelector('.reminder-row.editing form');
+  if (reminderEditing && !all.some((reminder) => reminder.id === reminderEditing)) {
+    reminderNotice = lostEditNotice(editingForm);
+    reminderEditing = null;
+  }
   if (reminderConfirming && !all.some((reminder) => reminder.id === reminderConfirming)) reminderConfirming = null;
   const note = $('conversation-reminders');
   note.hidden = !here.length;
-  $('reminders-section').hidden = !all.length;
+  $('reminders-section').hidden = !all.length && !reminderNotice;
   $('reminders-count').textContent = all.length;
   // The rows are built again only when something they show changed, so that a hovered or focused control, or a form
   // being filled in, is not replaced by a state update that does not concern reminders.
@@ -745,6 +807,7 @@ function renderReminders(conversation = state.conversations.find((item) => item.
     conversation?.members,
     reminderEditing,
     reminderConfirming,
+    reminderNotice,
     [...reminderErrors],
     state.agents.map((agent) => [agent.id, agent.status]),
     state.conversations.map((item) => [item.id, item.name]),
@@ -758,16 +821,18 @@ function renderReminders(conversation = state.conversations.find((item) => item.
     note.textContent = here.length === 1 ? `Reminder ${here[0].due}` : `${here.length} reminders, next ${here[0].due}`;
   }
   const editing = $('reminder-list').querySelector('.reminder-row.editing');
+  renderReminderNotice();
   $('conversation-reminder-rows').replaceChildren(
     ...here.map((reminder) => reminderRow(reminder, { editable: false })),
   );
   // A form being filled in stays as it is while the rest of the list changes.
   $('reminder-list').replaceChildren(
-    ...all.map((reminder) =>
-      editing && editing.dataset.reminder === reminder.id && reminderEditing === reminder.id
-        ? editing
-        : reminderRow(reminder, { editable: true }),
-    ),
+    ...all.map((reminder) => {
+      if (!editing || editing.dataset.reminder !== reminder.id || reminderEditing !== reminder.id)
+        return reminderRow(reminder, { editable: true });
+      markReminderStale(editing.querySelector('form'), reminder);
+      return editing;
+    }),
   );
 }
 
