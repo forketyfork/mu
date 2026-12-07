@@ -266,7 +266,7 @@ test('native sessions, assignment context and reply recipients are scoped to eac
   assert.doesNotMatch(calls[1].prompt, /PRIVATE_COMMON_ASSIGNMENT/);
   assert.doesNotMatch(calls[2].prompt, /PRIVATE_COMMON_ASSIGNMENT/);
   assert.match(sent[1].text, /^@user\b/);
-  assert.match(sent[2].text, /^@lead\b/);
+  assert.match(sent[2].text, /^@user\b/);
   assert.deepEqual(
     sent.map((message) => message.conversationId),
     ['common', 'dm-worker', 'task-room', 'dm-worker', 'common'],
@@ -355,6 +355,21 @@ test('a final reply without a mention reaches the agent that started the turn', 
   const sent = await routedReplies(t, { from: 'peer', reply: 'Done, no mention here.' });
   assert.equal(sent[0].text, '@peer\n\nDone, no mention here.');
   assert.equal(sent[0].meta.autoRouted, true);
+});
+
+test('a final reply to a request from the user in a room reaches the user, not the lead', async (t) => {
+  const sent = await routedReplies(t, { from: 'user', reply: 'The stubs come from generate:contract.' });
+  assert.equal(sent[0].text, '@user\n\nThe stubs come from generate:contract.');
+  assert.equal(sent[0].meta.autoRouted, true);
+  const stored = sent.store.addMessage('report', 'worker', sent[0].text, 'task-room', sent[0].meta);
+  assert.ok(!sent.store.inbox('lead').some((item) => item.id === stored.id));
+});
+
+test('a final reply to a system message, such as a reminder, reaches the lead, or the user for the lead', async (t) => {
+  const worker = await routedReplies(t, { from: 'system', reply: 'Published.' });
+  assert.equal(worker[0].text, '@lead\n\nPublished.');
+  const lead = await routedReplies(t, { from: 'system', reply: 'Restart confirmed.', agentId: 'lead' });
+  assert.equal(lead[0].text, '@user\n\nRestart confirmed.');
 });
 
 test('mentions in code spans, scoped package names and emails address nobody, so the reply reaches the requester', async (t) => {

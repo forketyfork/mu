@@ -529,13 +529,14 @@ test('a burst reply keeps the single-message routing rules for each message it a
     ]),
     '@lead\n\nNoted.',
   );
-  // The user's request falls back to the lead, which the lead's own message names once.
+  // Messages from several senders each get the answer, in the order of their first message, each named once.
   assert.equal(
     await turn('Done.', [
       ['user', '@worker do it'],
       ['lead', '@worker and this'],
+      ['user', '@worker and that'],
     ]),
-    '@lead\n\nDone.',
+    '@user @lead\n\nDone.',
   );
 });
 

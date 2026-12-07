@@ -79,7 +79,7 @@ async function streamTurn(t, adapter, spec, agent = {}) {
   return { store, sent, signals, worker: store.agent('worker') };
 }
 
-const reply = '@lead Implemented, with tests.';
+const reply = '@user Implemented, with tests.';
 
 test('a Claude turn whose tool results pass 4 MiB delivers its final reply and usage', async (t) => {
   const session = 'claude-long';
@@ -335,7 +335,7 @@ test('a final event without a trailing newline, written in two pieces, is read a
 });
 
 test('a multibyte character split across two writes reaches the reply intact', async (t) => {
-  const text = '@lead Готово 🙂, all checks pass.';
+  const text = '@user Готово 🙂, all checks pass.';
   const line = Buffer.from(
     JSON.stringify({
       type: 'result',

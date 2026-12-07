@@ -483,10 +483,10 @@ export class Runner {
       ownMessageIds: (agent.leadDirectChatOwnMessageIds || []).filter((id) => id > highWater),
     };
   }
-  // Returns the agent that an unaddressed final reply must reach, or null when the reply already addresses someone.
-  // The requester is the agent whose message started the turn; a turn that covers several messages asks once per message. A reply that mentions no other member or `@all` goes to it; a reply that does is the agent's
-  // own routing choice, such as a reviewer sending findings to the implementer instead of the lead whose message started its turn. A request from the user keeps
-  // the fallback, which sends a worker's report to the lead. A reply to a message that was itself routed automatically goes to the fallback recipient instead,
+  // Returns the member that an unaddressed final reply must reach, or null when the reply already addresses someone.
+  // The requester is the agent or user whose message started the turn; a turn that covers several messages asks once per message. A reply that mentions no other member or `@all` goes to it; a reply that does is the agent's
+  // own routing choice, such as a reviewer sending findings to the implementer instead of the lead whose message started its turn. A system message, such as a reminder,
+  // has no one to answer, so its reply takes the fallback: the lead for a worker, the user for the lead. A reply to a message that was itself routed automatically goes to the fallback recipient instead,
   // so two agents cannot answer each other indefinitely. A stopped agent never runs a turn, so a mention of one addresses nobody, and a stopped requester or lead is skipped for the next live recipient; otherwise the report is lost.
   routeReply(agent, message, conversation, reply) {
     const mentioned = mentions(reply).filter((id) => this.store.agent(id)?.status !== 'stopped');
@@ -498,7 +498,7 @@ export class Runner {
     const requesterStopped = this.store.agent(requester)?.status === 'stopped';
     const requesterIsMember =
       requester !== agent.id &&
-      Boolean(this.store.agent(requester)) &&
+      (requester === 'user' || Boolean(this.store.agent(requester))) &&
       !requesterStopped &&
       conversation.members.includes(requester);
     const addressesMember = mentioned.some(
