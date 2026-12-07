@@ -65,17 +65,17 @@ const zoneOffsetMinutes = (ms, zone) => {
     (Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute, f.second) - Math.floor(ms / 1000) * 1000) / 60_000,
   );
 };
-const validZone = (zone) => {
+// The zone's own spelling, such as Europe/Berlin for europe/berlin, or null for a name that is no zone.
+const canonicalZone = (zone) => {
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone });
-    return true;
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return null;
   }
 };
 
 const TIME =
-  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\s*(Z|[+-]\d{2}:?\d{2})|\s+(UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+))$/;
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:\s*(Z|[+-]\d{2}:?\d{2})|\s+(UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+))$/;
 const TIME_HELP =
   'Give the time as YYYY-MM-DDTHH:MM with an offset or Z (2026-12-07T20:40+01:00) or with an IANA zone (2026-12-07 20:40 Europe/Berlin)';
 
@@ -85,10 +85,11 @@ export function parseTime(value) {
   if (typeof value !== 'string') throw bad(`at must be a string. ${TIME_HELP}`);
   const match = TIME.exec(value.trim());
   if (!match) throw bad(`Cannot read the time ${JSON.stringify(value)}. ${TIME_HELP}`);
-  const [, year, month, day, hour, minute, second = '0', offset, named] = match;
+  const [, year, month, day, hour, minute, second = '0', fraction = '', offset, named] = match;
+  const milliseconds = Number(fraction.padEnd(3, '0'));
   const fields = [year, month, day, hour, minute, second].map(Number);
   const [y, mo, d, h, mi, s] = fields;
-  const local = Date.UTC(y, mo - 1, d, h, mi, s);
+  const local = Date.UTC(y, mo - 1, d, h, mi, s, milliseconds);
   const check = new Date(local);
   if (
     mo < 1 ||
@@ -109,21 +110,22 @@ export function parseTime(value) {
     return { dueAt: new Date(local - total * 60_000).toISOString(), zone: offsetText(total) };
   }
   if (named === 'UTC') return { dueAt: new Date(local).toISOString(), zone: 'UTC' };
-  if (!validZone(named)) throw bad(`Unknown time zone ${named}. ${TIME_HELP}`);
+  const zone = canonicalZone(named);
+  if (!zone) throw bad(`Unknown time zone ${named}. ${TIME_HELP}`);
   // The zone's offset a day either side covers both offsets of a change; a wall-clock time can map to none of them
   // (skipped by a change to summer time) or to both (repeated by the change back).
   const candidates = [
     ...new Set(
-      [local - 86_400_000, local + 86_400_000].map((probe) => local - zoneOffsetMinutes(probe, named) * 60_000),
+      [local - 86_400_000, local + 86_400_000].map((probe) => local - zoneOffsetMinutes(probe, zone) * 60_000),
     ),
   ].filter((candidate) => {
-    const f = zoneFields(candidate, named);
+    const f = zoneFields(candidate, zone);
     return [f.year, f.month, f.day, f.hour, f.minute, f.second].every((field, index) => field === fields[index]);
   });
-  if (!candidates.length) throw bad(`${value.trim()} does not exist: the clocks of ${named} skip it`);
+  if (!candidates.length) throw bad(`${value.trim()} does not exist: the clocks of ${zone} skip it`);
   if (candidates.length > 1)
-    throw bad(`${value.trim()} happens twice in ${named}, when its clocks go back; give the UTC offset instead`);
-  return { dueAt: new Date(candidates[0]).toISOString(), zone: named };
+    throw bad(`${value.trim()} happens twice in ${zone}, when its clocks go back; give the UTC offset instead`);
+  return { dueAt: new Date(candidates[0]).toISOString(), zone: zone === 'Etc/UTC' ? 'UTC' : zone };
 }
 
 // The time in the zone it was given in, with that zone: "2026-12-07 20:40 +01:00", "2026-12-07 20:40 Europe/Berlin
@@ -203,10 +205,14 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
     if (stopped) return;
-    const next = pending()[0];
-    if (!next) return;
-    const wait = Date.parse(next.dueAt) - clock.now();
-    const delay = wait <= 0 && failed.has(next.id) ? RECHECK_MS : Math.min(Math.max(wait, 0), RECHECK_MS);
+    const now = clock.now();
+    // Every pending reminder counts: one that waits for its retry must not hold back one due sooner.
+    const delays = pending().map((reminder) => {
+      const wait = Date.parse(reminder.dueAt) - now;
+      return wait <= 0 && failed.has(reminder.id) ? RECHECK_MS : Math.min(Math.max(wait, 0), RECHECK_MS);
+    });
+    if (!delays.length) return;
+    const delay = Math.min(...delays);
     timer = clock.setTimeout(() => {
       timer = null;
       void deliverDue();

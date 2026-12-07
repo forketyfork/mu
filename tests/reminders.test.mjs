@@ -366,6 +366,13 @@ test('times need an offset or a zone and show in the zone they were given in', (
     dueAt: '2026-07-07T18:40:00.000Z',
     zone: 'Europe/Berlin',
   });
+  assert.deepEqual(parseTime('2026-12-07T19:40:00.250Z'), { dueAt: '2026-12-07T19:40:00.250Z', zone: 'UTC' });
+  assert.deepEqual(parseTime(new Date(START).toISOString()), { dueAt: new Date(START).toISOString(), zone: 'UTC' });
+  assert.deepEqual(parseTime('2026-12-07 20:40 europe/berlin'), {
+    dueAt: '2026-12-07T19:40:00.000Z',
+    zone: 'Europe/Berlin',
+  });
+  assert.deepEqual(parseTime('2026-12-07 19:40 Etc/UTC'), { dueAt: '2026-12-07T19:40:00.000Z', zone: 'UTC' });
   assert.throws(() => parseTime('2026-03-29 02:30 Europe/Berlin'), /does not exist/);
   assert.throws(() => parseTime('2026-10-25 02:30 Europe/Berlin'), /happens twice/);
   assert.throws(() => parseTime('2026-12-07T20:40'), /offset or Z/);
@@ -487,4 +494,48 @@ test('the open conversation shows its pending reminders in one note beside the m
   await ui.settle();
   assert.equal(note.hidden, true, 'a delivered or cancelled reminder leaves the note');
   assert.deepEqual(ui.consoleErrors, []);
+});
+
+test('a cancel cannot race a post: one in flight is refused, one queued behind it is never posted', async (t) => {
+  const releases = [];
+  const { app, lead, clock } = await team(t, {
+    send: (record) => new Promise((resolve) => releases.push(() => resolve(record()))),
+  });
+  const first = await remind(lead, utc(START + MINUTE), { text: 'first' });
+  const second = await remind(lead, utc(START + MINUTE), { text: 'second' });
+  await clock.advance(MINUTE, { settled: () => new Promise((resolve) => setImmediate(resolve)) });
+  assert.equal(releases.length, 1, 'the first post waits for its confirmation');
+  assert.equal((await lead('DELETE', `/api/reminders/${first.body.id}`, {})).status, 409, 'in flight');
+  assert.equal((await lead('DELETE', `/api/reminders/${second.body.id}`, {})).status, 200, 'queued behind it');
+  for (let round = 0; round < 3; round += 1) {
+    for (const release of releases.splice(0)) release();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await app.reminders.settled();
+  assert.deepEqual(
+    reminderMessages(app).map((message) => message.text.split('\n')[0]),
+    ['@worker first'],
+  );
+});
+
+test('a reminder that keeps failing does not delay the next one', async (t) => {
+  const { app, lead, clock } = await team(t, {
+    send: async (record, { text }) => {
+      if (text.includes('ALPHA')) throw new Error('channel sync failed');
+      return record();
+    },
+  });
+  await remind(lead, utc(START + MINUTE), { text: 'ALPHA' });
+  await remind(lead, utc(START + MINUTE + 10_000), { text: 'BETA' });
+  await clock.advance(MINUTE + 10_000, app.reminders);
+  assert.deepEqual(
+    reminderMessages(app).map((message) => message.text.split('\n')[0]),
+    ['@worker BETA'],
+    'BETA goes out at its time',
+  );
+  // One created while the failing one waits for its retry is not held back either.
+  await remind(lead, utc(START + MINUTE + 20_000), { text: 'GAMMA' });
+  await clock.advance(10_000, app.reminders);
+  assert.equal(reminderMessages(app).length, 2);
+  assert.doesNotMatch(reminderMessages(app)[1].text, /late/);
 });
