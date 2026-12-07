@@ -73,7 +73,7 @@ class FakeChat extends EventEmitter {
   async send(from, text, conversationId, meta = {}) {
     const record = () =>
       this.options.onMessage(meta.transportId ?? crypto.randomUUID(), from, text, conversationId, meta);
-    return this.override ? this.override(record, { from, text, conversationId }) : record();
+    return this.override ? this.override(record, { from, text, conversationId, chat: this }) : record();
   }
 }
 
@@ -499,7 +499,12 @@ test('the open conversation shows its pending reminders in one note beside the m
 test('a cancel cannot race a post: one in flight is refused, one queued behind it is never posted', async (t) => {
   const releases = [];
   const { app, lead, clock } = await team(t, {
-    send: (record) => new Promise((resolve) => releases.push(() => resolve(record()))),
+    // A post that the test never releases fails when the app closes, so a regression fails the test instead of hanging it.
+    send: (record, { chat }) =>
+      new Promise((resolve, reject) => {
+        chat.cut.add(reject);
+        releases.push(() => resolve(record()));
+      }),
   });
   const first = await remind(lead, utc(START + MINUTE), { text: 'first' });
   const second = await remind(lead, utc(START + MINUTE), { text: 'second' });
