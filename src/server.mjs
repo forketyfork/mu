@@ -40,8 +40,11 @@ import {
   codeSnapshot,
   codeState,
   launchdJob,
+  nodeReplacedError,
   readRestartRecord,
   removeRestartRecord,
+  SERVICE_NODE,
+  STARTED_NODE,
   startCheck,
   writeRestartRecord,
 } from './service.mjs';
@@ -102,6 +105,8 @@ export async function createApp({
   transcriptHomes = {},
   evalRunner = null,
   launchd = null,
+  // The node that launchd and the start check run, and the binary this process started from.
+  node = { path: SERVICE_NODE, started: STARTED_NODE },
   requireIrc = false,
   exit = /** @type {(code: number) => void} */ ((code) => process.exit(code)),
   env = process.env,
@@ -435,7 +440,10 @@ export async function createApp({
         dataDir,
         env: { ...env, MU_HOME: resolvedHome, MU_DATA_DIR: dataDir },
         home: resolvedHome,
+        node: node.path,
       });
+      const replaced = nodeReplacedError(node.path, node.started, launchd.label);
+      if (replaced) throw new Error(replaced);
     } catch (error) {
       restart = null;
       throw bad(`Restart refused: ${error.message}`, 409);

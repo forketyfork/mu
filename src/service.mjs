@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { copyFile, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -154,6 +154,42 @@ export function stableNodePath(execPath) {
 // The node that starts the service's children. process.execPath keeps naming the binary the process started from,
 // even after an upgrade removed it, and then no longer resolves to the stable path.
 export const SERVICE_NODE = stableNodePath(process.execPath);
+
+/** @typedef {{path: string, dev: number, ino: number, size: number, mtimeMs: number}} NodeBinary */
+/** @param {string} path @returns {NodeBinary} */
+export function nodeBinary(path) {
+  const real = realpathSync(path);
+  const { dev, ino, size, mtimeMs } = statSync(real);
+  return { path: real, dev, ino, size, mtimeMs };
+}
+
+// The binary the service process runs, taken when it loads, before an upgrade can replace it.
+export const STARTED_NODE = nodeBinary(process.execPath);
+
+// macOS ties a launchd job to the binary it started. After a package manager replaces that binary, launchd can refuse
+// to start the job again ("Unable to get updated LWCR") until the job is loaded again, so a restart would leave Mu down.
+/** @param {string} node @param {NodeBinary} started @param {string} label @returns {string | null} */
+export function nodeReplacedError(node, started, label) {
+  let what;
+  try {
+    const now = nodeBinary(node);
+    if (
+      now.path === started.path &&
+      now.dev === started.dev &&
+      now.ino === started.ino &&
+      now.size === started.size &&
+      now.mtimeMs === started.mtimeMs
+    )
+      return null;
+    what =
+      now.path === started.path
+        ? `${started.path} was replaced since Mu started from it`
+        : `${node} is now ${now.path}, and Mu started from ${started.path}`;
+  } catch (error) {
+    what = `${node} cannot be read (${error.message}), and Mu started from ${started.path}`;
+  }
+  return `The start check passed, but Node.js changed since Mu started: ${what}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout gui/$(id -u)/${label}; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/${label}.plist (see docs/launchd.md).`;
+}
 
 const tail = (text) => (text.length > OUTPUT_TAIL_CHARS ? `…${text.slice(-OUTPUT_TAIL_CHARS)}` : text);
 

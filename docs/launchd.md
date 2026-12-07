@@ -32,7 +32,7 @@ The installer writes nothing and refuses to install when:
 launchd gives a job none of your shell's environment, so the installer records what Mu and the CLIs need:
 
 - `PATH`, `HOME`, `LANG`, `LC_ALL`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, and the `MU_HOME`, `MU_PORT`, `MU_DATA_DIR`, `MU_CONFIG` and `MU_IRC_*` variables that are set, with relative paths made absolute;
-- the current `node`. For a Homebrew installation it records the `opt/<formula>` path, which stays valid after `brew upgrade`. Any other installation records the path of the binary that ran the installer; if a later upgrade removes that binary (a version manager such as nvm keeps one directory per version), launchd cannot start Mu again, so uninstall and install from the new Node.js.
+- the current `node`. For a Homebrew installation it records the `opt/<formula>` path, which stays valid after `brew upgrade`; macOS may still refuse to start the upgraded binary until the job is loaded again (see [If Mu does not start after a Node.js upgrade](#if-mu-does-not-start-after-a-nodejs-upgrade)). Any other installation records the path of the binary that ran the installer; if a later upgrade removes that binary (a version manager such as nvm keeps one directory per version), launchd cannot start Mu again, so uninstall and install from the new Node.js.
 
 Name each further variable that your CLIs need with `--env`, for example a proxy address for Claude Code:
 
@@ -59,9 +59,10 @@ After you change `PATH`, the Node.js installation or a recorded variable, uninst
 
 Run `node src/cli.mjs restart`. The lead can run it too.
 
-1. Mu first compares the installed packages with `package-lock.json`, then starts the checkout's current code on a separate port, with a copy of the database. If the packages differ or that start fails, nothing is restarted and the command shows the reason, including when the Node.js binary cannot be started. After a merge that changed the dependencies, run `npm ci` in the checkout, then `restart` again. Mu works out the stable package-manager path of its Node.js when it starts, while the versioned binary still exists, and starts the check from it, so a `brew upgrade` after the service started does not break the check, and the restart then runs the new Node.js. With a Node.js installation that has no such path, an upgrade that removes the binary makes the check fail with `could not be spawned`; the service keeps running until you uninstall and install it again.
-2. If the check passes, Mu waits until the lead's current turn has ended, shuts down cleanly, and launchd starts it again. If the lead's turn does not end within 15 minutes, the restart is cancelled.
-3. The new process posts a notice in the conversation where the restart was requested.
+1. Mu first compares the installed packages with `package-lock.json`, then starts the checkout's current code on a separate port, with a copy of the database. If the packages differ or that start fails, nothing is restarted and the command shows the reason, including when the Node.js binary cannot be started. After a merge that changed the dependencies, run `npm ci` in the checkout, then `restart` again. Mu works out the stable package-manager path of its Node.js when it starts, while the versioned binary still exists, and starts the check from it, so a `brew upgrade` after the service started does not break the check. With a Node.js installation that has no such path, an upgrade that removes the binary makes the check fail with `could not be spawned`; the service keeps running until you uninstall and install it again.
+2. If the check passes but the Node.js binary is not the one Mu started from, as after a `brew upgrade`, nothing is restarted either: launchd may refuse to start the new binary under the loaded job. The refusal gives the commands that load the job again, which restarts Mu; see [If Mu does not start after a Node.js upgrade](#if-mu-does-not-start-after-a-nodejs-upgrade).
+3. If both checks pass, Mu waits until the lead's current turn has ended, shuts down cleanly, and launchd starts it again. If the lead's turn does not end within 15 minutes, the restart is cancelled.
+4. The new process posts a notice in the conversation where the restart was requested.
 
 The command waits up to 90 seconds for the check. When it gets no answer in that time, the result is unknown: look for the restart notice before you try again.
 
@@ -92,3 +93,20 @@ When the code on `main` fails at startup, launchd starts it again every 10 secon
 1. Read the end of `~/Library/Logs/Mu/local.mu.log` for the error.
 2. Fix `main`, for example with `git revert` of the merge that broke it. The next attempt picks up the fixed code by itself.
 3. To work on the fix without the repeated attempts, run `npm run service:uninstall`, then `npm start` in a terminal to see the error. Install the agent again once Mu starts.
+
+## If Mu does not start after a Node.js upgrade
+
+macOS ties a launchd job to the binary it started. After a package manager replaces that binary, for example with `brew upgrade node`, launchd can refuse to start the job again: Mu's log ends with the line of the last shutdown, `launchctl print gui/$(id -u)/local.mu` shows `job state = spawn failed` and `last exit code = 78: EX_CONFIG`, and the system log repeats every 10 seconds:
+
+```
+Service could not initialize: Unable to get updated LWCR for (…, ~/Library/LaunchAgents/local.mu.plist, 501), error 0x3 - No such process
+```
+
+Read the system log with `/usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "local.mu"' --style compact`. `launchctl kickstart` does not help. Load the job again:
+
+```sh
+launchctl bootout gui/$(id -u)/local.mu
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.mu.plist
+```
+
+The `restart` command refuses to restart after such an upgrade and gives these commands instead. A start that is not a checked restart, such as a crash or `launchctl kickstart`, can still meet the refusal.

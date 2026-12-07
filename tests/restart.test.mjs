@@ -11,7 +11,16 @@ import { createServer as createHttpServer } from 'node:http';
 import { connect } from 'node:net';
 import { Store } from '../src/store.mjs';
 import { Runner } from '../src/runner.mjs';
-import { RESTART_EXIT_CODE, RESTART_FILE, codeDigest, codeState, launchdJob, startCheck } from '../src/service.mjs';
+import {
+  RESTART_EXIT_CODE,
+  RESTART_FILE,
+  codeDigest,
+  codeState,
+  launchdJob,
+  nodeBinary,
+  nodeReplacedError,
+  startCheck,
+} from '../src/service.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
@@ -121,7 +130,15 @@ function cleanup(t) {
 
 async function service(
   clean,
-  { dataDir, root = ROOT, custom = {}, launchd = { label: 'test.mu' }, env = process.env, restartWaitMs = undefined },
+  {
+    dataDir,
+    root = ROOT,
+    custom = {},
+    launchd = { label: 'test.mu' },
+    env = process.env,
+    restartWaitMs = undefined,
+    node = undefined,
+  },
 ) {
   const port = await freePort(),
     exits = /** @type {number[]} */ ([]);
@@ -134,6 +151,7 @@ async function service(
     launchd,
     env,
     ...(restartWaitMs ? { restartWaitMs } : {}),
+    ...(node ? { node } : {}),
     exit: (code) => exits.push(code),
     chatFactory: (options) => new FakeChat(options),
     pricing: offlinePricing(),
@@ -346,6 +364,71 @@ test('outdated packages refuse the restart with what to run, and Mu keeps runnin
   assert.deepEqual(exits, []);
   assert.equal(app.runner.paused, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
+});
+
+// A package-manager layout whose stable path links to one of two wrappers around the real node, so an upgrade
+// switches the link to a binary that still runs the start check.
+async function upgradableNode(clean) {
+  const prefix = await clean.dir('node');
+  for (const version of ['26.14.0_1', '26.14.0_2']) {
+    await mkdir(join(prefix, 'Cellar/node', version, 'bin'), { recursive: true });
+    const binary = join(prefix, 'Cellar/node', version, 'bin/node');
+    await writeFile(binary, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    await chmod(binary, 0o755);
+  }
+  await mkdir(join(prefix, 'opt'));
+  const link = join(prefix, 'opt/node');
+  await symlink(join(prefix, 'Cellar/node/26.14.0_1'), link);
+  return {
+    path: join(link, 'bin/node'),
+    cellar: (version) => join(prefix, 'Cellar/node', version, 'bin/node'),
+    upgrade: async () => {
+      await rm(link);
+      await symlink(join(prefix, 'Cellar/node/26.14.0_2'), link);
+    },
+  };
+}
+
+test('a restart after a package-manager upgrade of node is refused with how to load the job again', async (t) => {
+  const clean = cleanup(t);
+  const node = await upgradableNode(clean);
+  const { exits, call, app } = await service(clean, {
+    dataDir: await clean.dir('restart'),
+    node: { path: node.path, started: nodeBinary(node.path) },
+  });
+  await node.upgrade();
+  const refused = await call('POST', '/api/service/restart', {});
+  assert.equal(refused.status, 409);
+  assert.equal(
+    refused.body.error,
+    `Restart refused: The start check passed, but Node.js changed since Mu started: ${node.path} is now ${node.cellar('26.14.0_2')}, and Mu started from ${node.cellar('26.14.0_1')}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout gui/$(id -u)/test.mu; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/test.mu.plist (see docs/launchd.md).`,
+  );
+  assert.deepEqual(exits, []);
+  assert.equal(app.runner.paused, false);
+  assert.equal((await call('GET', '/api/service')).body.restart, null);
+});
+
+test('node counts as changed when its binary is replaced in place or removed, and not when it stays', async (t) => {
+  const clean = cleanup(t);
+  const node = await upgradableNode(clean);
+  const started = nodeBinary(node.path);
+  assert.equal(nodeReplacedError(node.path, started, 'test.mu'), null);
+  const binary = node.cellar('26.14.0_1');
+  const script = await readFile(binary, 'utf8');
+  // A new inode with other content: some file systems hand a removed inode number to the next file.
+  await rm(binary);
+  await writeFile(binary, `${script}# reinstalled\n`);
+  assert.match(
+    nodeReplacedError(node.path, started, 'test.mu') ?? '',
+    new RegExp(
+      `Node\\.js changed since Mu started: ${binary.replaceAll('.', '\\.')} was replaced since Mu started from it\\.`,
+    ),
+  );
+  await rm(join(binary, '../../..'), { recursive: true });
+  assert.match(
+    nodeReplacedError(node.path, started, 'test.mu') ?? '',
+    /Node\.js changed since Mu started: .*opt\/node\/bin\/node cannot be read \(ENOENT.*\), and Mu started from /,
+  );
 });
 
 test('a code change after the start check cancels the restart and resumes turns', async (t) => {
