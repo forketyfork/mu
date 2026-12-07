@@ -1,5 +1,6 @@
-// A check of the reminder note in a real browser: where it sits in the header of the open conversation, what it says,
-// and that it leaves once the reminder is posted. It starts a throwaway Mu app with a fake chat and a fake clock and
+// A check of the reminders in a real browser: the note in the header of the open conversation and its dropdown (open,
+// close with Escape or a click outside, remove), the list on the overview (edit, remove), and that a reminder leaves
+// both once it is posted. It starts a throwaway Mu app with a fake chat and a fake clock and
 // drives headless Chrome over the DevTools protocol; the screenshots go to the directory in SHOTS, when it is set.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ import { FakeChat, startBrowser, until } from './support.mjs';
 
 const SHOTS = process.env.SHOTS;
 
-test('the open room shows its pending reminder beside the message count until Mu posts it', async (t) => {
+test('reminders show in the header dropdown and the overview list, where they are edited and removed', async (t) => {
   let now = Date.parse('2026-12-07T12:00:00Z');
   const clock = { now: () => now, setTimeout: () => null, clearTimeout: () => {} };
   const port = await freePort();
@@ -44,12 +45,10 @@ test('the open room shows its pending reminder beside the message count until Mu
     members: ['worker'],
   });
   const lead = { 'Content-Type': 'application/json', Authorization: `Bearer ${app.identity.issue('lead')}` };
-  await call(
-    'POST',
-    '/api/reminders',
-    { at: '2026-12-07 20:40 Europe/Berlin', conversationId: 'work', agentId: 'worker', text: 'Publish the update.' },
-    lead,
-  );
+  const remind = (at, text) =>
+    call('POST', '/api/reminders', { at, conversationId: 'work', agentId: 'worker', text }, lead);
+  await remind('2026-12-07 20:40 Europe/Berlin', 'Publish the update.');
+  const second = await remind('2026-12-08T09:00+01:00', 'Check the release notes.\nThen tell the user.');
 
   const browser = await startBrowser(t);
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
@@ -69,8 +68,45 @@ test('the open room shows its pending reminder beside the message count until Mu
     const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, sessionId);
     await writeFile(join(SHOTS, `reminders-${name}.png`), Buffer.from(data, 'base64'));
   };
+  await browser.send(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
+  const click = async (selector) => {
+    const { x, y } = await evaluate(`(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    })()`);
+    const mouse = (type) =>
+      browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 }, sessionId);
+    await mouse('mousePressed');
+    await mouse('mouseReleased');
+  };
+  const press = async (key, code, windowsVirtualKeyCode) => {
+    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode }, sessionId);
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }, sessionId);
+  };
+  const type = (text) => browser.send('Input.insertText', { text }, sessionId);
+  const pending = () => app.reminders.list().map((reminder) => [reminder.due, reminder.text]);
+
   await browser.send('Page.navigate', { url: `http://127.0.0.1:${port}/?token=${app.identity.token}` }, sessionId);
   await until('the dashboard', () => evaluate(`document.querySelectorAll('#agent-grid [data-agent]').length > 0`));
+
+  // The overview lists every pending reminder, with its conversation and agent.
+  const listed = await until('the list on the overview', async () => {
+    const rows = await evaluate(
+      `[...document.querySelectorAll('#reminder-list .reminder-row')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`,
+    );
+    return rows.length === 2 && rows;
+  });
+  assert.match(listed[0], /^2026-12-07 20:40 Europe\/Berlin \(UTC\+01:00\) Work · for @worker Publish the update\./);
+  assert.match(
+    listed[1],
+    /^2026-12-08 09:00 \+01:00 Work · for @worker Check the release notes\. Then tell the user\./,
+  );
+  await shot('overview');
+
   await evaluate(`document.querySelector('.rail-link[data-view="chat"]').click()`);
   await until('the room in the list', () =>
     evaluate(`Boolean(document.querySelector('#conversation-list [data-conversation="work"]'))`),
@@ -81,7 +117,7 @@ test('the open room shows its pending reminder beside the message count until Mu
       const note = document.getElementById('conversation-reminders');
       const count = document.getElementById('chat-count').getBoundingClientRect();
       const box = note.getBoundingClientRect();
-      return { hidden: note.hidden, visible: box.width > 0, text: note.textContent, title: note.title,
+      return { hidden: note.hidden, visible: box.width > 0, text: note.textContent, tag: note.tagName,
         beside: Math.abs(box.top - count.top) < 4 && box.right <= count.left, color: getComputedStyle(note).color,
         countColor: getComputedStyle(document.getElementById('chat-count')).color };
     })()`);
@@ -89,20 +125,112 @@ test('the open room shows its pending reminder beside the message count until Mu
     const value = await note();
     return value.visible && value;
   });
-  assert.equal(shown.text, 'Reminder 2026-12-07 20:40 Europe/Berlin (UTC+01:00)');
-  assert.equal(shown.title, '2026-12-07 20:40 Europe/Berlin (UTC+01:00) for worker: Publish the update.');
+  assert.equal(shown.tag, 'BUTTON');
+  assert.equal(shown.text, '2 reminders, next 2026-12-07 20:40 Europe/Berlin (UTC+01:00)');
   assert.ok(shown.beside, 'the note sits on the line of the message count, before it');
   assert.equal(shown.color, shown.countColor, 'the note is as quiet as the message count');
-  await shot('pending');
 
-  now = Date.parse('2026-12-07T19:40:00Z');
+  // The dropdown is a real popover: it opens on a click and closes with Escape or a click outside.
+  const dropdown = () =>
+    evaluate(`(() => {
+      const popover = document.getElementById('conversation-reminder-list');
+      const box = popover.getBoundingClientRect();
+      const note = document.getElementById('conversation-reminders').getBoundingClientRect();
+      return { open: popover.matches(':popover-open'), expanded: document.getElementById('conversation-reminders').getAttribute('aria-expanded'),
+        belowNote: box.top >= note.bottom, inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+        rows: [...popover.querySelectorAll('.reminder-row')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim()) };
+    })()`);
+  assert.equal((await dropdown()).open, false);
+  await click('#conversation-reminders');
+  const opened = await until('the dropdown to open', async () => {
+    const value = await dropdown();
+    return value.open && value.expanded === 'true' && value;
+  });
+  assert.equal(opened.expanded, 'true');
+  assert.ok(opened.belowNote && opened.inside, 'it opens under the note and inside the window');
+  assert.deepEqual(opened.rows, [
+    '2026-12-07 20:40 Europe/Berlin (UTC+01:00) for @worker Publish the update. Remove',
+    '2026-12-08 09:00 +01:00 for @worker Check the release notes. Then tell the user. Remove',
+  ]);
+  await shot('dropdown');
+  await press('Escape', 'Escape', 27);
+  await until('Escape to close it', async () => {
+    const value = await dropdown();
+    return !value.open && value.expanded === 'false';
+  });
+  await click('#conversation-reminders');
+  await until('the dropdown to open again', async () => (await dropdown()).open);
+  await click('#chat-count');
+  await until('a click outside to close it', async () => !(await dropdown()).open);
+
+  // Removing asks first; the safe answer has the focus.
+  await click('#conversation-reminders');
+  await until('the dropdown to open once more', async () => (await dropdown()).open);
+  const secondRemove = `#conversation-reminder-rows [data-reminder="${second.id}"] [data-action="remove"]`;
+  await click(secondRemove);
+  assert.equal(await evaluate('document.activeElement.dataset.confirm'), 'keep');
+  await shot('confirm');
+  await press('Escape', 'Escape', 27);
+  assert.equal(
+    (await dropdown()).open,
+    true,
+    'Escape answers the question first, and does not close the dropdown behind it',
+  );
+  assert.deepEqual(pending().length, 2, 'keeping removes nothing');
+  await click(secondRemove);
+  await click(`#conversation-reminder-rows [data-reminder="${second.id}"] [data-confirm="remove"]`);
+  await until('the reminder to be removed', () => pending().length === 1);
+  assert.deepEqual(pending(), [['2026-12-07 20:40 Europe/Berlin (UTC+01:00)', 'Publish the update.']]);
+  await until('the dropdown to show one reminder', async () => (await dropdown()).rows.length === 1);
+  await press('Escape', 'Escape', 27);
+  await until('Escape to close it', async () => !(await dropdown()).open);
+  assert.equal(
+    (await note()).text,
+    'Reminder 2026-12-07 20:40 Europe/Berlin (UTC+01:00)',
+    'the note follows the removal',
+  );
+
+  // Editing happens in the overview list.
+  await evaluate(`document.querySelector('.rail-link[data-view="workspace"]').click()`);
+  const edit = '#reminder-list [data-action="edit"]';
+  await until('the edit button', () => evaluate(`Boolean(document.querySelector(${JSON.stringify(edit)}))`));
+  await click(edit);
+  assert.equal(await evaluate('document.activeElement.name'), 'at', 'the time has the focus');
+  await evaluate(`document.activeElement.select()`);
+  await type('2026-12-07 21:15 Europe/Berlin');
+  await click('#reminder-list textarea[name="text"]');
+  await evaluate(`document.activeElement.select()`);
+  await type('Publish the update, then close the issue.');
+  await shot('editing');
+  await click('#reminder-list .reminder-save');
+  await until('the edit to be saved', () => evaluate(`document.querySelector('#reminder-list form') === null`));
+  assert.deepEqual(pending(), [
+    ['2026-12-07 21:15 Europe/Berlin (UTC+01:00)', 'Publish the update, then close the issue.'],
+  ]);
+
+  // A refused edit stays in the form and says why.
+  await click(edit);
+  await evaluate(`document.activeElement.select()`);
+  await type('2026-12-07 11:00 Europe/Berlin');
+  await click('#reminder-list .reminder-save');
+  const refused = await until('the error', () =>
+    evaluate(`document.querySelector('#reminder-list .reminder-error:not([hidden])')?.textContent ?? ''`),
+  );
+  assert.match(refused, /has already passed/);
+  assert.equal(pending().length, 1);
+  await shot('error');
+  await click('#reminder-list form .reminder-actions [type="button"]');
+  await until('the form to close', () => evaluate(`document.querySelector('#reminder-list form') === null`));
+
+  now = Date.parse('2026-12-07T20:15:00Z');
   await app.reminders.deliverDue();
   await until('the note to leave', async () => (await note()).hidden);
+  await until('the list to empty', () => evaluate(`document.getElementById('reminders-section').hidden`));
   const posted = await until('the posted reminder', () =>
     evaluate(
-      `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.textContent).find((text) => text.includes('Publish the update.')) ?? ''`,
+      `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.textContent).find((text) => text.includes('close the issue')) ?? ''`,
     ),
   );
-  assert.match(posted, /Publish the update\./);
+  assert.match(posted, /Publish the update, then close the issue\./);
   await shot('posted');
 });

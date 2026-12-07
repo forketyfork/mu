@@ -15,6 +15,7 @@ From top to bottom:
 - **Summary blocks.** **Active agents** names the agents that are active. **In progress** and **Needs attention** link to the unverified tasks whose agents are working, or blocked or in error.
 - **[Waiting for you](#waiting-for-you)**: decisions that block a task.
 - **[Focus list](#focus-list)**: your own list of what is in progress.
+- **[Reminders](#reminders)**: the messages Mu will post at a set time, while any is pending.
 - **Tasks** and **agents**, as cards.
 
 An **agent card** shows the agent's name and status, its CLI, model, reasoning effort (when Mu sets one), the size of its context and its spend. Its buttons open the agent's private chat and its [transcript](#transcripts), and stop the agent. A stopped agent shows a resume button in place of the stop button, and a failed one shows both; resume sets the agent idle, so that it takes its queued messages. The text of its assignment is folded under **Task**. An agent's name glows and shimmers wherever it appears while that agent runs a turn.
@@ -42,8 +43,6 @@ Messages support Markdown: code blocks, lists, links and tables. Each message sh
 **Choices.** A question from an agent, whether it sent it with a command or ended its reply with it, can come with buttons, such as **Yes** and **No**. Click one to answer: Mu sends your answer to the agent that asked, quoting its question, and the message then shows what you chose instead of the buttons. One click answers; to change your answer, write a reply. To answer in your own words, type a reply as usual, or click **Reply in words**, which puts a quote of the question into the message box. A written reply leaves the buttons in place.
 
 Above the message box, a line names the members that are running a turn in this conversation, and, dimmer, those working elsewhere.
-
-**Reminders.** When the lead has set a [reminder](cli.md#reminders) in the open conversation, the chat header shows it beside the message count, with its time, such as **Reminder 2026-12-07 20:40 +01:00**; with several, it names the next one. Hover for each reminder's agent and text. The note leaves when Mu posts the reminder or the lead cancels it.
 
 When you open a chat, the messages that arrived since your last visit have a faint tint. Unread counts (on the chat icon and beside each conversation) and the tint come from the same record, which your browser keeps. They survive a reload or closing the tab, and open tabs follow each other: reading a conversation in one clears its count in the others. Another browser, or a Mu on another port, keeps its own record, and a browser that has none starts with the existing history marked as read.
 
@@ -94,6 +93,12 @@ Use it like a board:
 - To link a task to a card, click the link icon in the task card's top right corner and pick the card. A task belongs to at most one card. A card shows one small square per linked task, colored by the task's status; click a square to open the task.
 
 The lead can add, edit, move and link cards for you, and checks off or deletes them only when you ask. Workers cannot change them. Mu records each card's history (creation, moves between lanes, check-offs, deletion); `node src/cli.mjs activity history --id ID` prints it.
+
+## Reminders
+
+Every pending [reminder](cli.md#reminders) is listed in the **Reminders** section of the overview, below the focus list, with its time and zone, its conversation, the agent it wakes and its full text. The section is there only while a reminder is pending. **Edit** opens the reminder in place: change the time (a date and time with a zone or an offset, such as `2026-12-07 20:40 Europe/Berlin`), the agent (any agent of the conversation that still takes turns) or the text, and **Save**; a refusal, such as a time that has passed, shows in the form. Escape or **Cancel** drops the edit. **Remove** asks first on the row itself. The conversation's name opens it.
+
+The chat header shows the reminders of the open conversation as a note beside the message count, such as **Reminder 2026-12-07 20:40 +01:00**; with several, it names the next one. Click it to open a dropdown with each reminder's time, agent and full text, and a **Remove** action; Escape or a click elsewhere closes it. A reminder leaves both places when Mu posts it, or when you or the lead cancel it. You edit and remove reminders as yourself: the lead sets them.
 
 ## Transcripts
 

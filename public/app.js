@@ -515,19 +515,260 @@ function renderConversations() {
   );
 }
 
-// The pending reminders of the open conversation, as one quiet note beside the message count; the title lists them.
-function renderReminders(conversation = state.conversations.find((item) => item.id === conversationId)) {
-  const pending = (state.reminders ?? []).filter((reminder) => reminder.conversationId === conversation?.id);
-  const note = $('conversation-reminders');
-  note.hidden = !pending.length;
-  if (!pending.length) {
-    note.textContent = '';
-    note.removeAttribute('title');
-    return;
+// Pending reminders appear twice, in the same rows: all of them in the overview list, where they are edited, and those
+// of the open conversation in a dropdown from the note beside the message count. See "Reminders" in
+// docs/architecture.md.
+let reminderEditing = null;
+let reminderConfirming = null;
+let reminderSignature = '';
+let reminderPickerId = 0;
+const reminderErrors = new Map();
+
+const reminderPath = (reminder) => `/api/reminders/${encodeURIComponent(reminder.id)}`;
+
+// The service answers with the reminder as it is now, or, for a removal, as it was; the stream brings the same.
+function applyReminder(reminder, removed = false) {
+  const others = (state.reminders ?? []).filter((item) => item.id !== reminder.id);
+  state = { ...state, reminders: removed ? others : others.concat(reminder).sort(compareReminders) };
+}
+const compareReminders = (a, b) => a.dueAt.localeCompare(b.dueAt) || a.createdAt.localeCompare(b.createdAt);
+
+async function removeReminder(reminder) {
+  reminderConfirming = null;
+  reminderErrors.delete(reminder.id);
+  try {
+    await request(reminderPath(reminder), { method: 'DELETE', body: '{}' });
+    applyReminder(reminder, true);
+  } catch (error) {
+    reminderErrors.set(reminder.id, `Could not remove the reminder: ${error.message}`);
   }
-  note.textContent =
-    pending.length === 1 ? `Reminder ${pending[0].due}` : `${pending.length} reminders, next ${pending[0].due}`;
-  note.title = pending.map((reminder) => `${reminder.due} for ${reminder.agentId}: ${reminder.text}`).join('\n');
+  renderReminders();
+}
+
+// Removing asks first, on the row itself, as deleting a focus-list card does.
+function reminderConfirmation(reminder) {
+  const box = node('div', 'reminder-confirm');
+  const keep = node('button', 'text-button', 'Keep');
+  const remove = node('button', 'text-button danger', 'Remove');
+  keep.dataset.confirm = 'keep';
+  remove.dataset.confirm = 'remove';
+  for (const button of [keep, remove]) button.type = 'button';
+  keep.addEventListener('click', () => {
+    reminderConfirming = null;
+    renderReminders();
+  });
+  remove.addEventListener('click', () => void removeReminder(reminder));
+  box.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    keep.click();
+  });
+  box.append(node('span', 'reminder-confirm-text', 'Remove this reminder?'), keep, remove);
+  return box;
+}
+
+// The agents a reminder can mention: members of its conversation that still take turns, and the one it has.
+function reminderAgents(reminder) {
+  const members = state.conversations.find((item) => item.id === reminder.conversationId)?.members ?? [];
+  return state.agents.filter(
+    (agent) => agent.id === reminder.agentId || (members.includes(agent.id) && agent.status !== 'stopped'),
+  );
+}
+
+function reminderEditor(reminder) {
+  const form = node('form', 'reminder-form');
+  form.dataset.reminderForm = reminder.id;
+  const field = (label, control) => {
+    const wrapper = node('label', 'reminder-field');
+    wrapper.append(node('span', 'reminder-field-label', label), control);
+    return wrapper;
+  };
+  const time = node('input', 'reminder-input');
+  time.type = 'text';
+  time.name = 'at';
+  time.value = reminder.at;
+  time.autocomplete = 'off';
+  time.spellcheck = false;
+  const agentField = node('div', 'reminder-field');
+  agentField.append(node('span', 'reminder-field-label', 'Agent'));
+  const agent = createPicker(agentField, {
+    id: `reminder-agent-${(reminderPickerId += 1)}`,
+    label: 'Agent',
+    options: reminderAgents(reminder).map((item) => [
+      item.id,
+      item.status === 'stopped' ? `${item.id} (retired)` : item.id,
+    ]),
+    value: reminder.agentId,
+  });
+  agent.name = 'agentId';
+  const text = node('textarea', 'reminder-input reminder-textarea');
+  text.name = 'text';
+  text.rows = 3;
+  text.maxLength = 2000;
+  text.value = reminder.text;
+  const error = node('p', 'reminder-error');
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  const cancel = node('button', 'text-button', 'Cancel');
+  cancel.type = 'button';
+  const save = node('button', 'text-button reminder-save', 'Save');
+  save.type = 'submit';
+  const close = () => {
+    reminderEditing = null;
+    renderReminders();
+  };
+  cancel.addEventListener('click', close);
+  form.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    close();
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const changes = {};
+    if (time.value.trim() !== reminder.at) changes.at = time.value.trim();
+    if (agent.value !== reminder.agentId) changes.agentId = agent.value;
+    if (text.value.trim() !== reminder.text) changes.text = text.value;
+    if (!Object.keys(changes).length) return close();
+    save.disabled = true;
+    try {
+      applyReminder(await request(reminderPath(reminder), { method: 'PATCH', body: JSON.stringify(changes) }));
+      reminderEditing = null;
+      renderReminders();
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+      save.disabled = false;
+    }
+  });
+  const hint = node(
+    'p',
+    'reminder-hint',
+    'A date and time with a zone or an offset, such as 2026-12-07 20:40 Europe/Berlin or 2026-12-07 20:40 +01:00.',
+  );
+  const actions = node('div', 'reminder-actions');
+  actions.append(cancel, save);
+  form.append(field('Time', time), hint, agentField, field('Text', text), error, actions);
+  return form;
+}
+
+function reminderRow(reminder, { editable }) {
+  const row = node('article', 'reminder-row');
+  row.dataset.reminder = reminder.id;
+  if (editable && reminderEditing === reminder.id) {
+    row.classList.add('editing');
+    row.append(reminderEditor(reminder));
+    return row;
+  }
+  const time = node('time', 'reminder-time', reminder.due);
+  time.dateTime = reminder.dueAt;
+  const meta = node('p', 'reminder-meta');
+  if (editable) {
+    const conversation = state.conversations.find((item) => item.id === reminder.conversationId);
+    const where = node(
+      'button',
+      'reminder-where',
+      conversation ? conversationName(conversation) : reminder.conversationId,
+    );
+    where.type = 'button';
+    where.title = 'Open the conversation';
+    where.addEventListener('click', () => openConversation(reminder.conversationId));
+    meta.append(where, ' · ');
+  }
+  meta.append('for ', agentName('span', 'reminder-agent', reminder.agentId, `@${reminder.agentId}`));
+  const actions = node('div', 'reminder-actions');
+  if (reminderConfirming === reminder.id) {
+    actions.append(reminderConfirmation(reminder));
+  } else {
+    if (editable) {
+      const edit = node('button', 'text-button', 'Edit');
+      edit.type = 'button';
+      edit.dataset.action = 'edit';
+      edit.setAttribute('aria-label', `Edit the reminder for ${reminder.due}`);
+      edit.addEventListener('click', () => {
+        reminderEditing = reminder.id;
+        reminderErrors.delete(reminder.id);
+        renderReminders();
+        $('reminder-list').querySelector(`[data-reminder-form="${reminder.id}"] input`)?.focus();
+      });
+      actions.append(edit);
+    }
+    const remove = node('button', 'text-button', 'Remove');
+    remove.type = 'button';
+    remove.dataset.action = 'remove';
+    remove.setAttribute('aria-label', `Remove the reminder for ${reminder.due}`);
+    remove.addEventListener('click', () => {
+      reminderConfirming = reminder.id;
+      reminderErrors.delete(reminder.id);
+      const list = row.parentElement;
+      renderReminders();
+      list?.querySelector(`[data-reminder="${reminder.id}"] [data-confirm="keep"]`)?.focus();
+    });
+    actions.append(remove);
+  }
+  row.append(time, meta, node('p', 'reminder-text', reminder.text));
+  if (reminderErrors.has(reminder.id)) {
+    const error = node('p', 'reminder-error', reminderErrors.get(reminder.id));
+    error.setAttribute('role', 'alert');
+    row.append(error);
+  }
+  row.append(actions);
+  return row;
+}
+
+// The dropdown opens under its note, whose place changes with the width of the header.
+$('conversation-reminder-list').addEventListener('beforetoggle', (event) => {
+  if (event.newState !== 'open') return;
+  const note = $('conversation-reminders').getBoundingClientRect();
+  $('conversation-reminder-list').style.top = `${note.bottom + 8}px`;
+  $('conversation-reminder-list').style.right = `${Math.max(12, window.innerWidth - note.right)}px`;
+});
+$('conversation-reminder-list').addEventListener('toggle', (event) =>
+  $('conversation-reminders').setAttribute('aria-expanded', String(event.newState === 'open')),
+);
+
+function renderReminders(conversation = state.conversations.find((item) => item.id === conversationId)) {
+  const all = state.reminders ?? [];
+  const here = all.filter((reminder) => reminder.conversationId === conversation?.id);
+  if (reminderEditing && !all.some((reminder) => reminder.id === reminderEditing)) reminderEditing = null;
+  if (reminderConfirming && !all.some((reminder) => reminder.id === reminderConfirming)) reminderConfirming = null;
+  const note = $('conversation-reminders');
+  note.hidden = !here.length;
+  $('reminders-section').hidden = !all.length;
+  $('reminders-count').textContent = all.length;
+  // The rows are built again only when something they show changed, so that a hovered or focused control, or a form
+  // being filled in, is not replaced by a state update that does not concern reminders.
+  const signature = JSON.stringify([
+    all,
+    conversation?.id,
+    conversation?.members,
+    reminderEditing,
+    reminderConfirming,
+    [...reminderErrors],
+    state.agents.map((agent) => [agent.id, agent.status]),
+    state.conversations.map((item) => [item.id, item.name]),
+  ]);
+  if (signature === reminderSignature) return;
+  reminderSignature = signature;
+  if (!here.length) {
+    note.textContent = '';
+    $('conversation-reminder-list').hidePopover();
+  } else {
+    note.textContent = here.length === 1 ? `Reminder ${here[0].due}` : `${here.length} reminders, next ${here[0].due}`;
+  }
+  const editing = $('reminder-list').querySelector('.reminder-row.editing');
+  $('conversation-reminder-rows').replaceChildren(
+    ...here.map((reminder) => reminderRow(reminder, { editable: false })),
+  );
+  // A form being filled in stays as it is while the rest of the list changes.
+  $('reminder-list').replaceChildren(
+    ...all.map((reminder) =>
+      editing && editing.dataset.reminder === reminder.id && reminderEditing === reminder.id
+        ? editing
+        : reminderRow(reminder, { editable: true }),
+    ),
+  );
 }
 
 function renderConversationActivity(conversation) {

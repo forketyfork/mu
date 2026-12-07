@@ -1612,6 +1612,210 @@ h1 {
   }
 }
 
+.reminders-section {
+  margin-bottom: var(--space-30px);
+}
+
+.reminder-rows {
+  display: grid;
+  gap: var(--space-8px);
+}
+
+.reminder-list .reminder-row {
+  border: 1px solid var(--archive-count-edge);
+  border-radius: var(--border-radius-10px);
+  background: var(--agent-dialog-surface);
+  padding: var(--space-13px) var(--space-16px);
+}
+
+.reminder-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4px) var(--space-16px);
+  align-items: start;
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--font-size-15px);
+  line-height: var(--line-height-1-4);
+}
+
+.reminder-popover .reminder-row {
+  padding: var(--space-9px);
+  border-radius: var(--border-radius-6px);
+}
+
+.reminder-popover .reminder-row + .reminder-row {
+  border-top: 1px solid var(--dialog-actions-edge);
+  border-radius: 0;
+}
+
+.reminder-time {
+  grid-column: 1;
+  font-weight: var(--font-weight-600);
+  overflow-wrap: anywhere;
+}
+
+.reminder-meta {
+  grid-column: 1;
+  color: var(--conversation-group-ink);
+  font-size: var(--font-size-14px);
+  overflow-wrap: anywhere;
+}
+
+.reminder-where {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--archive-count-edge);
+  text-underline-offset: var(--space-3px);
+}
+
+.reminder-where:hover,
+.reminder-where:focus-visible {
+  color: var(--accent);
+  outline: none;
+}
+
+.reminder-text {
+  grid-column: 1 / -1;
+  margin-top: var(--space-4px);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.reminder-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-14px);
+}
+
+.reminder-actions .text-button {
+  padding: var(--space-2px) 0;
+  font-size: var(--font-size-14px);
+}
+
+.reminder-confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12px);
+  color: var(--muted);
+  font-size: var(--font-size-14px);
+}
+
+.reminder-row:has(.reminder-confirm) .reminder-actions {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  margin-top: var(--space-4px);
+}
+
+.reminder-error {
+  grid-column: 1 / -1;
+  color: var(--red);
+  font-size: var(--font-size-14px);
+}
+
+.reminder-row.editing {
+  display: block;
+}
+
+.reminder-form {
+  display: grid;
+  max-width: 640px;
+  gap: var(--space-10px);
+}
+
+.reminder-field {
+  display: grid;
+  gap: var(--space-4px);
+}
+
+.reminder-field-label {
+  color: var(--conversation-group-ink);
+  font-size: var(--font-size-14px);
+}
+
+.reminder-input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-6px) var(--space-10px);
+  border: 1px solid var(--agent-dialog-input-edge);
+  border-radius: var(--border-radius-6px);
+  background: var(--agent-dialog-input-surface);
+  color: var(--agent-dialog-input-ink);
+  font: inherit;
+  font-size: var(--font-size-15px);
+  line-height: var(--line-height-1-4);
+}
+
+.reminder-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.reminder-textarea {
+  resize: vertical;
+}
+
+.reminder-hint {
+  margin-top: calc(var(--space-4px) * -1);
+  color: var(--field-hint-ink);
+  font-size: var(--font-size-14px);
+}
+
+.reminder-form .reminder-actions {
+  grid-column: auto;
+  grid-row: auto;
+  justify-content: flex-end;
+}
+
+.reminder-save {
+  color: var(--accent);
+}
+
+.reminder-note {
+  font: inherit;
+  font-size: var(--font-size-14px);
+  cursor: pointer;
+}
+
+.reminder-note:hover,
+.reminder-note[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+
+.reminder-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(440px, calc(100vw - var(--space-24px)));
+  max-height: calc(100dvh - var(--space-86px));
+  overflow: auto;
+  padding: var(--space-16px);
+  border: 1px solid var(--agent-dialog-edge);
+  border-radius: var(--border-radius-16px);
+  background: var(--agent-dialog-surface);
+  color: var(--ink);
+  box-shadow: var(--reader-settings-box-shadow);
+}
+
+.reminder-popover:popover-open {
+  display: grid;
+  gap: var(--space-12px);
+}
+
+.reminder-popover-title {
+  padding-bottom: var(--space-12px);
+  border-bottom: 1px solid var(--dialog-actions-edge);
+  font-size: var(--font-size-17px);
+  font-weight: var(--font-weight-600);
+}
+
 .activities-section {
   margin-bottom: var(--space-30px);
 }

@@ -121,6 +121,7 @@ The lead sets a reminder when an agent must act at a time, such as a package tha
 node src/cli.mjs reminder create --at 2026-12-07T20:40+01:00 --conversation issue-42 --agent worker-one \
   --text "The package is seven days old now; publish the update."
 node src/cli.mjs reminder list
+node src/cli.mjs reminder update --id rem-1a2b3c4d --at "2026-12-07 21:15 Europe/Berlin" --text "Publish, then close the issue."
 node src/cli.mjs reminder cancel --id rem-1a2b3c4d
 ```
 
@@ -130,7 +131,8 @@ At that time, Mu posts the text in the conversation as a message from `system` t
 - A reminder that falls due while Mu is not running, while the Mac sleeps, or while the chat server is unreachable is posted as soon as Mu can, once, with how late it is.
 - When the agent is retired before the time, the reminder goes to the lead instead, which decides what follows.
 - `reminder list` shows the pending reminders of your conversations. A posted or cancelled reminder leaves the list; the message stays in the conversation.
-- Only the lead creates and cancels reminders.
+- `reminder update` changes the time (`--at`), the agent (`--agent`) or the text (`--text`) of a pending reminder, with the checks of `create`; what you do not give stays. The conversation does not change: cancel the reminder and set a new one. A reminder that was posted, is being posted, or was cancelled is refused with the reason.
+- Only the lead creates reminders. The lead and the user, in the [dashboard](dashboard.md#reminders) or with the CLI, update and cancel them.
 
 ## Service
 

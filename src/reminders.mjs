@@ -167,7 +167,12 @@ export function formatDelay(ms) {
 export function createReminders({ store, chat, clock = systemClock, log = (text) => console.error(text) }) {
   store.db.exec('CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
   const read = (row) => /** @type {Reminder} */ (JSON.parse(/** @type {string} */ (row.data)));
-  const show = (reminder) => ({ ...reminder, due: formatTime(reminder.dueAt, reminder.zone) });
+  // `due` is the time as people read it; `at` is the same time in the form that `create` and `update` accept.
+  const show = (reminder) => ({
+    ...reminder,
+    due: formatTime(reminder.dueAt, reminder.zone),
+    at: formatTime(reminder.dueAt, reminder.zone).replace(/ \(UTC[^)]*\)$/, ''),
+  });
   /** @returns {Reminder[]} */
   const pending = () =>
     store.db
@@ -191,7 +196,12 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
   };
   // Waiting and the focus list belong to the lead in the same way; see the team-lead skill.
   const lead = (from) => {
-    if (store.agent(from)?.role !== 'lead') throw bad('Only the team lead sets and cancels reminders', 403);
+    if (store.agent(from)?.role !== 'lead') throw bad('Only the team lead sets reminders', 403);
+  };
+  // The user, who sees every reminder on the dashboard, changes and cancels them as the lead does.
+  const manager = (from) => {
+    if (from !== 'user' && store.agent(from)?.role !== 'lead')
+      throw bad('Only the team lead or the user changes and cancels reminders', 403);
   };
 
   let timer = null,
@@ -246,11 +256,13 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
     const failures = new Set();
     for (const reminder of due) {
       if (stopped) return;
-      // A reminder cancelled or delivered since the pass began is skipped.
-      if (!find(reminder.id)) continue;
+      // A reminder cancelled, delivered or moved to a later time since the pass began is skipped; one edited since
+      // is posted as it is now, since an edit never runs while its post is in progress.
+      const current = find(reminder.id);
+      if (!current || Date.parse(current.dueAt) > clock.now()) continue;
       delivering.add(reminder.id);
       try {
-        await chat.send('system', messageOf(reminder, clock.now()), reminder.conversationId, {
+        await chat.send('system', messageOf(current, clock.now()), current.conversationId, {
           transportId: transportIdOf(reminder.id),
         });
       } catch (error) {
@@ -278,36 +290,51 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
     return pass;
   };
 
+  const checkedText = (value) => {
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > MAX_TEXT)
+      throw bad(`text must contain 1–${MAX_TEXT} characters`);
+    const text = value.trim();
+    if (IRC_CONTROL.test(text)) throw bad('text cannot contain IRC control delimiters');
+    if (mentions(text).length)
+      throw bad('The text cannot mention anyone; the reminder mentions the agent you name, and only that agent');
+    return text;
+  };
+  const checkedTime = (value) => {
+    const { dueAt, zone } = parseTime(value);
+    if (Date.parse(dueAt) <= clock.now()) throw bad(`${formatTime(dueAt, zone)} has already passed`);
+    return { dueAt, zone };
+  };
+  // The agent to mention: registered, in the conversation, and still taking turns.
+  const checkedAgent = (agentId, conversation) => {
+    if (typeof agentId !== 'string' || !agentId) throw bad('agentId must name the agent to mention');
+    const agent = store.agent(agentId);
+    if (!agent) throw bad(`Unknown agent @${agentId}; register the agent first`);
+    if (!conversation.members.includes(agent.id))
+      throw bad(`@${agent.id} is not in ${conversation.id}; invite the agent to the room first`);
+    if (agent.status === 'stopped') throw bad(`@${agent.id} is retired and runs no more turns`);
+    return agent.id;
+  };
+  const checkedFields = (input, allowed) => {
+    for (const key of Object.keys(input)) if (!allowed.includes(key)) throw bad(`Unknown reminder field ${key}`);
+  };
+
   const create = (input, from) => {
     lead(from);
-    for (const key of Object.keys(input))
-      if (!['from', 'at', 'conversationId', 'agentId', 'text'].includes(key))
-        throw bad(`Unknown reminder field ${key}`);
-    const { dueAt, zone } = parseTime(input.at);
-    if (Date.parse(dueAt) <= clock.now()) throw bad(`${formatTime(dueAt, zone)} has already passed`);
+    checkedFields(input, ['from', 'at', 'conversationId', 'agentId', 'text']);
+    const { dueAt, zone } = checkedTime(input.at);
     if (typeof input.conversationId !== 'string') throw bad('conversationId must name a conversation');
     const conversation = store.conversation(input.conversationId);
     if (!conversation) throw bad(`Unknown conversation ${input.conversationId}`, 404);
     if (!conversation.members.includes(from)) throw bad(`@${from} is not a member of ${conversation.id}`, 403);
-    if (typeof input.agentId !== 'string' || !input.agentId) throw bad('agentId must name the agent to mention');
-    const agent = store.agent(input.agentId);
-    if (!agent) throw bad(`Unknown agent @${input.agentId}; register the agent first`);
-    if (!conversation.members.includes(agent.id))
-      throw bad(`@${agent.id} is not in ${conversation.id}; invite the agent to the room first`);
-    if (agent.status === 'stopped') throw bad(`@${agent.id} is retired and runs no more turns`);
-    if (typeof input.text !== 'string' || !input.text.trim() || input.text.trim().length > MAX_TEXT)
-      throw bad(`text must contain 1–${MAX_TEXT} characters`);
-    const text = input.text.trim();
-    if (IRC_CONTROL.test(text)) throw bad('text cannot contain IRC control delimiters');
-    if (mentions(text).length)
-      throw bad('The text cannot mention anyone; the reminder mentions the agent you name, and only that agent');
+    const agentId = checkedAgent(input.agentId, conversation);
+    const text = checkedText(input.text);
     /** @type {Reminder} */
     const reminder = {
       id: `rem-${randomUUID().slice(0, 8)}`,
       dueAt,
       zone,
       conversationId: conversation.id,
-      agentId: agent.id,
+      agentId,
       text,
       createdBy: from,
       createdAt: new Date(clock.now()).toISOString(),
@@ -318,19 +345,48 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
     return show(reminder);
   };
 
-  const cancel = (id, from) => {
-    lead(from);
+  // A reminder that was cancelled, posted or is being posted cannot be changed or cancelled. Everything between
+  // this check and the write is synchronous, so a pass cannot post the reminder in between.
+  const pendingOrRefuse = (id) => {
     const reminder = stored(id);
     if (!reminder) throw bad(`Unknown reminder ${id}`, 404);
     if (reminder.cancelledAt) throw bad(`Reminder ${id} was cancelled at ${reminder.cancelledAt}`, 409);
     const messageId = deliveredAs(id);
     if (messageId !== null) throw bad(`Reminder ${id} was already delivered as message #${messageId}`, 409);
     if (delivering.has(id)) throw bad(`Reminder ${id} is being posted now`, 409);
+    return reminder;
+  };
+
+  const cancel = (id, from) => {
+    manager(from);
+    const reminder = pendingOrRefuse(id);
     const cancelled = { ...reminder, cancelledAt: new Date(clock.now()).toISOString(), cancelledBy: from };
     store.db.prepare('UPDATE reminders SET data=? WHERE id=?').run(JSON.stringify(cancelled), id);
     store.changed(['reminders', id]);
     arm();
     return show(cancelled);
+  };
+
+  // Changes the time, the text or the agent of a pending reminder, with the checks of `create`. The conversation
+  // stays: a reminder meant for another one is cancelled and set again.
+  const update = (id, input, from) => {
+    manager(from);
+    checkedFields(input, ['from', 'at', 'agentId', 'text']);
+    if (input.at === undefined && input.agentId === undefined && input.text === undefined)
+      throw bad('Give at least one of at, agentId and text to change');
+    const reminder = pendingOrRefuse(id);
+    const changed = { ...reminder };
+    if (input.at !== undefined) Object.assign(changed, checkedTime(input.at));
+    if (input.agentId !== undefined) {
+      const conversation = store.conversation(reminder.conversationId);
+      if (!conversation) throw bad(`Unknown conversation ${reminder.conversationId}`, 404);
+      changed.agentId = checkedAgent(input.agentId, conversation);
+    }
+    if (input.text !== undefined) changed.text = checkedText(input.text);
+    store.db.prepare('UPDATE reminders SET data=? WHERE id=?').run(JSON.stringify(changed), id);
+    store.changed(['reminders', id]);
+    arm();
+    return show(changed);
   };
 
   // An agent reads the reminders of its own conversations; the user reads all of them.
@@ -357,6 +413,11 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
       send(response, 201, create(input, actor(request, input)));
       return true;
     }
+    if (request.method === 'PATCH' && id) {
+      const input = await body(request);
+      send(response, 200, update(id, input, actor(request, input)));
+      return true;
+    }
     if (request.method === 'DELETE' && id) {
       const input = await body(request);
       send(response, 200, cancel(id, actor(request, input)));
@@ -369,6 +430,7 @@ export function createReminders({ store, chat, clock = systemClock, log = (text)
     list,
     find,
     create,
+    update,
     cancel,
     handle,
     deliverDue,

@@ -211,6 +211,16 @@
               </div>
             </section>
 
+            <section class="reminders-section" id="reminders-section" aria-labelledby="reminders-title" hidden>
+              <div class="section-heading">
+                <div class="section-title">
+                  <h2 id="reminders-title">Reminders</h2>
+                  <span class="count-pill" id="reminders-count">0</span>
+                </div>
+              </div>
+              <div class="reminder-rows reminder-list" id="reminder-list"></div>
+            </section>
+
             <section class="metrics" aria-label="Team status">
               <div class="metric">
                 <div class="metric-label">
@@ -557,8 +567,29 @@
                 </div>
               </div>
               <div class="chat-actions">
-                <span class="chat-count" id="conversation-reminders" hidden></span
-                ><span class="chat-count" id="chat-count">0 messages</span
+                <button
+                  class="chat-count reminder-note"
+                  type="button"
+                  id="conversation-reminders"
+                  popovertarget="conversation-reminder-list"
+                  aria-haspopup="dialog"
+                  aria-controls="conversation-reminder-list"
+                  aria-expanded="false"
+                  hidden
+                ></button>
+                <div
+                  class="reminder-popover"
+                  id="conversation-reminder-list"
+                  popover="auto"
+                  role="dialog"
+                  aria-labelledby="conversation-reminder-title"
+                >
+                  <h2 class="reminder-popover-title" id="conversation-reminder-title">
+                    Reminders in this conversation
+                  </h2>
+                  <div class="reminder-rows" id="conversation-reminder-rows"></div>
+                </div>
+                <span class="chat-count" id="chat-count">0 messages</span
                 ><button class="text-button" type="button" id="invite-members" hidden>Invite agents</button
                 ><button class="button secondary" type="button" id="new-room">＋ Room</button>
               </div>

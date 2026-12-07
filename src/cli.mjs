@@ -41,6 +41,7 @@ Usage: node src/cli.mjs COMMAND [options]
                    offset or zone: 2026-12-07T20:40+01:00, 2026-12-07T19:40Z or "2026-12-07 20:40 Europe/Berlin".
                    A reminder due while Mu was not running is posted at its next start, with how late it is)
   reminder list   (pending reminders of your conversations)
+  reminder update --id ID [--at TIME] [--agent ID] [--text TEXT]  (lead; a pending reminder, checked as at create)
   reminder cancel --id ID  (lead)
   activity add    --text TEXT [--lane focus|control] [--task-ids IDS]  (lead; focus: waits on the user, control: waits on others)
   activity list   [--include-checked]
@@ -129,6 +130,7 @@ const commandOptions = {
   'waiting:remove': ['id', 'from'],
   'reminder:create': ['at', 'conversation', 'room', 'agent', 'text', 'from'],
   'reminder:list': [],
+  'reminder:update': ['id', 'at', 'agent', 'text', 'from'],
   'reminder:cancel': ['id', 'from'],
   'activity:add': ['text', 'lane', 'task-ids', 'from'],
   'activity:list': ['include-checked'],
@@ -651,6 +653,17 @@ export async function main(
       });
     case 'reminder:list':
       return request(url, '/api/reminders');
+    case 'reminder:update': {
+      const body = { from: values.from ?? env.MU_AGENT_ID ?? 'user' };
+      if (values.at !== undefined) body.at = values.at;
+      if (values.agent !== undefined) body.agentId = values.agent;
+      if (values.text !== undefined) body.text = values.text;
+      if (Object.keys(body).length === 1) throw new Error('Provide --at, --agent or --text to change.');
+      return request(url, `/api/reminders/${encodeURIComponent(required(values.id, '--id'))}`, {
+        method: 'PATCH',
+        body,
+      });
+    }
     case 'reminder:cancel':
       return request(url, `/api/reminders/${encodeURIComponent(required(values.id, '--id'))}`, {
         method: 'DELETE',
