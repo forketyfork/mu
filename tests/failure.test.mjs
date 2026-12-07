@@ -308,7 +308,10 @@ test('automatic recipient prefixes preserve a leading Markdown heading', async (
   assert.ok(lexer(sent[0]).some((token) => token.type === 'heading' && token.depth === 2 && token.text === 'Findings'));
 });
 
-async function routedReplies(t, { from, reply, agentId = 'worker', autoRouted = false, stopped = [] }) {
+async function routedReplies(
+  t,
+  { from, reply, agentId = 'worker', autoRouted = false, stopped = [], conversationId = 'task-room' },
+) {
   const store = new Store();
   for (const [id, role] of [
     ['lead', 'lead'],
@@ -345,7 +348,7 @@ async function routedReplies(t, { from, reply, agentId = 'worker', autoRouted = 
     await until(() => !runner.active.size);
     store.close();
   });
-  store.addMessage('trigger', from, `@${agentId} please do it`, 'task-room', { autoRouted });
+  store.addMessage('trigger', from, `@${agentId} please do it`, conversationId, { autoRouted });
   runner.kick();
   await until(() => !runner.active.size);
   return Object.assign(sent, { store });
@@ -365,9 +368,12 @@ test('a final reply to a request from the user in a room reaches the user, not t
   assert.ok(!sent.store.inbox('lead').some((item) => item.id === stored.id));
 });
 
-test('a final reply to a system message, such as a reminder, reaches the lead, or the user for the lead', async (t) => {
+test('a final reply to a system message, such as a reminder, reaches the lead when present, otherwise the user', async (t) => {
   const worker = await routedReplies(t, { from: 'system', reply: 'Published.' });
   assert.equal(worker[0].text, '@lead\n\nPublished.');
+  const direct = await routedReplies(t, { from: 'system', reply: 'Published.', conversationId: 'dm-worker' });
+  assert.equal(direct[0].conversationId, 'dm-worker');
+  assert.equal(direct[0].text, '@user\n\nPublished.');
   const lead = await routedReplies(t, { from: 'system', reply: 'Restart confirmed.', agentId: 'lead' });
   assert.equal(lead[0].text, '@user\n\nRestart confirmed.');
 });
