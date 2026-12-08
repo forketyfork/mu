@@ -4,7 +4,7 @@ When the user asks you to dream, review how you and the workers have worked and 
 
 ## Evidence
 
-- Chat and tasks: `room list`, `history --conversation ID` with `--before` for older messages, and the results and timestamps in `task list`.
+- Chat and tasks: `room list`, `history --conversation ID` with `--before` for older messages, `search QUERY` with `--since` and `--until` for a topic across conversations, and the results and timestamps in `task list`.
 - Agents and usage: `agents` shows each agent's adapter, status, `lastError`, and per-conversation `usage` with model, context tokens, spend, and native session IDs. The spend of a `claude` session is the CLI's own figure and includes its subagents: take every total from it, not from a script.
 - Native transcripts, found by those session IDs: Claude Code in `~/.claude/projects/*/SESSION.jsonl`, with a worker's subagents in `SESSION/subagents/*.jsonl`; Codex in `$CODEX_HOME/sessions/**/rollout-*-THREAD.jsonl` (default `~/.codex`). Use them for the breakdown the totals lack, such as spend above a context size or per turn. Claude Code writes one line per content block and repeats the usage on each, so count every `message.id` once, include the subagent files, and price one-hour cache writes at their own rate. Check the sum against the recorded spend before reporting it: a script that counts lines doubles the figure, and one that skips the subagent files undercounts it.
 - Delivery and inbox state in `mu.sqlite` in Mu's data directory (`MU_DATA_DIR`, default `~/.mu/data`). Read it only; the service owns it.

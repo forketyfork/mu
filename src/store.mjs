@@ -109,6 +109,9 @@ export class Store extends EventEmitter {
       CREATE TABLE IF NOT EXISTS message_contexts (message_id INTEGER PRIMARY KEY REFERENCES messages(id), data TEXT NOT NULL);
       -- The runner looks for contexts to write on every kick, and written ones accumulate.
       CREATE INDEX IF NOT EXISTS message_context_status ON message_contexts(json_extract(data,'$.status'));
+      -- The full-text index of the messages, by message ID. Messages never change, so each one is indexed once, in the
+      -- transaction that stores it; the conversation is kept to scope a search without reading the message.
+      CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(text, conversation_id UNINDEXED, tokenize='porter unicode61');
       CREATE TABLE IF NOT EXISTS eval_runs (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS eval_results (run_id INTEGER NOT NULL REFERENCES eval_runs(id), digest TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(run_id,digest));
       CREATE INDEX IF NOT EXISTS eval_result_history ON eval_results(digest,run_id DESC);
@@ -136,6 +139,11 @@ export class Store extends EventEmitter {
             .prepare('UPDATE messages SET data=? WHERE id=?')
             .run(JSON.stringify({ ...message, conversationId: 'common' }), row.id);
       }
+      // Indexes the messages that have no index entry: all of them in a database from before the search, and any that
+      // an older version stored after it. Message IDs only grow, so the newest indexed one marks the rest.
+      this.db.exec(`INSERT INTO message_search (rowid,text,conversation_id)
+        SELECT id, COALESCE(json_extract(data,'$.text'),''), json_extract(data,'$.conversationId') FROM messages
+        WHERE id > (SELECT COALESCE(MAX(rowid),0) FROM message_search)`);
       for (const row of this.db.prepare('SELECT id,data FROM agents').all()) {
         let agent = parseData(row);
         const stored = agent;
@@ -314,6 +322,9 @@ export class Store extends EventEmitter {
         .prepare('INSERT INTO messages (transport_id,data) VALUES (?,?)')
         .run(transportId, JSON.stringify(message));
       message.id = Number(lastInsertRowid);
+      this.db
+        .prepare('INSERT INTO message_search (rowid,text,conversation_id) VALUES (?,?,?)')
+        .run(message.id, text, conversationId);
       if (attachment)
         this.db.prepare('INSERT INTO attachments (message_id,html) VALUES (?,?)').run(message.id, attachment.html);
       for (const agent of this.agents()) {
@@ -346,6 +357,46 @@ export class Store extends EventEmitter {
             )
             .all(conversationId, before, limit);
     return rows.reverse().map(withContext);
+  }
+  /**
+   * The messages that match an FTS5 expression, best match first (BM25, then the newest). `conversationIds` limits the
+   * search to those conversations, and null searches all of them; `since` and `until` are ISO instants, both inclusive.
+   * @param {string} match
+   * @param {{ conversationIds: string[] | null, since?: string, until?: string, limit: number }} options
+   */
+  search(match, { conversationIds, since, until, limit }) {
+    if (conversationIds?.length === 0) return [];
+    const where = ['message_search MATCH ?'];
+    const parameters = [match];
+    if (conversationIds) {
+      where.push(`conversation_id IN (${conversationIds.map(() => '?').join(',')})`);
+      parameters.push(...conversationIds);
+    }
+    for (const [bound, operator] of [
+      [since, '>='],
+      [until, '<='],
+    ])
+      if (bound !== undefined) {
+        where.push(`json_extract(m.data,'$.createdAt') ${operator} ?`);
+        parameters.push(bound);
+      }
+    return this.db
+      .prepare(
+        `SELECT message_search.rowid AS id, m.data, snippet(message_search,0,'«','»','…',16) AS snippet
+         FROM message_search JOIN messages m ON m.id=message_search.rowid
+         WHERE ${where.join(' AND ')} ORDER BY bm25(message_search), message_search.rowid DESC LIMIT ?`,
+      )
+      .all(...parameters, limit)
+      .map((row) => {
+        const message = parseData(row);
+        return {
+          id: Number(row.id),
+          conversationId: message.conversationId,
+          from: message.from,
+          createdAt: message.createdAt,
+          snippet: /** @type {string} */ (row.snippet).replace(/\s+/g, ' '),
+        };
+      });
   }
   // Ascending from the message after `after`; a dashboard that missed messages catches up with these.
   messagesAfter(conversationId, after, limit = 300) {

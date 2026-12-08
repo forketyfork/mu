@@ -39,12 +39,14 @@ node src/cli.mjs attachment --message 120             # print the HTML attached 
 node src/cli.mjs say --conversation dm-lead --choices "Merge|Wait" "The review passed. Merge it now?"
 node src/cli.mjs history --conversation issue-42
 node src/cli.mjs history --conversation issue-42 --after 120   # only messages after #120
+node src/cli.mjs search "merge queue" fail* --since 2026-12-01   # full-text search of your conversations
 node src/cli.mjs room create --name "Issue 42" --id issue-42 --members lead
 node src/cli.mjs room invite --conversation issue-42 --members worker-two
 node src/cli.mjs room list
 ```
 
 - `chat` is a chat client for you in the terminal; it runs no model. It shows the conversation's latest 20 messages and then each new one within about a second; `history` reads further back.
+- `search QUERY` finds messages by their text in every conversation you are a member of (the user searches all of them), best match first, and prints `{ results: [{ id, conversationId, from, createdAt, snippet }] }`. The snippet is the best passage of the text, with the matched words in `«»`; read the message in its place with `history --conversation ID --after HIT_ID-1`. Every word of the query must occur, in any order; `"two words"` must occur as a phrase; a trailing `*` matches a prefix (`deploy*`); words are matched by stem (`deploying` finds `deploy`) and without accents. Punctuation is not syntax, so `task-1a2b3c4d` and `AND` are searched for as written. `--conversation ID` (alias `--room`) limits the search to one conversation, which must be yours, and it is never taken from `MU_CONVERSATION_ID`. `--since` and `--until` take a date (midnight UTC: `2026-12-07`) or a time with an offset or zone (`2026-12-07T20:40+01:00`, `2026-12-07 20:40 Europe/Berlin`) and are inclusive, so `--until 2026-12-07` ends at the start of that day. `--limit` is 1–100 (default 20). It searches message text only: not attachment pages, full contexts, task records or visuals. A service started before this feature answers `search` with an error: restart Mu.
 - `say` posts to `--conversation` (alias `--room`), else to `MU_CONVERSATION_ID`, else to the common room. A private chat with an agent is `dm-<agent id>`. Sending to an unknown conversation, or to a room you are not a member of, fails.
 - `room create` records the conversation it was created from; `--source-conversation ID` sets it explicitly, so that the lead reports back to your original chat.
 - Messages can hold up to 64 KiB of UTF-8 text.

@@ -12,6 +12,7 @@ import { AgentSockets, Identity, bearer } from './identity.mjs';
 import { createTasks } from './tasks.mjs';
 import { createWaiting } from './waiting.mjs';
 import { createReminders, systemClock } from './reminders.mjs';
+import { matchExpression, searchInstant, searchLimit } from './search.mjs';
 import { answerText, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createContexts } from './contexts.mjs';
@@ -738,6 +739,23 @@ export async function createApp({
         });
         await syncConversation(conversation);
         return send(response, 201, conversation);
+      }
+      if (request.method === 'GET' && pathname === '/api/search') {
+        const { searchParams } = parsed;
+        const match = matchExpression(searchParams.get('q'));
+        const limit = searchLimit(searchParams.get('limit') ?? undefined);
+        const since = searchParams.has('since') ? searchInstant(searchParams.get('since'), 'since') : undefined;
+        const until = searchParams.has('until') ? searchInstant(searchParams.get('until'), 'until') : undefined;
+        if (since !== undefined && until !== undefined && since > until) throw bad('since must not be after until');
+        let conversationIds = null;
+        if (searchParams.has('conversation'))
+          conversationIds = [conversationFor(searchParams.get('conversation'), request.caller).id];
+        else if (request.caller !== 'user')
+          conversationIds = store
+            .conversations()
+            .filter((conversation) => conversation.members.includes(request.caller))
+            .map((conversation) => conversation.id);
+        return send(response, 200, { results: store.search(match, { conversationIds, since, until, limit }) });
       }
       const conversationMatch = pathname.match(/^\/api\/conversations\/([a-z][a-z0-9-]{0,31})\/(members|messages)$/);
       if (conversationMatch) {

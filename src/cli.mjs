@@ -29,6 +29,11 @@ Usage: node src/cli.mjs COMMAND [options]
   room invite     --conversation ID --members worker-one,worker-two
   room list
   history         [--conversation ID] [--before MESSAGE_ID | --after MESSAGE_ID] [--limit COUNT]
+  search          QUERY [--conversation ID] [--since TIME] [--until TIME] [--limit COUNT]
+                  (full-text search of the messages in your conversations, best match first; every word must occur,
+                   "quoted words" are a phrase, a trailing * matches a prefix. TIME is a date, midnight UTC, or has
+                   an offset or zone: 2026-12-07, 2026-12-07T20:40+01:00. Each hit has an ID and a snippet; read the
+                   message with history --conversation ID --after HIT_ID-1 --limit 1)
   task create     --title TITLE --conversation ID [--description TEXT] [--agents worker-one,reviewer]
   task list       [--include-verified] [--conversation ID]
   task update     --id ID [--title TEXT] [--description TEXT] [--result TEXT | --file FILE] [--status active|ready] [--agents IDS]
@@ -121,6 +126,7 @@ const commandOptions = {
   'room:invite': ['conversation', 'room', 'members', 'from'],
   'room:list': [],
   history: ['conversation', 'room', 'before', 'after', 'limit'],
+  search: ['conversation', 'room', 'since', 'until', 'limit'],
   'task:create': ['title', 'description', 'conversation', 'room', 'source-conversation', 'agents', 'from'],
   'task:list': ['include-verified', 'conversation', 'room'],
   'task:update': ['id', 'title', 'description', 'result', 'file', 'status', 'agents', 'from'],
@@ -452,7 +458,11 @@ export async function main(
     if (options[flag]) options[flag] = { type: 'boolean' };
   // The options are chosen per command, so parseArgs cannot type the values; every option is a string except the boolean flags.
   /** @type {{values: Record<string, any>, positionals: string[]}} */
-  const { values, positionals } = parseArgs({ args, options, allowPositionals: command === 'say' });
+  const { values, positionals } = parseArgs({
+    args,
+    options,
+    allowPositionals: command === 'say' || command === 'search',
+  });
   if (values.help) return help;
   const url = values.url ?? env.MU_URL ?? 'http://127.0.0.1:4310';
   const selectedConversation = conversationOption(values);
@@ -594,6 +604,13 @@ export async function main(
       if (values.before !== undefined) query.set('before', String(integer(values.before, '--before', 1)));
       if (values.after !== undefined) query.set('after', String(integer(values.after, '--after', 0)));
       return request(url, `/api/conversations/${encodeURIComponent(conversation)}/messages?${query}`);
+    }
+    case 'search': {
+      const query = new URLSearchParams({ q: required(positionals.join(' '), 'search query') });
+      if (selectedConversation !== undefined) query.set('conversation', selectedConversation);
+      for (const name of ['since', 'until']) if (values[name] !== undefined) query.set(name, values[name]);
+      if (values.limit !== undefined) query.set('limit', String(integer(values.limit, '--limit', 1, 100)));
+      return request(url, `/api/search?${query}`);
     }
     case 'task:create':
       return request(url, '/api/tasks', {
