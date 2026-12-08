@@ -19,12 +19,15 @@ const LIGHT_THEME = 'seed-2533678612';
 test('the full context of a message opens over its button, and the keyboard reaches it', async (t) => {
   const port = await freePort();
   const directory = await shortTempDir(t, 'context-browser');
-  // The worker's CLI: an explanation takes a moment, so the popover shows the agent writing first.
+  // The worker's CLI: it writes the explanation once the test has released it, so that the popover shows the agent
+  // writing for as long as the test looks at it. A fixed delay would end whenever a slow runner is busy elsewhere.
   const script = join(directory, 'agent.mjs');
+  const release = join(directory, 'release');
   await writeFile(
     script,
-    `for await (const _ of process.stdin);
-await new Promise((resolve) => setTimeout(resolve, 1500));
+    `import { existsSync } from 'node:fs';
+for await (const _ of process.stdin);
+while (!existsSync(${JSON.stringify(release)})) await new Promise((resolve) => setTimeout(resolve, 20));
 console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   ? 'You asked \`worker\` to move the nightly import to the new queue. It is done: the import ran twice on the new queue without errors, and the old queue is still there in case you want to roll back.\\n\\nNothing waits for you. The old queue goes away with \`task-cleanup\` next week, unless you say otherwise.'
   : 'NO_REPLY');
@@ -200,6 +203,16 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   await layout('original');
   await shot('button');
 
+  // The page records the reveals of the popover; it is in place before the agent can finish, which it cannot before
+  // the test releases it.
+  await evaluate(`(() => {
+    window.revealed = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (options?.id === 'mu-reveal') window.revealed.push(this.id);
+      return animate.call(this, frames, options);
+    };
+  })()`);
   await click(button);
   await until('the popover opens', popoverOpen);
   await until('the popover says that the worker writes the context', async () =>
@@ -229,14 +242,9 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   assert.equal(still.color, sweeping.color);
   await browser.send('Emulation.setEmulatedMedia', { features: [] }, sessionId);
   const noteBox = await box('#context-popover');
-  await evaluate(`(() => {
-    window.revealed = [];
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (frames, options) {
-      if (options?.id === 'mu-reveal') window.revealed.push(this.id);
-      return animate.call(this, frames, options);
-    };
-  })()`);
+  // Opening to the note was a reveal of its own; the text that follows is the one to count.
+  await evaluate('window.revealed = []');
+  await writeFile(release, '');
   await until('the context is written', () => box('#context-popover .context-text'), 15_000);
   assert.deepEqual(await evaluate('window.revealed'), ['context-popover'], 'the popover opens to the text');
   const popover = await box('#context-popover');

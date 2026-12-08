@@ -540,6 +540,15 @@ const rewritingPage = (every) => `<!doctype html><title>Rewrite</title><input id
   ${every ? `window.timer ??= setInterval(rewrite, ${every});` : ''}
 </script>`;
 
+// The same step for a click on the message box: the keys typed before the browser has moved the keyboard there are
+// lost, which a user, who is slower than the browser, never sees.
+async function composerHasKeyboard(evaluate) {
+  await until(
+    'the keyboard in the message box',
+    async () => (await evaluate(`document.hasFocus() && document.activeElement?.id === 'message-input'`)) === true,
+  );
+}
+
 const centerOf = (evaluate, selector) =>
   evaluate(
     `(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`,
@@ -565,6 +574,7 @@ test('a page that rewrites itself does not keep the keyboard the user took back'
 test('a page that was not given the keyboard and rewrites itself gets none of the keys typed into the message box', async (t) => {
   const { browser, sessionId, evaluate, inFrame } = await runAttachment(t, rewritingPage(100));
   await clickAt(browser, sessionId, await centerOf(evaluate, '#message-input'));
+  await composerHasKeyboard(evaluate);
   await typeKeys(browser, sessionId, 'hello world');
   await sleep(500);
   assert.deepEqual(
@@ -583,6 +593,7 @@ test('a page that the user left right after Run does not get the keyboard when i
     afterRun: async ({ browser, sessionId, evaluate }) =>
       clickAt(browser, sessionId, await centerOf(evaluate, '#message-input')),
   });
+  await composerHasKeyboard(evaluate);
   await sleep(500);
   await typeKeys(browser, sessionId, 'abc');
   await sleep(300);

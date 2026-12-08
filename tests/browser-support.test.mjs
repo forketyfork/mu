@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -105,7 +105,16 @@ test('a helper that outlives the browser does not keep the test file running', a
   });
   const directory = await shortTempDir(t, 'browser');
   pidFile = join(directory, 'helper.pid');
-  const chrome = await standIn(t, `sleep 30 &\necho $! > '${pidFile}'\nexit 3`);
+  // The helper leaves the process group of the browser, which is stopped with it, as a helper that sets up a session of
+  // its own can. The browser exits once the helper has done so.
+  const ready = join(directory, 'helper.ready');
+  const chrome = await standIn(
+    t,
+    `perl -MPOSIX -e 'POSIX::setsid(); open(F, ">", $ARGV[0]); close(F); exec "sleep", "30"' '${ready}' &
+echo $! > '${pidFile}'
+while [ ! -e '${ready}' ]; do sleep 0.02; done
+exit 3`,
+  );
   const file = join(directory, 'helper.test.mjs');
   await writeFile(
     file,
@@ -125,4 +134,29 @@ test('starts a browser that leaves a helper', async (t) => {
   ).catch((error) => error);
   assert.equal(run.code ?? 0, 0, run.stdout + run.stderr);
   assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+});
+
+test('the profile of a browser is deleted although its helpers write to it until they are stopped', async (t) => {
+  // Chrome's helpers keep writing to the profile while it is deleted, and the deletion fails with ENOTEMPTY unless the
+  // whole group of processes is stopped first. The stand-in leaves such a helper in its group and exits.
+  const directory = await shortTempDir(t, 'browser');
+  const profileFile = join(directory, 'profile.path');
+  const pidFile = join(directory, 'writer.pid');
+  t.after(async () => {
+    const pid = Number(await readFile(pidFile, 'utf8').catch(() => 0));
+    if (pid) process.kill(pid, 'SIGKILL');
+  });
+  const chrome = await standIn(
+    t,
+    `for argument; do case "$argument" in --user-data-dir=*) profile="\${argument#*=}";; esac; done
+echo "$profile" > '${profileFile}'
+(while :; do mkdir -p "$profile/Default/Cache"; echo x > "$profile/Default/Cache/f$RANDOM"; done) &
+echo $! > '${pidFile}'
+exit 3`,
+  );
+  await t.test('starts the browser', async (inner) => {
+    await startBrowser(inner, { chrome }).catch(() => {});
+  });
+  const profile = (await readFile(profileFile, 'utf8')).trim();
+  await assert.rejects(stat(profile), { code: 'ENOENT' }, `${profile} is still there`);
 });
