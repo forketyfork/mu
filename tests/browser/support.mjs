@@ -146,6 +146,17 @@ function earlyExit(chrome, { code, signal, stderr, elapsed }) {
   );
 }
 
+function killGroup(child, signal) {
+  // A browser that failed to start has no process, hence no group.
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    // The group is gone already when Chrome has exited and none of its helpers is left.
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
+
 // Starts a headless browser with a throwaway profile, and returns the connection to it. `chrome` names the binary; `args` are further switches.
 export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {}) {
   assert.ok(existsSync(binary), `No browser at ${binary}; set CHROME to the binary of Google Chrome or Chromium`);
@@ -167,7 +178,8 @@ export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {
       ...args,
       'about:blank',
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
+    // Its own process group, so that the whole tree can be stopped: Chrome's helpers write to the profile too.
+    { stdio: ['ignore', 'ignore', 'pipe'], detached: true },
   );
   let stderr = '';
   chrome.stderr.setEncoding('utf8');
@@ -180,15 +192,24 @@ export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {
     failure = new Error(`${binary} did not start: ${error.message}`);
   });
   // Not 'close': that waits for every process that holds the stderr pipe, and Chrome's helpers can outlive it.
+  // A browser that could not be started has no exit to wait for.
+  const exited = new Promise((resolve) => {
+    chrome.once('exit', resolve);
+    chrome.once('error', resolve);
+  });
   chrome.once('exit', (code, signal) => {
     failure ??= earlyExit(binary, { code, signal, stderr, elapsed: Date.now() - started });
   });
   t.after(async () => {
-    chrome.kill('SIGKILL');
+    // Killing only Chrome leaves its helpers (GPU, network, renderers) writing to the profile while it is deleted, and
+    // the deletion fails with ENOTEMPTY. The group dies together; the profile goes once Chrome itself is gone.
+    killGroup(chrome, 'SIGKILL');
     // A helper that outlives Chrome would keep the pipe, and with it the test file, open.
     chrome.stderr.destroy();
-    await sleep(300);
-    await rm(profile, { recursive: true, force: true });
+    await exited;
+    // A helper may still be closing its last files a moment after the signal; a retry covers that, an error after the
+    // retries is real.
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   const browser = await cdp(debugPort, () => failure);
   t.after(() => browser.close());
@@ -202,11 +223,13 @@ export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {
  * @param {string} row The selector of the message's row.
  */
 export const messageTint = (evaluate, row) =>
-  evaluate(`(async () => {
-    // The tint fades in and out; read it once the fade is over.
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  evaluate(`(() => {
     const rowElement = document.querySelector(${JSON.stringify(row)});
     const main = rowElement.querySelector('.message-main');
+    // The tint fades in and out, and a transition advances with the frames the browser draws, not with the clock: a
+    // runner that draws none for a while leaves the start color in place however long the check waits. Finishing the
+    // fade reads the color it ends in.
+    for (const animation of main.getAnimations()) animation.finish();
     const rect = (element) => {
       const { x, y, width, height } = element.getBoundingClientRect();
       return [x, y, width, height];
