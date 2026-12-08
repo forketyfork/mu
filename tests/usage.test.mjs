@@ -501,3 +501,54 @@ console.log(${JSON.stringify(events[2])});
   await until(() => !runner.active.size);
   assert.equal(store.agent('worker').usage['dm-worker'].sessions['claude-session'].costUsd, 0.2088886);
 });
+
+// A Claude CLI on PATH that prints the events in `output` and then exits 1, or runs on while `hang` exists.
+async function failingClaude(t) {
+  await mkdir(join(ROOT, '.tmp'), { recursive: true });
+  const directory = await mkdtemp(join(ROOT, '.tmp/usage-failed-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, 'output.jsonl');
+  const hang = join(directory, 'hang');
+  await writeFile(
+    join(directory, 'claude'),
+    `#!${process.execPath}
+import { existsSync, readFileSync } from 'node:fs';
+for await (const chunk of process.stdin) {}
+process.stdout.write(readFileSync(${JSON.stringify(output)}, 'utf8'));
+while (existsSync(${JSON.stringify(hang)})) await new Promise((resolve) => setTimeout(resolve, 10));
+process.exit(1);
+`,
+  );
+  await chmod(join(directory, 'claude'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${directory}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+  });
+  return { prints: (events) => writeFile(output, events), hangs: () => writeFile(hang, '') };
+}
+const spentIn = (store, session) => store.agent('worker').usage?.['dm-worker']?.sessions?.[session]?.costUsd;
+
+test('a turn whose CLI exits 1 after it reported its spend still counts that spend', async (t) => {
+  const cli = await failingClaude(t);
+  const { store, runner } = await setup(t, 'claude');
+  await cli.prints(claudeTurn({ session: 'failed-session', cost: 0.05 }));
+  await turn(store, runner, 1);
+  assert.equal(store.agent('worker').status, 'error');
+  assert.match(store.agent('worker').lastError, /exited 1/);
+  assert.equal(spentIn(store, 'failed-session'), 0.05);
+});
+
+test('an explanation past its deadline still counts what its CLI reported it spent', async (t) => {
+  const cli = await failingClaude(t);
+  const { store, runner } = await setup(t, 'claude');
+  await cli.prints(claudeTurn({ session: 'explaining-session', cost: 0.08 }));
+  await cli.hangs();
+  runner.explainTimeoutMs = 500;
+  const message = store.addMessage('explained', 'worker', 'Measured.', 'dm-worker');
+  store.requestContext(message.id, 'worker');
+  runner.kick();
+  await until(() => store.messageContext(message.id).status === 'failed' && !runner.explaining.size);
+  assert.match(store.messageContext(message.id).error, /did not finish the explanation/);
+  assert.equal(spentIn(store, 'explaining-session'), 0.08);
+});

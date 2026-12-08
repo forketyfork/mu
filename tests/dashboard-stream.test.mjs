@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { createApp, ROOT } from '../src/server.mjs';
-import { Store } from '../src/store.mjs';
+import { CHANGE_KINDS, Store } from '../src/store.mjs';
 import { createDashboardStream } from '../src/dashboard.mjs';
 import { applyChanges, conversationActivity } from '../public/model.js';
 import { freePort, listenLocal, shortTempDir, temporaryMuHome } from './isolation.mjs';
@@ -628,18 +628,15 @@ function memoryStream(records) {
     },
   });
   const dashboard = createDashboardStream({
-    sources: Object.fromEntries(
-      ['agents', 'tasks', 'waiting', 'activities', 'conversations', 'visuals', 'reminders'].map((kind) => [
-        kind,
-        source(kind),
-      ]),
-    ),
+    sources: Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, source(kind)])),
     lastMessageIds: () => ({}),
     transport: () => ({ connected: true }),
     adapters: [],
   });
+  // A response that closes when it ends, as a real one does, so that the stream stops its keepalive timer.
   const response = () => {
     const events = [];
+    const closed = [];
     return {
       events,
       writeHead() {},
@@ -648,8 +645,12 @@ function memoryStream(records) {
         const event = /^event: (\S+)$/m.exec(text)?.[1];
         if (event) events.push({ event, data: JSON.parse(/^data: (.*)$/m.exec(text)[1]) });
       },
-      on() {},
-      end() {},
+      on(name, listener) {
+        if (name === 'close') closed.push(listener);
+      },
+      end() {
+        for (const listener of closed.splice(0)) listener();
+      },
     };
   };
   return { dashboard, response, reads: () => reads };
@@ -702,6 +703,41 @@ test('a dashboard that connects between two changes of one record in one turn st
   dashboard.close();
 });
 
+test('a record that leaves the list but that get still reads is kept on a full refresh; one that is gone is deleted', async () => {
+  // As the contexts are: the list leaves out a written one, which dashboards keep.
+  const contexts = { 1: { id: '1', status: 'pending' } };
+  // Only for its fake response.
+  const { dashboard, response } = memoryStream({});
+  dashboard.close();
+  const source = {
+    list: () => Object.values(contexts).filter((context) => context.status !== 'ready'),
+    get: (id) => contexts[id] ?? null,
+  };
+  const stream = createDashboardStream({
+    sources: {
+      ...Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, { list: () => [], get: () => null }])),
+      contexts: source,
+    },
+    lastMessageIds: () => ({}),
+    transport: () => ({ connected: true }),
+    adapters: [],
+  });
+  const client = response();
+  stream.connect(/** @type {any} */ (client), undefined);
+  contexts[1] = { id: '1', status: 'ready', text: 'Written.' };
+  stream.change([['contexts', '1']]);
+  await tick();
+  stream.change([['contexts', null]]);
+  await tick();
+  assert.deepEqual(fold(client.events).contexts, [{ id: '1', status: 'ready', text: 'Written.' }]);
+  delete contexts[1];
+  stream.change([['contexts', null]]);
+  await tick();
+  assert.deepEqual(fold(client.events).contexts, []);
+  assert.equal(client.events.length, 3, 'the snapshot, the written context and its deletion');
+  stream.close();
+});
+
 test('a dashboard that connects after the stream closed gets a network failure, so it retries and cannot hold the shutdown open', async (t) => {
   const records = { agents: {}, tasks: {}, waiting: {}, activities: {}, conversations: {}, visuals: {} };
   const { dashboard } = memoryStream(records);
@@ -719,6 +755,39 @@ test('a dashboard that connects after the stream closed gets a network failure, 
   });
   assert.equal(outcome, 'failed ECONNRESET');
   await new Promise((resolve) => server.close(resolve));
+});
+
+test('a final record is sent once, and the stream keeps nothing of it', async () => {
+  // As a written context is: it never changes again and is never removed.
+  const contexts = { 1: { id: '1', status: 'pending' } };
+  // Only for its fake response.
+  const { dashboard, response } = memoryStream({});
+  dashboard.close();
+  const stream = createDashboardStream({
+    sources: {
+      ...Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, { list: () => [], get: () => null }])),
+      contexts: {
+        list: () => Object.values(contexts).filter((context) => context.status !== 'ready'),
+        get: (id) => contexts[id] ?? null,
+        final: (/** @type {{ id: string, status: string }} */ context) => context.status === 'ready',
+      },
+    },
+    lastMessageIds: () => ({}),
+    transport: () => ({ connected: true }),
+    adapters: [],
+  });
+  const client = response();
+  stream.connect(/** @type {any} */ (client), undefined);
+  assert.equal(stream.held().contexts, 1);
+  contexts[1] = { id: '1', status: 'ready', text: 'Written.' };
+  stream.change([['contexts', '1']]);
+  await tick();
+  assert.equal(stream.held().contexts, 0);
+  stream.change([['contexts', null]]);
+  await tick();
+  assert.deepEqual(fold(client.events).contexts, [{ id: '1', status: 'ready', text: 'Written.' }]);
+  assert.equal(client.events.length, 2, 'the snapshot and the written context');
+  stream.close();
 });
 
 test('a change named after the stream closed reads no source', async () => {
@@ -764,16 +833,18 @@ test('the snapshot and every batch after it add up to the current workspace, ste
     assert.ok(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(value)}`);
     return value;
   };
-  // The records and transport; the sequence, the epoch and the message bookkeeping are compared apart.
+  // Every kind of record, the transport and the adapters; the sequence, the epoch and the message bookkeeping are
+  // compared apart. A written context is sent once and stays with the dashboards that hold it, while one that connects
+  // later reads it with its message (see Source in src/dashboard.mjs), so the snapshot holds only the others.
+  const listed = { contexts: (records) => records.filter((context) => context.status !== 'ready') };
   const record = (state) =>
     Object.fromEntries(
-      ['agents', 'tasks', 'waiting', 'activities', 'conversations', 'transport', 'adapters'].map((key) => [
-        key,
-        state[key],
-      ]),
+      [...CHANGE_KINDS, 'transport', 'adapters'].map((key) => [key, (listed[key] ?? ((value) => value))(state[key])]),
     );
+  const filled = new Set();
   const converged = async (step) => {
-    while (app.runner.active.size) await new Promise((resolve) => setTimeout(resolve, 10));
+    while (app.runner.active.size || app.runner.explaining.size)
+      await new Promise((resolve) => setTimeout(resolve, 10));
     await tick();
     // As sent on the wire: rows that SQLite returns have no prototype.
     const expected = JSON.parse(JSON.stringify(app.dashboard.snapshot()));
@@ -781,6 +852,13 @@ test('the snapshot and every batch after it add up to the current workspace, ste
     const state = fold(stream.events);
     assert.deepEqual(record(state), record(expected), step);
     assert.deepEqual(state.lastMessageIds, expected.lastMessageIds, step);
+    for (const context of state.contexts.filter(({ status }) => status === 'ready'))
+      assert.deepEqual(
+        app.store.message(context.messageId).fullContext,
+        { text: context.text, agentId: context.agentId, createdAt: context.completedAt },
+        `${step}: a written context that the stream sent is the one its message carries`,
+      );
+    for (const kind of CHANGE_KINDS) if (state[kind].length) filled.add(kind);
   };
   const lead = () => ({ ...userHeaders(app), Authorization: `Bearer ${app.identity.issue('lead')}` });
 
@@ -841,5 +919,30 @@ test('the snapshot and every batch after it add up to the current workspace, ste
   app.chat.state.connected = true;
   app.chat.emit('change');
   await converged('chat reconnected');
+  const reminder = await call(
+    'POST',
+    '/api/reminders',
+    { at: new Date(Date.now() + 3_600_000).toISOString(), conversationId: 'room-a', agentId: 'auto', text: 'Check' },
+    lead(),
+  );
+  await converged('reminder set');
+  await call('DELETE', `/api/reminders/${reminder.id}`, {}, lead());
+  await converged('reminder cancelled');
+  const auto = () => ({ ...userHeaders(app), Authorization: `Bearer ${app.identity.issue('auto')}` });
+  const visual = await call('POST', '/api/visuals', { source: '# Plan\n\nWhy.\n', conversationId: 'room-a' }, auto());
+  await converged('visual written');
+  await call('PATCH', `/api/visuals/${visual.id}`, { archived: true });
+  await converged('visual archived');
+  // A context that is written, and one that fails, as a manual agent's turns are not Mu's to run.
+  const report = app.store.addMessage('report', 'auto', 'Built.', 'room-a');
+  await call('POST', `/api/messages/${report.id}/context`);
+  await converged('context written');
+  assert.equal(app.dashboard.held().contexts, 0, 'the stream keeps nothing of a written context once it is sent');
+  const note = app.store.addMessage('note', 'dev', 'Noted.', 'room-a');
+  app.store.requestContext(note.id, 'dev');
+  app.runner.kick();
+  await converged('context failed');
+  assert.equal(app.store.messageContext(note.id).status, 'failed');
+  assert.deepEqual([...filled].sort(), [...CHANGE_KINDS].sort(), 'the steps fill every kind of record');
   assert.ok(stream.events.length > 15);
 });

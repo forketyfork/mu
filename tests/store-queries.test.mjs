@@ -36,13 +36,13 @@ function queryPlan(store, sql) {
 // even when SQLite reports a SEARCH on the rowid range, unless an index on the same expression serves it.
 function fullScans(store, statements) {
   return statements
-    .filter((sql) => /\b(messages|inbox)\b/.test(sql))
+    .filter((sql) => /\b(messages|inbox|message_contexts)\b/.test(sql))
     .flatMap((sql) => {
       const plan = store.db
         .prepare(`EXPLAIN QUERY PLAN ${sql}`)
         .all(...Array.from({ length: (sql.match(/\?/g) || []).length }, () => 1))
         .map((row) => String(row.detail));
-      const problems = plan.filter((detail) => /^SCAN (messages|inbox|m|i)\b/.test(detail));
+      const problems = plan.filter((detail) => /^SCAN (messages|inbox|message_contexts|m|i|c)\b/.test(detail));
       if (
         /WHERE[\s\S]*json_extract\(/.test(sql) &&
         !plan.some((detail) => /USING (COVERING )?INDEX \S+ \(<expr>/.test(detail))
@@ -78,6 +78,11 @@ test('reading conversations, messages and inboxes never scans the message histor
     store.messagesFromAfter(room.id, 'lead', 1);
     store.message(3);
     store.answerTo(store.message(3));
+    store.requestContext(3, 'worker');
+    store.updateContext(3, 'worker', { status: 'running' });
+    store.openContexts();
+    store.unwrittenContexts();
+    store.messageContext(3);
     store.lastMessageIds();
     store.inbox('worker');
     store.agents();
@@ -87,7 +92,17 @@ test('reading conversations, messages and inboxes never scans the message histor
     'the conversation read is among the recorded statements',
   );
   assert.deepEqual(fullScans(store, statements), []);
-  const inboxQuery = statements.find((sql) => /SELECT m\.id,m\.data FROM inbox i JOIN messages m/.test(sql));
+  assert.ok(
+    statements.some((sql) => sql.includes("FROM message_contexts WHERE json_extract(data,'$.status')")),
+    'the read of open contexts is among the recorded statements',
+  );
+  assert.ok(
+    statements.some((sql) => sql.includes("IN ('pending','running','failed')")),
+    'the read of the contexts that a dashboard holds is among the recorded statements',
+  );
+  const inboxQuery = statements.find((sql) =>
+    /SELECT m\.id,m\.data,c\.data AS context FROM inbox i JOIN messages m/.test(sql),
+  );
   assert.ok(inboxQuery, 'the pending inbox read is among the recorded statements');
   const inboxPlan = queryPlan(store, inboxQuery);
   assert.ok(

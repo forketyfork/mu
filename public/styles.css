@@ -1374,6 +1374,10 @@ h1 {
   --glyph: url('icons/stop.svg');
 }
 
+.glyph-context {
+  --glyph: url('icons/context.svg');
+}
+
 .harness-chip {
   min-height: 22px;
 }
@@ -3106,6 +3110,7 @@ button.task-result {
 }
 
 .message-main {
+  position: relative;
   min-width: 0;
   flex: 1;
 }
@@ -3177,6 +3182,146 @@ button.task-result {
   color: var(--markdown-body-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The full context button sits in the bottom right corner, in the gap below the message, so it covers no text and adds
+   no height. It stays faint until the message is pointed at; a written context keeps the accent color. */
+.message-context {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--border-radius-6px);
+  background: transparent;
+  color: var(--message-id-ink);
+  opacity: 0.5;
+  cursor: pointer;
+  transition: opacity var(--duration-0-15s);
+}
+
+.message-context .glyph {
+  width: 15px;
+  height: 15px;
+}
+
+.message:hover .message-context,
+.message-context:focus-visible,
+.message-context[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.message-context:hover {
+  color: var(--icon-action-hover-not-disabled-ink);
+  background: var(--icon-action-hover-not-disabled-surface);
+}
+
+.message-context[data-context='ready'] {
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+.message-context:is(
+  [data-context='asking'],
+  [data-context='queued'],
+  [data-context='waiting'],
+  [data-context='writing']
+) {
+  color: var(--accent);
+  opacity: 1;
+  animation: context-pending var(--duration-1-5s) var(--ease-pulse) infinite;
+}
+
+@keyframes context-pending {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-context:is(
+    [data-context='asking'],
+    [data-context='queued'],
+    [data-context='waiting'],
+    [data-context='writing']
+  ) {
+    animation: none;
+  }
+}
+
+/* One popover for every message, placed over the button of the message it explains by public/message-context.js. */
+.context-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(440px, calc(100vw - var(--space-24px)));
+  max-height: min(60dvh, 520px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-12px) var(--space-16px) var(--space-16px);
+  border: 1px solid var(--agent-dialog-edge);
+  border-radius: var(--border-radius-12px);
+  background: var(--agent-dialog-surface);
+  color: var(--ink);
+  box-shadow: var(--reader-settings-box-shadow);
+}
+
+.context-popover:popover-open {
+  display: grid;
+  gap: var(--space-10px);
+}
+
+.context-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8px);
+  padding-bottom: var(--space-8px);
+  border-bottom: 1px solid var(--dialog-actions-edge);
+}
+
+.context-title {
+  font-size: var(--font-size-15px);
+  font-weight: var(--font-weight-600);
+}
+
+.context-header .icon-button {
+  width: 28px;
+  height: 28px;
+  font-size: var(--font-size-24px);
+}
+
+.context-body {
+  display: grid;
+  gap: var(--space-10px);
+}
+
+.markdown-body.context-text {
+  font-size: var(--font-size-16px);
+  line-height: var(--line-height-1-6);
+  color: var(--markdown-body-ink);
+  overflow-wrap: anywhere;
+}
+
+.context-note,
+.context-by {
+  font-size: var(--font-size-14px);
+  line-height: var(--line-height-1-5);
+  color: var(--muted);
+}
+
+.context-error {
+  font-size: var(--font-size-15px);
+  line-height: var(--line-height-1-5);
+  color: var(--red);
+}
+
+.context-again {
+  justify-self: start;
 }
 
 .message-attachment {

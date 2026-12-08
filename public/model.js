@@ -662,7 +662,45 @@ export const recordKinds = Object.freeze([
   'conversations',
   'visuals',
   'reminders',
+  'contexts',
 ]);
+
+// The full context of a message as the dashboard knows it. A written one is final, wherever it comes from: the message
+// carries it once it is written, and the stream sends it as it is written. Otherwise the newer request wins: the page's
+// own request, whose answer arrives before the stream reports it, or a request that the stream reported since the page
+// asked. `asked.after` is when the request that the stream held then was made, by the service's clock, so no time of the
+// page's own clock is compared with one of the service. Null when nobody asked.
+export function contextOf(contexts, message, asked = null) {
+  const record = contexts.find((context) => context.messageId === message.id) ?? null;
+  if (record?.status === 'ready') return record;
+  if (message.fullContext)
+    return {
+      messageId: message.id,
+      status: 'ready',
+      agentId: message.fullContext.agentId,
+      text: message.fullContext.text,
+      completedAt: message.fullContext.createdAt,
+    };
+  if (asked?.status === 'ready') return asked;
+  if (!record || !asked) return record ?? asked;
+  // The service may answer with the request under way, which the stream then reports as it goes on.
+  return record.requestedAt === asked.after && record.requestedAt !== asked.requestedAt ? asked : record;
+}
+
+// The contexts after a new snapshot, which holds every context that is not written: being written, or failed. A written
+// one that the stream sent this page stays, since it never changes; a page that connects now reads it with its message.
+export function contextsAfterSnapshot(held, snapshot) {
+  const listed = new Set(snapshot.map((context) => context.id));
+  return [...snapshot, ...held.filter((context) => context.status === 'ready' && !listed.has(context.id))];
+}
+
+// What the popover of a context says: nothing asked yet, the page's request on its way, waiting while the agent finishes
+// another turn, about to start, being written, written, or failed.
+export function contextPhase(context, agent) {
+  if (!context) return 'none';
+  if (context.status === 'pending') return agent?.activeMessageId || agent?.pid ? 'waiting' : 'queued';
+  return { asking: 'asking', running: 'writing', ready: 'ready', failed: 'failed' }[context.status] ?? 'none';
+}
 
 // Applies one batch of the dashboard stream: whole records keyed by ID, a null value for a removed record, new messages,
 // and the chat transport. Returns the new state and the kinds the batch touched; the input state is not modified.

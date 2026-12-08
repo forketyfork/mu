@@ -5,8 +5,14 @@ import { CHANGE_KINDS } from './store.mjs';
 // See "Dashboard updates" in docs/architecture.md.
 
 /**
+ * A source's `list` is what a dashboard that connects now gets of its kind, and `get` reads one record for a change.
+ * `get` answers null for a record that is gone, which dashboards then delete. It may answer a record that `list` leaves
+ * out, which a dashboard that holds it keeps: a written context, which a dashboard that connects later reads with its
+ * message. tests/dashboard-stream.test.mjs holds every kind to this. `final` names a record that never changes again and
+ * is never removed: the stream sends it and keeps nothing of it, as the dashboards keep it, so that what the stream holds
+ * does not grow with such records.
  * @typedef {{ id: string }} Entity
- * @typedef {{ list: () => Entity[], get: (id: string) => Entity | null }} Source
+ * @typedef {{ list: () => Entity[], get: (id: string) => Entity | null, final?: (entity: Entity) => boolean }} Source
  * @typedef {{ kind: string, id?: string, value: any }} Change
  * @typedef {{ seq: number, bytes: number, frame: string }} Batch
  */
@@ -70,7 +76,8 @@ export function createDashboardStream({
     }
     const json = JSON.stringify(entity);
     if (previous.get(id) === json) return;
-    previous.set(id, json);
+    if (sources[kind].final?.(entity)) previous.delete(id);
+    else previous.set(id, json);
     changes.push({ kind, id, value: entity });
   };
 
@@ -85,7 +92,8 @@ export function createDashboardStream({
       }
       const current = source.list();
       const present = new Set(current.map((entity) => entity.id));
-      for (const id of [...sent.get(kind).keys()]) if (!present.has(id)) compare(kind, id, null, changes);
+      // A record that left the list is gone only when get() says so; see Source.
+      for (const id of [...sent.get(kind).keys()]) if (!present.has(id)) compare(kind, id, source.get(id), changes);
       for (const entity of current) compare(kind, entity.id, entity, changes);
     }
     dirty.clear();
@@ -127,6 +135,7 @@ export function createDashboardStream({
     conversations: sources.conversations.list(),
     visuals: sources.visuals.list(),
     reminders: sources.reminders.list(),
+    contexts: sources.contexts.list(),
     lastMessageIds: lastMessageIds(),
     transport: transport(),
     adapters,
@@ -152,6 +161,8 @@ export function createDashboardStream({
     get streams() {
       return streams;
     },
+    // The number of records of each kind whose last sent JSON the stream keeps, which is most of the memory it holds.
+    held: () => Object.fromEntries([...sent].map(([kind, records]) => [kind, records.size])),
     snapshot,
     /** @param {[string, string | null][]} changes */
     change(changes) {

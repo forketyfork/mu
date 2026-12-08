@@ -2,8 +2,11 @@
 // A stand-in binary plays the browser that a sandbox refuses; the test needs no Chrome.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { startBrowser } from './browser/support.mjs';
 import { shortTempDir } from './isolation.mjs';
 
@@ -45,12 +48,14 @@ test('a browser that exits with a status reports the code, and an empty output i
 });
 
 test('a browser that exits while a helper still holds its output fails at once', async (t) => {
-  const directory = await shortTempDir(t, 'browser');
-  const pidFile = join(directory, 'helper.pid');
+  // A helper left running keeps this file from ending, because it holds the browser's stderr pipe. The hooks of a test
+  // run in the order they are added, so this one comes before the one that removes the directory of the pid file.
+  let pidFile = '';
   t.after(async () => {
     const pid = Number(await readFile(pidFile, 'utf8').catch(() => 0));
     if (pid) process.kill(pid, 'SIGKILL');
   });
+  pidFile = join(await shortTempDir(t, 'browser'), 'helper.pid');
   const error = await failureOf(t, `sleep 30 &\necho $! > '${pidFile}'\necho oops >&2\nexit 3`);
   assert.match(error.message, /code 3/);
   assert.match(error.message, /sandbox/);
@@ -88,4 +93,36 @@ test('a browser that cannot be executed fails with the reason', async (t) => {
   await writeFile(binary, '#!/bin/sh\nexit 0\n');
   await chmod(binary, 0o644);
   await assert.rejects(startBrowser(t, { chrome: binary }), /did not start: .*EACCES/);
+});
+
+test('a helper that outlives the browser does not keep the test file running', async (t) => {
+  // Chrome's helpers can outlive it, as they do on macOS, and hold its stderr. The file that started the browser must
+  // still end once its tests are done; the exit guard of the test scripts fails it otherwise.
+  let pidFile = '';
+  t.after(async () => {
+    const pid = Number(await readFile(pidFile, 'utf8').catch(() => 0));
+    if (pid) process.kill(pid, 'SIGKILL');
+  });
+  const directory = await shortTempDir(t, 'browser');
+  pidFile = join(directory, 'helper.pid');
+  const chrome = await standIn(t, `sleep 30 &\necho $! > '${pidFile}'\nexit 3`);
+  const file = join(directory, 'helper.test.mjs');
+  await writeFile(
+    file,
+    `import test from 'node:test';
+import { startBrowser } from ${JSON.stringify(new URL('browser/support.mjs', import.meta.url).href)};
+test('starts a browser that leaves a helper', async (t) => {
+  await startBrowser(t, { chrome: ${JSON.stringify(chrome)} }).catch(() => {});
+});
+`,
+  );
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
+  const started = Date.now();
+  const run = await promisify(execFile)(
+    process.execPath,
+    ['--test', '--import', './tests/exit-guard.mjs', '--test-reporter=tap', file],
+    { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...env, MU_TEST_EXIT_GRACE_MS: '2000' } },
+  ).catch((error) => error);
+  assert.equal(run.code ?? 0, 0, run.stdout + run.stderr);
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
 });

@@ -10,6 +10,7 @@ import {
   conversationActivity,
   conversationMessages,
   conversationName,
+  contextsAfterSnapshot,
   defaultConversationId,
   filterAgents,
   formatBytes,
@@ -58,6 +59,7 @@ import { createPicker, enhanceSelects } from './picker.js';
 import { createVisualsView } from './visuals-view.js';
 import { createAttachments } from './attachments.js';
 import { createMentionAutocomplete } from './mention-autocomplete.js';
+import { createMessageContexts } from './message-context.js';
 
 // An ID names an input, a dialog, a form or another element; the checker cannot tell which from the string.
 /** @type {(id: string) => any} */
@@ -126,6 +128,17 @@ const mentionSuggestions = createMentionAutocomplete({
     return false;
   },
   onOpen: closeMentionMenu,
+});
+// The full context of a message: its button in the message, and the one popover that shows the explanation.
+const messageContexts = createMessageContexts({
+  document,
+  window,
+  popover: $('context-popover'),
+  request,
+  state: () => state,
+  markdown: (className, text) =>
+    markdown(className, text, ['all', ...(currentConversation()?.members ?? [])], { archivable: false }),
+  agent: (id) => agentReference(id),
 });
 document.addEventListener('mu-theme-change', () => {
   motion.cancelAll();
@@ -955,6 +968,7 @@ function showView(next) {
   view = next;
   const chat = view === 'chat';
   if (!chat) viewing = null;
+  if (!chat) messageContexts.hide();
   for (const [name, pane] of Object.entries(viewPanes)) $(pane).hidden = name !== view;
   for (const link of $$('.rail-link[data-view]')) {
     const active = link.dataset.view === view;
@@ -2340,6 +2354,7 @@ function messageRow(message, recipients) {
   main.append(header, markdown('message-text', message.text, recipients, { archivable: true }));
   if (message.attachment) main.append(attachments.element(message));
   if (message.choices) main.append(choicesBlock(message));
+  main.append(messageContexts.button(message));
   row.append(main);
   row.dataset.message = message.id;
   return row;
@@ -2466,6 +2481,8 @@ function renderMessages(arrivals = new Set()) {
   }
   lastMessageSignature = signature;
   lastReferenceSignature = references;
+  // A rebuilt log has new context buttons, and the open popover follows its message to the new one.
+  if (!appending) messageContexts.refresh();
   if (atBottom || forceScroll) scrollChat();
   else if (newMessages) $('new-messages').hidden = false;
   if (!loading) forceScroll = false;
@@ -2501,6 +2518,7 @@ const allKinds = new Set([
   'conversations',
   'visuals',
   'reminders',
+  'contexts',
   'messages',
   'transport',
 ]);
@@ -2526,6 +2544,8 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   if (has('agents', 'tasks', 'conversations', 'messages')) renderConversations();
   else if (has('reminders')) renderReminders();
   if (has('agents', 'tasks', 'conversations', 'messages', 'visuals')) renderMessages(changes.messages);
+  // A context's popover names its agent's state too: waiting while the agent finishes a turn, or writing.
+  if (has('contexts', 'agents')) messageContexts.refresh();
   if (has('agents', 'tasks', 'visuals')) renderBrag();
   if (has('agents', 'tasks', 'visuals')) visualsView.update();
   if (has('transport')) renderConnection();
@@ -2562,6 +2582,8 @@ function applySnapshot(snapshot) {
     conversations: snapshot.conversations,
     visuals: snapshot.visuals,
     reminders: snapshot.reminders,
+    // A service started before full contexts existed sends none.
+    contexts: contextsAfterSnapshot(previous?.contexts ?? [], snapshot.contexts ?? []),
     transport: snapshot.transport,
     adapters: snapshot.adapters,
     lastMessageIds: snapshot.lastMessageIds,
@@ -2585,6 +2607,7 @@ function applySnapshot(snapshot) {
         showStateError(`Could not load the missed messages: ${error.message}`);
       });
   }
+  if (previous) messageContexts.resync();
   render(allKinds);
   // A page that was opened at the address of a visual shows it once the workspace is known.
   if (!previous && view === 'visuals') visualsView.show(visualFromHash(location.hash));

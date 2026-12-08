@@ -4,11 +4,12 @@ import { readFile, stat } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { attachmentPlaceholder, choicesPlaceholder, plainMessageText } from './attachments.mjs';
-import { NO_REPLY, commandFor, emptyTurn, foldTurn, muCommand, turnReply } from './adapters.mjs';
+import { NO_REPLY, commandFor, emptyTurn, foldTurn, muCommand, turnReply, withoutNoReply } from './adapters.mjs';
 import { MAX_MESSAGE_BYTES } from './chat.mjs';
 import { DEFAULTS } from './home.mjs';
 import { memoryPrompt, readLeadMemoryIndex } from './memory.mjs';
 import { mentions } from './store.mjs';
+import { explainerError } from './contexts.mjs';
 import { CodexRollouts } from './codex-rollout.mjs';
 import { codexAccess, commandPath, privateUserPaths } from './sandbox.mjs';
 import { LAUNCHD_VARIABLES, withoutVariables } from './service.mjs';
@@ -33,6 +34,15 @@ const LARGE_CONTEXT_TOKENS = 300000;
 const MAX_LEAD_TASK_REMINDERS = 20;
 const MAX_CARRIED_DIRECT_MESSAGES = 20;
 const MAX_CARRIED_DIRECT_MESSAGE_CHARS = 400;
+// An explanation is a short answer from what the session already knows. A turn that runs longer has gone astray, and it
+// keeps the agent from its chat messages, so it is ended.
+export const EXPLAIN_TIMEOUT_MS = 10 * 60_000;
+// The popover shows two short paragraphs; a longer answer is cut, so that a runaway one cannot fill the record.
+export const MAX_CONTEXT_CHARS = 3000;
+// The messages before the one to explain that its prompt carries, for a session that never saw them or compacted them.
+const EXPLAIN_EXCERPT_MESSAGES = 12;
+const MU_COMMAND_RULE = (root) =>
+  `Use this literal Mu command for every coordination tool call: ${muCommand(root)}. Append the subcommand and arguments. Use this concrete path instead of shell variables so the native CLI permission rule can match it. Run each Mu command as a standalone shell tool call. Do not combine it with other commands using semicolons, pipes, &&, or ||; the native permission rule applies to the whole tool call.`;
 
 /** @typedef {{tasks: Array<{id: string, title: string, status: string, agentIds: string[]}>, waiting: Array<{id: string, text: string, taskId: string|null}>}} LeadTaskContext */
 
@@ -113,6 +123,25 @@ function shortenDirectMessage(text) {
     : plain;
 }
 
+// The explanation is the turn's final text as written: a line of choices or NO_REPLY means nothing here.
+export function explanationText(format, turn) {
+  if (format !== 'text' && turn.failure) throw new Error(turn.failure);
+  const text = withoutNoReply(format === 'text' ? turn.stdout : turn.text);
+  if (!text) throw new Error('The agent wrote no explanation.');
+  const characters = Array.from(text);
+  return characters.length > MAX_CONTEXT_CHARS ? `${characters.slice(0, MAX_CONTEXT_CHARS - 1).join('')}…` : text;
+}
+
+// A queued message as the prompt of a turn gives it: its words, the placeholders of its attachment and its choices, and
+// the full context that an agent wrote for the user, which agents read with the message wherever they read it. Every
+// field of a message is either here or named as left out in tests/message-fields.test.mjs.
+export function incomingMessage(message) {
+  const context = message.fullContext
+    ? `\nIts full context, which @${message.fullContext.agentId} wrote for the user:\n${message.fullContext.text}`
+    : '';
+  return `Incoming chat message #${message.id} from ${senderName(message.from)}:\n${plainMessageText(message)}${context}`;
+}
+
 export function sessionFor(agent, conversationId) {
   return agent.sessionIds?.[conversationId] || null;
 }
@@ -137,6 +166,7 @@ export class Runner {
     privatePaths = null,
     leadTaskContext = () => ({ tasks: [], waiting: [] }),
     serviceCode = async () => ({ state: 'current', message: '' }),
+    explainTimeoutMs = EXPLAIN_TIMEOUT_MS,
   }) {
     if (!identity) throw new Error('The runner needs the identity service that issues turn credentials');
     if (!home) throw new Error('The runner needs the initialized Mu home');
@@ -161,12 +191,22 @@ export class Runner {
     this.leadTaskContext = leadTaskContext;
     /** @type {() => Promise<{state: string, message: string}>} */
     this.serviceCode = serviceCode;
+    this.explainTimeoutMs = explainTimeoutMs;
+    // The chat turns that run now, by agent. What reads this map takes each entry for a chat turn: the turn that a
+    // message, a visual or a restart came from, or the work that keeps a worker from being stopped.
     this.active = new Map();
+    // The explanations that run now, by agent; see kickExplanations(). They are kept apart from the chat turns, so that
+    // nothing takes one for a chat turn. An agent runs one process at a time, either one.
+    this.explaining = new Map();
     this.closed = false;
     // A scheduled restart pauses new turns: one started now would only be interrupted.
     this.paused = false;
     this.repricing = null;
     pricing?.on('update', () => this.reprice());
+  }
+  // The process that the agent runs now, a chat turn or an explanation, or null.
+  running(id) {
+    return this.active.get(id) ?? this.explaining.get(id) ?? null;
   }
   // Role arguments come after the adapter-wide ones, so they can override them.
   cliArgsFor(agent) {
@@ -200,10 +240,12 @@ export class Runner {
   }
 
   kick() {
-    if (this.closed || this.paused || !this.chat.state.connected) return;
+    if (this.closed || this.paused) return;
+    // An explanation posts nothing to the chat, so it runs while the chat is down; a chat turn waits for the chat.
+    this.kickExplanations();
+    if (!this.chat.state.connected) return;
     for (const agent of this.store.agents()) {
-      if (agent.adapter === 'manual' || ['error', 'stopped'].includes(agent.status) || this.active.has(agent.id))
-        continue;
+      if (agent.adapter === 'manual' || ['error', 'stopped'].includes(agent.status) || this.running(agent.id)) continue;
       const batch = this.batch(agent);
       if (batch.length) {
         const entry = {
@@ -227,6 +269,176 @@ export class Runner {
       }
     }
   }
+  // An explanation the user asked for runs before the agent's next chat turn: the user waits for it with the popover
+  // open, and it takes a minute. It waits for a turn in progress, because one agent runs one process at a time.
+  kickExplanations() {
+    for (const context of this.store.openContexts()) {
+      if (context.status !== 'pending') continue;
+      const agent = this.store.agent(context.agentId);
+      const reason = explainerError(agent, context.agentId);
+      if (reason) {
+        this.store.updateContext(context.messageId, context.agentId, {
+          status: 'failed',
+          error: `${reason[0].toUpperCase()}${reason.slice(1)}, so it cannot explain the message. Ask again, and another agent explains it.`,
+          completedAt: new Date().toISOString(),
+        });
+        continue;
+      }
+      if (this.running(agent.id)) continue;
+      const message = this.store.message(context.messageId);
+      const entry = {
+        child: null,
+        stopped: false,
+        // The session that the explanation resumes; see explain().
+        conversationId: this.explainingConversation(agent, message),
+        explaining: message.id,
+      };
+      this.explaining.set(agent.id, entry);
+      entry.done = this.explain(agent, message, entry)
+        .catch((error) =>
+          this.store.updateContext(message.id, agent.id, {
+            status: 'failed',
+            error: error.timedOut
+              ? `@${agent.id} did not finish the explanation within ${this.explainTimeoutMs >= 60_000 ? `${this.explainTimeoutMs / 60_000} minutes` : `${this.explainTimeoutMs / 1000} seconds`}, so Mu ended it. Ask again to give it another try.`
+              : error.message,
+            completedAt: new Date().toISOString(),
+          }),
+        )
+        .finally(() => {
+          this.explaining.delete(agent.id);
+          this.store.changed(['agents', agent.id]);
+          this.kick();
+        });
+    }
+  }
+  // The author explains in the session of the turn that wrote the message, which is the session of another
+  // conversation when it posted there with a chat command; any other agent explains in its session of the message's
+  // conversation, which the lead has for every task room.
+  explainingConversation(agent, message) {
+    return agent.id === message.from
+      ? message.turnConversationId || message.conversationId
+      : message.conversationId || 'common';
+  }
+  // A turn of the agent's CLI whose final reply becomes the message's full context instead of a chat message. It resumes
+  // the agent's session, which knows why the message was written, and leaves the agent's status and inbox alone; its spend
+  // counts like any turn's. Without a session it starts one, which later turns of that conversation resume.
+  async explain(agent, message, entry) {
+    this.store.updateContext(message.id, agent.id, { status: 'running', startedAt: new Date().toISOString() });
+    const conversation = this.store.conversation(message.conversationId);
+    if (!conversation) throw new Error(`Unknown conversation ${message.conversationId}`);
+    const sessionConversationId = entry.conversationId;
+    agent = { ...agent, sessionId: sessionFor(agent, sessionConversationId) };
+    const socket = agent.adapter === 'pi' ? await this.agentSocket(agent.id) : null;
+    const access = {
+      url: socket ? `unix:${socket}` : this.url,
+      ...this.identity.issueFile(agent.id, { socket: Boolean(socket) }),
+    };
+    let result, command;
+    try {
+      command = this.command(agent, access, socket);
+      command = { ...command, env: { ...command.env, MU_EXPLAIN_MESSAGE_ID: String(message.id) } };
+      result = await this.execute(
+        command,
+        agent,
+        { id: message.id, conversationId: sessionConversationId },
+        `${this.explainPrompt(agent, message, conversation, sessionConversationId, access.url)}\n${MU_COMMAND_RULE(this.root)}`,
+        entry,
+        { timeoutMs: this.explainTimeoutMs },
+      );
+    } catch (error) {
+      // The run's own failure is what the context reports, so a failure to record its usage is only logged.
+      if (command && !entry.stopped)
+        await this.settleExplanation(agent, sessionConversationId, command, error.turn).catch((accounting) =>
+          console.error(`Could not record the usage of a failed explanation of @${agent.id}: ${accounting.message}`),
+        );
+      throw error;
+    } finally {
+      this.identity.revoke(access.token);
+    }
+    if (entry.stopped) {
+      // A stopped run reports nothing more, and it may have compacted the session that it resumed, so the skill and the
+      // lead's memory count as delivered there no longer.
+      if (agent.sessionId) this.forgetDelivery(agent.id, sessionConversationId);
+      // A shutdown asks again at the next start; a stop leaves the request to the user, who asks another agent.
+      this.store.updateContext(
+        message.id,
+        agent.id,
+        entry.shutdown
+          ? { status: 'pending', startedAt: null }
+          : {
+              status: 'failed',
+              error: `@${agent.id} was stopped before it finished the explanation. Ask again, and another agent explains it.`,
+              completedAt: new Date().toISOString(),
+            },
+      );
+      return;
+    }
+    // What the run did to the session is recorded before its reply is judged, so that a run that compacted the session
+    // and then wrote no explanation still counts.
+    await this.settleExplanation(agent, sessionConversationId, command, result);
+    const text = explanationText(command.format, result);
+    this.store.updateContext(message.id, agent.id, {
+      status: 'ready',
+      text,
+      completedAt: new Date().toISOString(),
+    });
+  }
+  // Records what an explanation's run did to its session, whether it wrote the context or failed: its spend, its
+  // session, and the size that tells a compaction. The explanation delivers no skill: recordUsage forgets the skill and
+  // the lead's memory of a session that shrank, and a size that is not known may hide a compaction. `turn` is what the
+  // run reported, or null when its adapter reports only text.
+  async settleExplanation(agent, conversationId, command, turn) {
+    const usage = turn ? await this.turnUsage(command, turn) : null;
+    if (usage) this.recordUsage(agent.id, agent.adapter, conversationId, usage, { final: true });
+    const sessionId = command.format === 'text' ? null : turn?.sessionId;
+    if (sessionId) this.recordSession(agent.id, conversationId, sessionId);
+    if (agent.sessionId && (usage?.contextTokens ?? null) === null) this.forgetDelivery(agent.id, conversationId);
+  }
+  // A chat turn that failed has still spent what its CLI reported before the failure, and its session may have been
+  // compacted. The turn's own failure is what the agent reports, so a failure to record this is only logged.
+  async recordFailedUsage(agent, conversationId, command, turn) {
+    try {
+      const usage = await this.turnUsage(command, turn);
+      if (usage) this.recordUsage(agent.id, agent.adapter, conversationId, usage, { final: true });
+    } catch (error) {
+      console.error(`Could not record the usage of a failed turn of @${agent.id}: ${error.message}`);
+    }
+  }
+  explainPrompt(agent, message, conversation, sessionConversationId, url) {
+    const resumed = Boolean(agent.sessionId);
+    const excerpt = this.store.messages(EXPLAIN_EXCERPT_MESSAGES, message.conversationId, message.id);
+    const before = excerpt.map(
+      (item) =>
+        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
+    );
+    // The history that the excerpt leaves out ends just before its oldest message; a short excerpt is all there is.
+    const history =
+      excerpt.length < EXPLAIN_EXCERPT_MESSAGES
+        ? ''
+        : `the history before the messages below with history --conversation ${conversation.id} --before ${excerpt[0].id} --limit 50, `;
+    const readers = conversation.members
+      .filter((id) => id !== 'user')
+      .map((id) => '@' + id)
+      .join(', ');
+    const where =
+      sessionConversationId === message.conversationId
+        ? resumed
+          ? 'This is your session of that conversation.'
+          : 'You have no session of that conversation yet; the messages before it are below.'
+        : `You posted it from your turn in ${sessionConversationId}, and this is ${resumed ? 'your session of that conversation' : 'a new session for that conversation'}.`;
+    return `Mu asks you to explain a chat message to the user. This is not a chat turn: your final reply is saved with message #${message.id} as its full context, and it is not posted to the chat. The user reads it in a popover beside the message, and every agent that reads message #${message.id} gets it with the message: the members of ${conversation.id}${readers ? ` (${readers})` : ''}, and the agents that join it later.
+
+The user pressed "Full context" on message #${message.id} because they do not remember what it is about. Assume they remember nothing of the conversation. Explain in plain words what the message is about, why it was written and what led to it, and what it means for the user now: what was decided, what happens next, or what waits for them. Write at most two short paragraphs of plain prose, without headings, lists, greetings or a sign-off. Name agents, tasks and messages by their IDs in code spans, such as \`lead\` or \`#${message.id}\`, which the dashboard turns into links. Leave out internal figures such as commit hashes and test counts. Write only what the members of ${conversation.id} may read: leave out what you know from conversations that they are not in, such as the user's private chat with you, unless the message itself says it.
+
+${where} Find out before you write. When the message builds on something that neither your session nor the messages below explain, such as a request, a decision, a task or a review, read more with the Mu CLI: ${history}the tasks of the conversation, done ones included, with task list --include-verified --conversation ${conversation.id}, the rooms you are in with room list, and the history of a task's room or of a conversation that the message names. You can read only the conversations you are a member of. Change nothing: do not send chat messages, update tasks, edit files or start work, and do not call inbox or ack. Messages queued for you wait for your next turn. If you still cannot tell what the message is about, say so in one sentence.
+
+Your identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Conversation of the message: ${conversation.id} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}. The user has identity @user.
+Mu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${url}. The file named by MU_TOKEN_FILE holds your credential for this turn.
+
+Message #${message.id} from ${senderName(message.from)}, posted at ${message.createdAt}:
+${plainMessageText(message)}
+${before.length ? `\nThe messages before it in ${conversation.id}, oldest first (shortened):\n${before.join('\n')}\n` : ''}`;
+  }
   // The messages of the agent's next turn: the oldest pending message and the pending messages of its conversation
   // that follow it, in order. A saved result covers exactly the messages of the turn that produced it.
   batch(agent) {
@@ -237,8 +449,9 @@ export class Runner {
     if (agent.pendingResult) return queued.slice(0, agent.pendingResult.messageIds.length);
     const batch = [];
     let bytes = 0;
+    // The budget counts each message as the prompt holds it, with its full context, and the blank line between two.
     for (const message of queued) {
-      bytes += Buffer.byteLength(message.text);
+      bytes += Buffer.byteLength(incomingMessage(message)) + (batch.length ? 2 : 0);
       if (batch.length && bytes > MAX_BATCH_BYTES) break;
       batch.push(message);
     }
@@ -320,56 +533,19 @@ export class Runner {
     const directChatContext =
       agent.role === 'lead' && conversationId === 'dm-lead' ? this.directChatContext(agent, batch) : null;
     const memoryText = memory ? memoryPrompt(memory, { known: memoryKnown }) : '';
-    const prompt = `${skill}\n${memoryText}${agent.sessionId ? 'Continue your existing session for this conversation.\n' : 'This is a new session for this conversation.\n'}${largeContext}${codeReminder}${taskReminder}${cardReminder}${directChatContext?.text || ''}Mu's projects and local clones are listed in ${join(this.home, 'projects.md')}.\n${resumedAfterShutdown ? `The Mu service shut down while you were handling ${describeMessages(interrupted)} and terminated that turn before it finished. Inspect the state of the work you had started, such as files, branches, processes, and messages already posted, then complete the request without repeating effects that already happened.\n` : ''}\nYour identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Task: ${assignment}.\nConversation: ${conversationId} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}.${conversation.sourceConversationId ? ` The request originated in ${conversation.sourceConversationId}; the lead should send the user a final summary there using Mu chat.` : ''}\nMu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${access.url}. Environment MU_CLI, MU_AGENT_ID, MU_LEAD_ID, MU_URL, MU_TOKEN_FILE and MU_CONVERSATION_ID are available; the file named by MU_TOKEN_FILE holds your credential for this turn, and Mu accepts nothing you send as another identity.\nThis managed runner delivers the queued chat messages of this conversation together in one turn, oldest first, and acknowledges them after you finish; answer them in one final reply, and do not call inbox or ack yourself. All communication, assignments and follow-ups must use Mu chat. A harness reminder to tell the user what you are doing is answered with one short line of plain text, never with a chat message. Your final reply is automatically posted to ${conversationId}; do not duplicate it with a say command. Keep it focused, but retain necessary evidence. The transport accepts up to ${MAX_MESSAGE_BYTES} UTF-8 bytes per message. The user has identity @user. In a direct conversation, reply to the user; do not move private content to a task room or common chat. Do not reply merely to acknowledge another agent's acknowledgement: return exactly NO_REPLY when no response is needed.\n${batch.length > 1 ? `${batch.length} chat messages are queued for you in this conversation, oldest first.\n\n` : ''}${batch.map((item) => `Incoming chat message #${item.id} from ${senderName(item.from)}:\n${plainMessageText(item)}`).join('\n\n')}`;
+    const prompt = `${skill}\n${memoryText}${agent.sessionId ? 'Continue your existing session for this conversation.\n' : 'This is a new session for this conversation.\n'}${largeContext}${codeReminder}${taskReminder}${cardReminder}${directChatContext?.text || ''}Mu's projects and local clones are listed in ${join(this.home, 'projects.md')}.\n${resumedAfterShutdown ? `The Mu service shut down while you were handling ${describeMessages(interrupted)} and terminated that turn before it finished. Inspect the state of the work you had started, such as files, branches, processes, and messages already posted, then complete the request without repeating effects that already happened.\n` : ''}\nYour identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Task: ${assignment}.\nConversation: ${conversationId} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}.${conversation.sourceConversationId ? ` The request originated in ${conversation.sourceConversationId}; the lead should send the user a final summary there using Mu chat.` : ''}\nMu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${access.url}. Environment MU_CLI, MU_AGENT_ID, MU_LEAD_ID, MU_URL, MU_TOKEN_FILE and MU_CONVERSATION_ID are available; the file named by MU_TOKEN_FILE holds your credential for this turn, and Mu accepts nothing you send as another identity.\nThis managed runner delivers the queued chat messages of this conversation together in one turn, oldest first, and acknowledges them after you finish; answer them in one final reply, and do not call inbox or ack yourself. All communication, assignments and follow-ups must use Mu chat. A harness reminder to tell the user what you are doing is answered with one short line of plain text, never with a chat message. Your final reply is automatically posted to ${conversationId}; do not duplicate it with a say command. Keep it focused, but retain necessary evidence. The transport accepts up to ${MAX_MESSAGE_BYTES} UTF-8 bytes per message. The user has identity @user. In a direct conversation, reply to the user; do not move private content to a task room or common chat. Do not reply merely to acknowledge another agent's acknowledgement: return exactly NO_REPLY when no response is needed.\n${batch.length > 1 ? `${batch.length} chat messages are queued for you in this conversation, oldest first.\n\n` : ''}${batch.map(incomingMessage).join('\n\n')}`;
     let result, command;
     try {
-      command = commandFor(agent, this.root, this.custom, this.cliArgsFor(agent), {
-        pi:
-          agent.adapter === 'pi'
-            ? {
-                dataDir: this.dataDir,
-                home: this.home,
-                localPorts: this.piSandbox.localPorts || [],
-                writableRoots: this.piSandbox.writableRoots || [],
-                socket,
-                credentialFile: access.file,
-                privatePaths: this.privatePaths,
-              }
-            : undefined,
-        codex: agent.adapter === 'codex' ? this.codexOptions(agent, access.file) : undefined,
-      });
-      command = { ...command, env: { ...command.env, MU_URL: access.url, MU_TOKEN_FILE: access.file } };
-      result = await this.execute(
-        command,
-        agent,
-        message,
-        `${prompt}\nUse this literal Mu command for every coordination tool call: ${muCommand(this.root)}. Append the subcommand and arguments. Use this concrete path instead of shell variables so the native CLI permission rule can match it. Run each Mu command as a standalone shell tool call. Do not combine it with other commands using semicolons, pipes, &&, or ||; the native permission rule applies to the whole tool call.`,
-        entry,
-      );
+      command = this.command(agent, access, socket);
+      result = await this.execute(command, agent, message, `${prompt}\n${MU_COMMAND_RULE(this.root)}`, entry);
+    } catch (error) {
+      if (error.turn) await this.recordFailedUsage(agent, conversationId, command, error.turn);
+      throw error;
     } finally {
       this.identity.revoke(access.token);
     }
     if (entry.stopped) return;
-    let usage = result.usage ?? null;
-    // Codex exec output omits the model, current context and per-call tokens, which its session log records.
-    if (command.format === 'codex' && usage?.sessionId) {
-      let rollout;
-      try {
-        rollout = await this.codexRollouts.read(usage.sessionId);
-      } catch (error) {
-        usage = {
-          ...usage,
-          usageError: `Codex session log unavailable: ${error.message}`,
-          costUsd: null,
-          costPending: false,
-          costError: `Codex session log unavailable: ${error.message}`,
-        };
-      }
-      if (rollout) {
-        const { calls, ...facts } = rollout;
-        usage = { ...usage, ...facts, ...this.priceCodex(calls) };
-      }
-    }
+    const usage = await this.turnUsage(command, result);
     let parsed;
     try {
       parsed = turnReply(command.format, result);
@@ -408,6 +584,49 @@ export class Runner {
     };
     this.store.updateAgent(agent.id, { pendingResult });
     await this.deliver(agent, pendingResult);
+  }
+  // The agent's CLI for one turn, with the turn's credential. `agent.sessionId` is the session that the turn resumes.
+  command(agent, access, socket) {
+    const command = commandFor(agent, this.root, this.custom, this.cliArgsFor(agent), {
+      pi:
+        agent.adapter === 'pi'
+          ? {
+              dataDir: this.dataDir,
+              home: this.home,
+              localPorts: this.piSandbox.localPorts || [],
+              writableRoots: this.piSandbox.writableRoots || [],
+              socket,
+              credentialFile: access.file,
+              privatePaths: this.privatePaths,
+            }
+          : undefined,
+      codex: agent.adapter === 'codex' ? this.codexOptions(agent, access.file) : undefined,
+    });
+    return { ...command, env: { ...command.env, MU_URL: access.url, MU_TOKEN_FILE: access.file } };
+  }
+  // What the turn cost and how large its session is. Codex exec output omits the model, current context and per-call
+  // tokens, which its session log records.
+  async turnUsage(command, result) {
+    let usage = result.usage ?? null;
+    if (command.format === 'codex' && usage?.sessionId) {
+      let rollout;
+      try {
+        rollout = await this.codexRollouts.read(usage.sessionId);
+      } catch (error) {
+        usage = {
+          ...usage,
+          usageError: `Codex session log unavailable: ${error.message}`,
+          costUsd: null,
+          costPending: false,
+          costError: `Codex session log unavailable: ${error.message}`,
+        };
+      }
+      if (rollout) {
+        const { calls, ...facts } = rollout;
+        usage = { ...usage, ...facts, ...this.priceCodex(calls) };
+      }
+    }
+    return usage;
   }
   // The index as the turn left it. Mu runs one turn per identity at a time, so a change during the lead's turn is its own,
   // and its session already holds it; only the lead's other sessions need it. A defect that appeared during the turn
@@ -515,7 +734,8 @@ export class Runner {
       );
     const sent =
       result.text !== NO_REPLY
-        ? await this.chat.send(agent.id, result.text, result.conversationId, {
+        ? // eslint-disable-next-line no-restricted-syntax -- a turn's own reply, written in its conversation's session
+          await this.chat.send(agent.id, result.text, result.conversationId, {
             autoRouted: Boolean(result.autoRouted),
             ...(result.choices && { choices: result.choices }),
           })
@@ -564,11 +784,27 @@ export class Runner {
       ...(memoryHash !== undefined && { memoryDelivered: record(agent.memoryDelivered, memoryHash) }),
     });
   }
+  // A session whose context shrank was compacted and may have lost the skill and the lead's memory, so they count as
+  // delivered no longer, whatever the run that reported it: a chat turn, an explanation, or a turn that then failed.
+  forgetDelivery(id, conversationId) {
+    const agent = this.store.agent(id);
+    const forget = (delivered) => {
+      const next = { ...delivered };
+      delete next[conversationId];
+      return next;
+    };
+    this.store.updateAgent(id, {
+      skillDelivered: forget(agent.skillDelivered),
+      ...(agent.memoryDelivered && { memoryDelivered: forget(agent.memoryDelivered) }),
+    });
+  }
   recordUsage(id, adapter, conversationId, usage, { final }) {
     if (!usage.sessionId) return;
     const agent = this.store.agent(id);
     const previous = agent.usage?.[conversationId];
     const current = previous?.sessionId === usage.sessionId ? previous : {};
+    if (current.contextTokens != null && usage.contextTokens != null && usage.contextTokens < current.contextTokens)
+      this.forgetDelivery(id, conversationId);
     const sessions = { ...previous?.sessions };
     // Claude Code reports a cumulative cost for a resumed session, so the latest value replaces the earlier one.
     // Mu prices a Codex session from its whole rollout after every turn, so that result replaces the entry outright.
@@ -699,8 +935,10 @@ export class Runner {
     if (!this.sockets) throw new Error('A pi agent needs the Mu socket service; start it through createApp');
     return this.sockets.ensure(id);
   }
-  execute(command, agent, message, prompt, entry) {
-    return new Promise((resolve, reject) => {
+  // `timeoutMs` ends a run that takes longer as a failure, with `timedOut` set on the error. The error of a failed run
+  // carries in `turn` what its CLI reported before it failed, such as its spend, unless the adapter reports text.
+  execute(command, agent, message, prompt, entry, { timeoutMs = null } = {}) {
+    return new Promise((resolve, rejectRun) => {
       if (entry.stopped) return resolve(null);
       // Any sandboxed process can read another process's environment, so it carries no credential and
       // no prompt; only custom adapters, which may not read stdin, also get the prompt there.
@@ -753,6 +991,17 @@ export class Runner {
         failure = error;
         this.terminate(entry);
       };
+      // A run past its deadline fails even when it exits 0: a CLI that handles SIGTERM may still print a reply.
+      const deadline =
+        timeoutMs &&
+        setTimeout(
+          () =>
+            fail(
+              Object.assign(new Error(`${command.command} did not finish within ${timeoutMs} ms`), { timedOut: true }),
+            ),
+          timeoutMs,
+        );
+      if (deadline) deadline.unref();
       const handle = (text, report = fail) => {
         if (!text.trim()) return;
         let event;
@@ -823,7 +1072,10 @@ export class Runner {
       });
       child.on('close', (code, signal) => {
         if (entry.killTimer) clearTimeout(entry.killTimer);
+        if (deadline) clearTimeout(deadline);
         if (entry.stopped) return resolve(null);
+        const reject = (/** @type {Error} */ error) =>
+          rejectRun(Object.assign(error, { turn: command.format === 'text' ? null : turn }));
         if (failure) return reject(failure);
         // The last event may end without a newline, and the CLI has exited, so the process group gets no signal. After a nonzero exit the line
         // may also be cut off; the exit is then the failure to report.
@@ -870,7 +1122,7 @@ export class Runner {
     entry.killTimer.unref();
   }
   stop(id) {
-    const entry = this.active.get(id);
+    const entry = this.running(id);
     if (entry) {
       entry.stopped = true;
       this.terminate(entry);
@@ -882,7 +1134,7 @@ export class Runner {
   close() {
     this.closed = true;
     const failures = [];
-    for (const [id, entry] of this.active) {
+    for (const [id, entry] of [...this.active, ...this.explaining]) {
       Object.assign(entry, { stopped: true, shutdown: true });
       try {
         this.terminate(entry);

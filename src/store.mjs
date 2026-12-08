@@ -25,7 +25,25 @@ export const CHANGE_KINDS = Object.freeze([
   'activities',
   'visuals',
   'reminders',
+  'contexts',
 ]);
+
+// The states of a message's full context: asked for, being written by its agent, written, or failed. A written one is
+// final; a failed one, or one whose agent can no longer run a turn, is asked for again by the next request.
+export const CONTEXT_STATUSES = Object.freeze(['pending', 'running', 'ready', 'failed']);
+// A message carries its written context, which is what agents read; the dashboard follows the other states too.
+const withContext = (row) => {
+  const message = { id: row.id, ...parseData(row) };
+  if (row.context) {
+    const context = JSON.parse(/** @type {string} */ (row.context));
+    if (context.status === 'ready')
+      message.fullContext = { text: context.text, agentId: context.agentId, createdAt: context.completedAt };
+  }
+  return message;
+};
+// Every message read takes its context in the same statement; the join is a primary-key lookup per message.
+const MESSAGE_COLUMNS =
+  'm.id,m.data,c.data AS context FROM messages m LEFT JOIN message_contexts c ON c.message_id=m.id';
 
 export class Store extends EventEmitter {
   // A `change` event carries what changed: a list of `[kind, id]`, where a null id means any record of that kind.
@@ -86,6 +104,11 @@ export class Store extends EventEmitter {
       CREATE TABLE IF NOT EXISTS attachments (message_id INTEGER PRIMARY KEY REFERENCES messages(id), html TEXT NOT NULL);
       -- The role files of the Mu home as the service last saw them, so that a change shows up once, also across restarts.
       CREATE TABLE IF NOT EXISTS role_files (name TEXT PRIMARY KEY, data TEXT NOT NULL);
+      -- The full context of a message: an agent's explanation, in plain words, of what the message is about, which the
+      -- user asks for from the message. Messages never change, so it is a record of its own.
+      CREATE TABLE IF NOT EXISTS message_contexts (message_id INTEGER PRIMARY KEY REFERENCES messages(id), data TEXT NOT NULL);
+      -- The runner looks for contexts to write on every kick, and written ones accumulate.
+      CREATE INDEX IF NOT EXISTS message_context_status ON message_contexts(json_extract(data,'$.status'));
       CREATE TABLE IF NOT EXISTS eval_runs (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS eval_results (run_id INTEGER NOT NULL REFERENCES eval_runs(id), digest TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(run_id,digest));
       CREATE INDEX IF NOT EXISTS eval_result_history ON eval_results(digest,run_id DESC);
@@ -135,6 +158,9 @@ export class Store extends EventEmitter {
       this.db.exec('ROLLBACK');
       throw error;
     }
+    // A context that a process was writing when the service ended is asked for again; nothing of it was saved.
+    for (const context of this.openContexts())
+      if (context.status === 'running') this.saveContext({ ...context, status: 'pending', startedAt: null });
     for (const agent of this.agents()) {
       if (agent.status === 'working' || agent.activeMessageId)
         this.updateAgent(agent.id, {
@@ -256,8 +282,8 @@ export class Store extends EventEmitter {
   // labelled answers an agent offers the user; `answers` and `choice` mark the user's message that picked one of them,
   // by the ID of the question. Messages never change, so whether a question is answered is read from its answer.
   addMessage(transportId, from, text, conversationId = 'common', meta = {}) {
-    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, choices?: string[], answers?: number, choice?: string }} */
-    const { autoRouted = false, attachment, choices, answers, choice } = meta;
+    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
+    const { autoRouted = false, attachment, choices, answers, choice, turnConversationId } = meta;
     const existing = this.db.prepare('SELECT id,data FROM messages WHERE transport_id=?').get(transportId);
     if (existing) return { id: existing.id, ...parseData(existing) };
     const conversation = this.conversation(conversationId);
@@ -276,6 +302,9 @@ export class Store extends EventEmitter {
       }),
       ...(choices && { choices }),
       ...(answers !== undefined && { answers, choice }),
+      // The conversation of the author's turn, when the agent posted from a turn in another one: that turn's session
+      // knows why it wrote the message, so it is the one that explains it.
+      ...(turnConversationId && turnConversationId !== conversationId && { turnConversationId }),
       createdAt: new Date().toISOString(),
     };
     const recipients = [];
@@ -310,46 +339,103 @@ export class Store extends EventEmitter {
   messages(limit = 300, conversationId, before = Number.MAX_SAFE_INTEGER) {
     const rows =
       conversationId === undefined
-        ? this.db.prepare('SELECT id,data FROM messages WHERE id<? ORDER BY id DESC LIMIT ?').all(before, limit)
+        ? this.db.prepare(`SELECT ${MESSAGE_COLUMNS} WHERE m.id<? ORDER BY m.id DESC LIMIT ?`).all(before, limit)
         : this.db
             .prepare(
-              "SELECT id,data FROM messages WHERE json_extract(data,'$.conversationId')=? AND id<? ORDER BY id DESC LIMIT ?",
+              `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND m.id<? ORDER BY m.id DESC LIMIT ?`,
             )
             .all(conversationId, before, limit);
-    return rows.reverse().map((row) => ({ id: row.id, ...parseData(row) }));
+    return rows.reverse().map(withContext);
   }
   // Ascending from the message after `after`; a dashboard that missed messages catches up with these.
   messagesAfter(conversationId, after, limit = 300) {
     return this.db
       .prepare(
-        "SELECT id,data FROM messages WHERE json_extract(data,'$.conversationId')=? AND id>? ORDER BY id LIMIT ?",
+        `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND m.id>? ORDER BY m.id LIMIT ?`,
       )
       .all(conversationId, after, limit)
-      .map((row) => ({ id: row.id, ...parseData(row) }));
+      .map(withContext);
   }
   // Reads the newest messages from one author after a conversation cursor, returned in chronological order.
   messagesFromAfter(conversationId, from, after, limit = 300) {
     return this.db
       .prepare(
-        "SELECT id,data FROM messages WHERE json_extract(data,'$.conversationId')=? AND json_extract(data,'$.from')=? AND id>? ORDER BY id DESC LIMIT ?",
+        `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND json_extract(m.data,'$.from')=? AND m.id>? ORDER BY m.id DESC LIMIT ?`,
       )
       .all(conversationId, from, after, limit)
       .reverse()
-      .map((row) => ({ id: row.id, ...parseData(row) }));
+      .map(withContext);
   }
   // The user's answer to a message that offered choices, or null. An answer follows its question in the same
   // conversation, so the conversation index bounds the read.
   answerTo(question) {
     const row = this.db
       .prepare(
-        "SELECT id,data FROM messages WHERE json_extract(data,'$.conversationId')=? AND id>? AND json_extract(data,'$.answers')=? ORDER BY id LIMIT 1",
+        `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND m.id>? AND json_extract(m.data,'$.answers')=? ORDER BY m.id LIMIT 1`,
       )
       .get(question.conversationId, question.id, question.id);
-    return row ? { id: row.id, ...parseData(row) } : null;
+    return row ? withContext(row) : null;
   }
   message(id) {
-    const row = this.db.prepare('SELECT id,data FROM messages WHERE id=?').get(id);
-    return row ? { id: row.id, ...parseData(row) } : null;
+    const row = this.db.prepare(`SELECT ${MESSAGE_COLUMNS} WHERE m.id=?`).get(id);
+    return row ? withContext(row) : null;
+  }
+  // The full context record of a message, with every state, or null when nobody asked for one. Its `id` is the message
+  // ID as text, as the dashboard stream keys its records.
+  messageContext(messageId) {
+    const row = this.db.prepare('SELECT data FROM message_contexts WHERE message_id=?').get(messageId);
+    return row ? parseData(row) : null;
+  }
+  // The contexts that wait for their agent or are being written, in the order of their messages.
+  openContexts() {
+    return this.db
+      .prepare(
+        "SELECT data FROM message_contexts WHERE json_extract(data,'$.status') IN ('pending','running') ORDER BY message_id",
+      )
+      .all()
+      .map(parseData);
+  }
+  // The contexts that a dashboard holds apart from the messages: those being written, and the failed ones, which stay
+  // until the user asks again. A written context is final and reaches a dashboard with its message.
+  unwrittenContexts() {
+    return this.db
+      .prepare(
+        "SELECT data FROM message_contexts WHERE json_extract(data,'$.status') IN ('pending','running','failed') ORDER BY message_id",
+      )
+      .all()
+      .map(parseData);
+  }
+  saveContext(context) {
+    if (!CONTEXT_STATUSES.includes(context.status)) throw new Error(`Unknown context status ${context.status}`);
+    this.db
+      .prepare(
+        'INSERT INTO message_contexts (message_id,data) VALUES (?,?) ON CONFLICT(message_id) DO UPDATE SET data=excluded.data',
+      )
+      .run(context.messageId, JSON.stringify(context));
+    this.changed(['contexts', String(context.messageId)]);
+    return context;
+  }
+  // Asks `agentId` for the context of a message. A written context is never asked for again.
+  requestContext(messageId, agentId) {
+    if (!this.message(messageId)) throw new Error(`Unknown message ${messageId}`);
+    if (this.messageContext(messageId)?.status === 'ready') throw new Error(`Message #${messageId} has its context`);
+    return this.saveContext({
+      id: String(messageId),
+      messageId,
+      status: 'pending',
+      agentId,
+      requestedAt: new Date().toISOString(),
+      startedAt: null,
+      completedAt: null,
+      text: null,
+      error: null,
+    });
+  }
+  // Moves an open context on; a context in another state, or asked of another agent since, is left as it is.
+  updateContext(messageId, agentId, patch) {
+    const context = this.messageContext(messageId);
+    if (!context || context.agentId !== agentId || !['pending', 'running'].includes(context.status)) return null;
+    return this.saveContext({ ...context, ...patch });
   }
   /** The page of a message's HTML attachment, or null. @param {number} messageId */
   attachmentHtml(messageId) {
@@ -371,10 +457,10 @@ export class Store extends EventEmitter {
   inbox(id) {
     return this.db
       .prepare(
-        'SELECT m.id,m.data FROM inbox i JOIN messages m ON m.id=i.message_id WHERE i.agent_id=? AND i.acknowledged=0 ORDER BY i.message_id LIMIT 100',
+        'SELECT m.id,m.data,c.data AS context FROM inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN message_contexts c ON c.message_id=m.id WHERE i.agent_id=? AND i.acknowledged=0 ORDER BY i.message_id LIMIT 100',
       )
       .all(id)
-      .map((row) => ({ id: row.id, ...parseData(row) }));
+      .map(withContext);
   }
   ack(id, messageId) {
     const result = this.db
