@@ -11,6 +11,7 @@ import * as picker from '../public/picker.js';
 import { createMentionAutocomplete } from '../public/mention-autocomplete.js';
 import { createVisualsView } from '../public/visuals-view.js';
 import { createAttachments } from '../public/attachments.js';
+import { createComposerImages, createMessageImages } from '../public/images.js';
 import { createMessageContexts } from '../public/message-context.js';
 import { createEvalsView } from '../public/evals-view.js';
 
@@ -116,10 +117,18 @@ export async function settle() {
 
 // Runs the dashboard in JSDOM against a server state and a controllable event stream. `initial` and every `push` take
 // the whole workspace in the shape of GET /api/state; the fixture sends it as Mu's stream would, a snapshot first and then
-// the changes, and answers history requests from the workspace last pushed.
+// the changes, and answers history requests from the workspace last pushed. `route` answers other requests first, such
+// as those for the pictures of messages, with a Response; it returns null for the requests it leaves to the fixture.
 export async function fixture(
   t,
-  { reduced = false, hash = '', initial = initialState(), platform = '', storage = {} } = {},
+  {
+    reduced = false,
+    hash = '',
+    initial = initialState(),
+    platform = '',
+    storage = {},
+    route = /** @type {(path: string, options: any) => Response | null} */ (() => null),
+  } = {},
 ) {
   const { window } = new JSDOM(html, {
     url: `http://localhost/?token=${'b'.repeat(64)}${hash}`,
@@ -196,8 +205,18 @@ export async function fixture(
   window.EventSource = /** @type {any} */ (FakeEventSource);
   window.fetch = async (path, options) => {
     requests.push({ path, options });
-    return historyReply(current, path) ?? reply(200, initial);
+    return route(path, options) ?? historyReply(current, path) ?? reply(200, initial);
   };
+  // JSDOM has no blob: URLs. The fake ones name the blob they stand for until the page revokes them.
+  /** @type {Map<string, Blob>} */
+  const objectUrls = new Map();
+  let objectUrlCount = 0;
+  window.URL.createObjectURL = (blob) => {
+    const url = `blob:http://localhost/${++objectUrlCount}`;
+    objectUrls.set(url, blob);
+    return url;
+  };
+  window.URL.revokeObjectURL = (url) => void objectUrls.delete(url);
   window.TextEncoder = TextEncoder;
   const purifier = createDOMPurify(window);
   // JSDOM has no module loader. Execute the application with its real module dependencies supplied here.
@@ -208,6 +227,8 @@ export async function fixture(
     createMotion: () => createMotion(preference),
     createVisualsView,
     createAttachments,
+    createMessageImages,
+    createComposerImages,
     createMessageContexts,
     createEvalsView,
     markdownElement(className, source, options) {
@@ -239,6 +260,7 @@ export async function fixture(
     scrolls,
     requests,
     streams,
+    objectUrls,
     push,
     settle,
     // Changes the workspace that history requests read, without sending a batch, as while the stream is down.

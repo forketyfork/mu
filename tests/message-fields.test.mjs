@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { incomingMessage } from '../src/runner.mjs';
+import { checkImage } from '../src/images.mjs';
+import { pngImage } from './image-fixture.mjs';
 
 // Agents receive a message in two ways: the API returns its record, and a managed agent's turn gets it in its prompt,
 // which shows only some of its fields. So every field that a message can have is either shown in the prompt or left out
@@ -11,6 +13,7 @@ import { incomingMessage } from '../src/runner.mjs';
 const META = {
   autoRouted: true,
   attachment: { type: 'html', title: 'Import chart', html: '<p>The chart.</p>' },
+  images: [checkImage(pngImage(3, 2), 'Image 1')],
   choices: ['Ship it', 'Wait'],
   answers: 1,
   choice: 'Ship it',
@@ -23,6 +26,7 @@ const SHOWN = {
   from: (message) => `@${message.from}`,
   text: (message) => message.text,
   attachment: (message) => message.attachment.title,
+  images: (message) => `Image 1 of 1: PNG, ${message.images[0].width}×${message.images[0].height}`,
   choices: (message) => message.choices.join(' | '),
   fullContext: (message) => `@${message.fullContext.agentId} wrote for the user:\n${message.fullContext.text}`,
 };

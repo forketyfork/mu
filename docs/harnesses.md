@@ -13,6 +13,20 @@ Mu runs agents through **adapters**. An adapter starts a CLI for each turn, give
 
 For `claude`, `codex` and `pi`, Mu records each conversation's session and resumes exactly that session on the next turn. It never picks up "the most recent session" of a CLI, which could belong to another agent. Each CLI uses its own credentials and provider settings; the executable must be on the service's `PATH`.
 
+## Images
+
+When a message carries [pictures](dashboard.md#chat), Mu hands them to the receiving agent's CLI with the prompt, in the form that the CLI takes:
+
+| Adapter | How the agent gets the pictures |
+| --- | --- |
+| `claude` | Image blocks in a stream-json user message on stdin (`--input-format stream-json`) |
+| `codex` | `--image` files that exist only for the turn |
+| `pi` | `@file` arguments, for files in the agent's own pi directory that exist only for the turn. A model without image input gets pi's note instead |
+| `demo`, custom adapters | A line for each picture, which names the `image` command that saves it |
+| `manual` | `inbox` and `history` list the pictures; `image` saves one |
+
+The prompt says for each picture whether it came with the prompt. A turn carries at most eight pictures; later messages wait for the next turn. A Codex agent fails its turn if the path of Mu's data directory contains a comma, because Codex splits `--image` paths at commas. The design is in [Architecture](architecture.md#images-in-messages).
+
 ## Model and effort per agent
 
 `spawn` and `configure` take `--model` and `--effort` for one agent.

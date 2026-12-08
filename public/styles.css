@@ -3503,6 +3503,123 @@ button.task-result {
   display: none;
 }
 
+/* Pictures of a message: thumbnails that open the viewer. Each takes its size before its picture arrives. */
+.message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8px);
+  margin: var(--space-10px) 0 0;
+}
+
+.message-image {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  cursor: zoom-in;
+  border: 1px solid var(--markdown-body-pre-edge);
+  border-radius: var(--border-radius-8px);
+  background: var(--markdown-body-pre-surface);
+}
+
+.message-image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.message-image-picture {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.message-image-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-8px);
+  color: var(--status-error-ink);
+  font-size: var(--font-size-13px);
+  text-align: center;
+}
+
+.image-viewer {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  border: 1px solid var(--agent-dialog-edge);
+  border-radius: var(--border-radius-10px);
+  background: var(--markdown-body-pre-surface);
+  box-shadow: var(--agent-dialog-box-shadow);
+}
+
+.image-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.image-viewer::backdrop {
+  background: var(--agent-dialog-backdrop-surface);
+  backdrop-filter: var(--agent-dialog-backdrop-backdrop-filter);
+}
+
+.image-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12px);
+  padding: var(--space-6px) var(--space-6px) var(--space-6px) var(--space-16px);
+  border-bottom: 1px solid var(--markdown-body-pre-edge);
+  font-size: var(--font-size-14px);
+  color: var(--muted);
+}
+
+.image-viewer-caption {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-viewer-bar .text-button {
+  padding: 0;
+  font-size: var(--font-size-14px);
+}
+
+.image-viewer-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+}
+
+.image-viewer-image {
+  display: block;
+  max-width: calc(100vw - 34px);
+  max-height: calc(100dvh - 90px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.image-viewer-error:empty {
+  display: none;
+}
+
+.image-viewer-error {
+  margin: 0;
+  padding: var(--space-12px) var(--space-16px);
+  color: var(--status-error-ink);
+}
+
 .message-choices {
   display: flex;
   flex-wrap: wrap;
@@ -3719,6 +3836,82 @@ button.task-result {
 .mention-button:hover {
   background: var(--mention-button-hover-surface);
   border-color: var(--mention-button-hover-edge);
+}
+
+/* The pictures that the next message carries, between the text and the controls. */
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8px);
+  margin: 0;
+  padding: 0 var(--space-12px) var(--space-4px);
+  list-style: none;
+}
+
+.composer-images[hidden] {
+  display: none;
+}
+
+.composer-image {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8px);
+  max-width: 100%;
+  padding: var(--space-4px);
+  border: 1px solid var(--markdown-body-pre-edge);
+  border-radius: var(--border-radius-8px);
+  background: var(--markdown-body-pre-surface);
+  font-size: var(--font-size-13px);
+  color: var(--muted);
+}
+
+.composer-image-picture {
+  display: block;
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: var(--border-radius-6px);
+}
+
+.composer-image-name {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-image-remove {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius-6px);
+  background: transparent;
+  color: var(--mention-button-ink);
+  font-size: var(--font-size-18px);
+  line-height: var(--line-height-1);
+}
+
+.composer-image-remove:hover {
+  background: var(--mention-button-hover-surface);
+  border-color: var(--mention-button-hover-edge);
+}
+
+.attach-button {
+  display: inline-grid;
+  place-items: center;
+}
+
+.attach-button svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* A drag with files over the chat: the composer shows where they go. */
+.chat-pane.dropping .composer-box {
+  border-color: var(--accent);
+  box-shadow: var(--composer-box-focus-within-box-shadow);
 }
 
 .composer-identity {

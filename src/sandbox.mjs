@@ -482,6 +482,17 @@ function plainDirectory(path) {
   return realpathSync(path);
 }
 
+/**
+ * The pi home of an agent, `<data dir>/pi/<agent id>`, created as a plain directory. pi reads and writes it inside its
+ * sandbox, and the profile keeps the agent from replacing it.
+ * @param {string} dataDir
+ * @param {string} agentId
+ */
+export function piHome(dataDir, agentId) {
+  mkdirSync(dataDir, { recursive: true });
+  return plainDirectory(join(plainDirectory(join(dataDir, 'pi')), agentId));
+}
+
 // Wraps a pi invocation in Seatbelt. pi gets its own configuration directory per agent instead of
 // ~/.pi/agent: pi writes lock files and sessions there, and a writable ~/.pi/agent would let the
 // agent install an extension that a later unsandboxed pi process loads.
@@ -511,8 +522,7 @@ export function sandboxPi({
   if (!root) throw new Error('The pi sandbox needs the Mu checkout directory');
   if (!muHome) throw new Error('The pi sandbox needs the Mu home');
   if (!socket || !credentialFile) throw new Error('The pi sandbox needs the agent socket and its credential file');
-  mkdirSync(dataDir, { recursive: true });
-  const home = plainDirectory(join(plainDirectory(join(dataDir, 'pi')), agent.id));
+  const home = piHome(dataDir, agent.id);
   const tmp = plainDirectory(join(home, 'tmp'));
   const roots = [realpathSync(agent.cwd), ...writableRoots.map((path) => realpathSync(path))];
   const misplaced = [

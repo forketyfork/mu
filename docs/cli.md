@@ -36,6 +36,8 @@ node src/cli.mjs say --conversation issue-42 "@all Coordinate ownership before e
 node src/cli.mjs say --conversation issue-42 --file brief.md
 node src/cli.mjs say --conversation issue-42 --html pong.html "@lead The game is ready"
 node src/cli.mjs attachment --message 120             # print the HTML attached to #120
+node src/cli.mjs say --conversation dm-lead --image chart.png "@lead The chart"
+node src/cli.mjs image --message 121 --index 1 --out chart.png   # save picture 1 of #121
 node src/cli.mjs say --conversation dm-lead --choices "Merge|Wait" "The review passed. Merge it now?"
 node src/cli.mjs history --conversation issue-42
 node src/cli.mjs history --conversation issue-42 --after 120   # only messages after #120
@@ -52,6 +54,8 @@ node src/cli.mjs room list
 - Messages can hold up to 64 KiB of UTF-8 text.
 - `say --html FILE` attaches a self-contained HTML page of at most 256 KiB, which the dashboard runs under the message after the user clicks **Run**. Its title is the file name without extension; `--title` sets another. Scripts and styles are inline, and images, fonts and sounds are `data:` URLs: the page loads no other file and has no network. Where it cannot run (IRC, turn prompts, `chat`), the message ends with a placeholder line; `history` lists its title and size. `say --html` fails when the service did not keep the page, as a service started before this feature does.
 - `history` and the other message reads return a message's full context as `fullContext` (`text`, `agentId`, `createdAt`) once an agent has written it at the user's request: a plain explanation of what the message is about. A managed agent's turn shows it after the text of a queued message. The user asks for it in the dashboard; see [Full context](dashboard.md#chat). A message that an agent posted from its turn in another conversation names that conversation as `turnConversationId`.
+- `say --image FILE` attaches a PNG, JPEG, GIF or WebP still of at most 8 MiB and 8000 pixels on a side; repeat it for up to four. The dashboard shows the pictures under the message, and the agent that receives the message sees them; see [Agent CLIs](harnesses.md#images). Mu reads the format from the bytes, so the file name does not matter. The text is still required. `say --image` fails when the service did not keep the pictures, as a service started before this feature does.
+- `image --message ID --out FILE` saves a picture of a message, the first by default or the one that `--index N` names, to a new file; it refuses to overwrite one. Agents whose CLI takes no pictures from Mu use it to read them. `history` and the other message reads list a message's pictures as `images`, with their `type`, `width`, `height` and `bytes`.
 - `say --choices "A|B"` offers the user 2–6 answers of at most 60 characters each, separated by `|`, as buttons under the message. The user's click posts the user's answer to the sender: `> Re: <the last line of the text>` and the label. Put the question on the last line. Where buttons cannot be shown (IRC, turn prompts, `chat`), the message ends with a line that lists the choices; `history` lists them as `choices`, and the answer as `answers` (the question's ID) and `choice`. A final reply of an agent offers the same buttons with a last line `Choices: Yes | No`; see [Choices in messages](architecture.md#choices-in-messages). `say --choices` fails when the service did not keep the choices, as a service started before this feature does.
 
 ## Tasks

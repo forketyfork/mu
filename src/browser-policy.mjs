@@ -4,9 +4,10 @@
 import { CODE_LANGUAGES } from './visual-format.mjs';
 
 // See "Visuals" in docs/architecture.md. The dashboard may embed only Mu's own pages, and the frame-src rule also
-// governs where an embedded frame can navigate itself.
+// governs where an embedded frame can navigate itself. The pictures of messages need the user's credential, which an
+// <img> cannot send, so the dashboard fetches them and shows them from blob: URLs that only its own script makes.
 export const PAGE_POLICY =
-  "default-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; script-src 'self'; frame-src 'self'; frame-ancestors 'none'";
+  "default-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data: blob:; script-src 'self'; frame-src 'self'; frame-ancestors 'none'";
 // The page that renders a visual's content, written by agents. The sandbox directive gives it an opaque origin even
 // when it is opened outside the dashboard's sandboxed frame, and nothing in the policy allows a connection.
 const FRAME_PAGE = '/visual/frame.html';

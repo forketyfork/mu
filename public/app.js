@@ -58,6 +58,7 @@ import { rawInput, toolView } from './tools.js';
 import { createPicker, enhanceSelects } from './picker.js';
 import { createVisualsView } from './visuals-view.js';
 import { createAttachments } from './attachments.js';
+import { createComposerImages, createMessageImages } from './images.js';
 import { createMentionAutocomplete } from './mention-autocomplete.js';
 import { createMessageContexts } from './message-context.js';
 
@@ -333,6 +334,17 @@ async function request(path, options = {}) {
     throw new Error(`This browser's sign-in is not valid for this Mu service. ${signInHelp}`);
   if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`);
   return body;
+}
+
+// A picture of a message: its bytes on success, and Mu's JSON error otherwise.
+async function requestImage(path) {
+  if (!userToken) throw new Error(`This browser is not signed in. ${signInHelp}`);
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${userToken}` } });
+  if (response.ok) return response.blob();
+  const body = await response.json();
+  if (response.status === 401)
+    throw new Error(`This browser's sign-in is not valid for this Mu service. ${signInHelp}`);
+  throw new Error(body.error || `Request failed (${response.status}).`);
 }
 
 // The dashboard holds the messages of the conversations it opened, and those that arrived since the page loaded.
@@ -1058,6 +1070,15 @@ function openVisual(id, version = null) {
 }
 
 const attachments = createAttachments({ document, window, request });
+const messageImages = createMessageImages({ document, window, fetchImage: requestImage });
+const composerImages = createComposerImages({
+  document,
+  window,
+  strip: $('composer-images'),
+  conversation: () => conversationId,
+  onChange: () => renderConnection(),
+  onError: (message) => showError('chat-error', message),
+});
 
 const visualsView = createVisualsView({
   document,
@@ -2353,6 +2374,7 @@ function messageRow(message, recipients) {
   time.title = date.toLocaleString();
   header.append(time, node('span', 'message-id', `#${message.id}`));
   main.append(header, markdown('message-text', message.text, recipients, { archivable: true }));
+  if (message.images?.length) main.append(messageImages.element(message));
   if (message.attachment) main.append(attachments.element(message));
   if (message.choices) main.append(choicesBlock(message));
   main.append(messageContexts.button(message));
@@ -2432,6 +2454,7 @@ function appendMessageRows(parent, messages) {
 
 // A message that only follows those shown is appended; anything else rebuilds the log.
 function renderMessages(arrivals = new Set()) {
+  composerImages.sync();
   const messages = conversationMessages(state.messages, conversationId);
   const loading = Boolean(conversationId) && !historyLoaded(conversationId);
   const signature = `${conversationId}:${loading ? 'loading' : messages.map((message) => message.id).join(',')}`;
@@ -2979,10 +3002,12 @@ $('message-form').addEventListener('submit', async (event) => {
   renderConnection();
   showError('chat-error', '');
   try {
+    const { entries, images } = await composerImages.payload(sentConversationId);
     await request('/api/messages', {
       method: 'POST',
-      body: JSON.stringify({ conversationId: sentConversationId, text }),
+      body: JSON.stringify({ conversationId: sentConversationId, text, ...(images.length && { images }) }),
     });
+    composerImages.sent(sentConversationId, entries);
     drafts.delete(sentConversationId);
     if (conversationId === sentConversationId) {
       elements.input.value = '';
@@ -2995,6 +3020,41 @@ $('message-form').addEventListener('submit', async (event) => {
     updateInput();
     elements.input.focus();
   }
+});
+
+// Pictures join the message in the composer from the file picker, a paste, or a drop anywhere on the chat.
+$('attach-images').addEventListener('click', () => $('image-input').click());
+$('image-input').addEventListener('change', () => {
+  composerImages.add($('image-input').files);
+  $('image-input').value = '';
+  elements.input.focus();
+});
+// A copied picture comes alone, while a copy from a document can hold a rendering of its text as a picture beside the
+// text itself: then the paste is the text.
+elements.input.addEventListener('paste', (event) => {
+  const data = event.clipboardData;
+  const files = [...(data?.files ?? [])];
+  if (!files.length || data.types.includes('text/plain')) return;
+  event.preventDefault();
+  composerImages.add(files);
+});
+const chatPane = $('team-chat');
+const carriesFiles = (event) => event.dataTransfer?.types.includes('Files');
+chatPane.addEventListener('dragover', (event) => {
+  if (!carriesFiles(event) || !conversationId) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  chatPane.classList.add('dropping');
+});
+chatPane.addEventListener('dragleave', (event) => {
+  if (!chatPane.contains(/** @type {Node | null} */ (event.relatedTarget))) chatPane.classList.remove('dropping');
+});
+chatPane.addEventListener('drop', (event) => {
+  chatPane.classList.remove('dropping');
+  if (!carriesFiles(event) || !conversationId) return;
+  event.preventDefault();
+  composerImages.add(event.dataTransfer.files);
+  elements.input.focus();
 });
 
 elements.agentForm.addEventListener('submit', async (event) => {

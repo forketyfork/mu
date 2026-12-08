@@ -121,10 +121,10 @@ Then give the lead its first job. Decisions that wait for you appear at the top 
 | [Running Mu](docs/operations.md) | Start and stop, the chat server, recovery after a failure, a fresh start, troubleshooting |
 | [Update Mu](docs/update.md) | Move an existing installation to the latest version, in a terminal or under launchd |
 | [Run Mu as a launchd agent](docs/launchd.md) | Start Mu at login and restart it automatically |
-| [The dashboard](docs/dashboard.md) | Chats, their HTML attachments and the full context of a message, tasks and verification, the waiting list, the focus list, transcripts, visuals, the brag doc, reading settings |
+| [The dashboard](docs/dashboard.md) | Chats, their images and HTML attachments and the full context of a message, tasks and verification, the waiting list, the focus list, transcripts, visuals, the brag doc, reading settings |
 | [Visuals](docs/visuals.md) | Documents with diagrams and highlighted code that agents write for you: reading them, versions, how agents write them |
 | [The lead](docs/lead.md) | The lead's memory, its model and effort, an interactive lead in your own terminal |
-| [Agent CLIs](docs/harnesses.md) | Claude Code, Codex and pi: permissions, sandboxes and setup; other CLIs |
+| [Agent CLIs](docs/harnesses.md) | Claude Code, Codex and pi: permissions, sandboxes, images and setup; other CLIs |
 | [Model evals](docs/evals.md) | Run private work samples, preview spend and compare saved results |
 | [Security model](docs/security.md) | Who may do what, and how strong each agent's isolation is |
 | [CLI reference](docs/cli.md) | The `node src/cli.mjs` commands |

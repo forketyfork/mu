@@ -1,4 +1,4 @@
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { initializeHome, resolveDataDir, resolveHome } from './home.mjs';
 import { documentSource, parseBlocks, sectionSource } from './visual-format.mjs';
 import { MAX_HTML_BYTES, plainMessageText } from './attachments.mjs';
+import { IMAGE_TYPES, MAX_IMAGES, checkImage, sizeLabel } from './images.mjs';
 
 const help = `Mu — local agent team
 
@@ -17,12 +18,15 @@ Usage: node src/cli.mjs COMMAND [options]
                   (--model: the native CLI's model name or alias for claude, codex and pi; required for pi; default: the CLI's configured model)
                   (--effort: reasoning effort for every turn; claude: low|medium|high|xhigh|max,
                    codex: none|minimal|low|medium|high|xhigh|max, pi: off|minimal|low|medium|high|xhigh|max; default: the CLI's)
-  say             [--from ID] [--conversation ID] TEXT  (or --file FILE) [--html FILE [--title TITLE]] [--choices "Yes|No"]
+  say             [--from ID] [--conversation ID] TEXT  (or --file FILE) [--image FILE]... [--html FILE [--title TITLE]] [--choices "Yes|No"]
+                  (--image: attach a PNG, JPEG, GIF or WebP picture, at most 8 MiB and 8000 pixels a side; repeat for
+                   up to 4. The dashboard shows it under the message, and an agent that receives it sees it)
                   (--html: attach a self-contained HTML page, at most 256 KiB, that the dashboard runs in a sandboxed
                    frame under the message, without network access; --title names it, default: the file name)
                   (--choices: 2–6 answers, separated by |, that the dashboard offers the user as buttons; a click
                    sends the label back to the sender as the user's message, quoting the last line of TEXT)
   attachment      --message MESSAGE_ID  (prints the HTML page attached to a message)
+  image           --message MESSAGE_ID [--index N] --out FILE  (saves picture N, default 1, of a message to a new FILE)
   init            [--dry-run] [--accept ROLE_FILE] [--adopt]
                   (user's shell or managed lead; installs or upgrades instructions and seed files in MU_HOME, default ~/.mu)
   room create     --name NAME [--id ID] [--members lead,worker-one] [--source-conversation ID]
@@ -121,8 +125,9 @@ const commandOptions = {
     'task-id',
     'task-title',
   ],
-  say: ['from', 'file', 'conversation', 'room', 'html', 'title', 'choices'],
+  say: ['from', 'file', 'conversation', 'room', 'html', 'title', 'choices', 'image'],
   attachment: ['message'],
+  image: ['message', 'index', 'out'],
   'room:create': ['id', 'name', 'members', 'from', 'source-conversation'],
   'room:invite': ['conversation', 'room', 'members', 'from'],
   'room:list': [],
@@ -266,9 +271,10 @@ function integer(value, name, minimum, maximum = Number.MAX_SAFE_INTEGER) {
 /**
  * @param {string} url
  * @param {string} path
- * @param {{method?: string, body?: unknown, signal?: AbortSignal, token?: string}} [options]
+ * @param {{method?: string, body?: unknown, signal?: AbortSignal, token?: string, binary?: boolean}} [options]
+ * `binary`: a successful answer is bytes, such as a picture, and comes back as a Buffer; an error is still JSON.
  */
-export async function send(url, path, { method = 'GET', body, signal, token } = {}) {
+export async function send(url, path, { method = 'GET', body, signal, token, binary = false } = {}) {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const headers = {
     ...(payload === undefined
@@ -285,18 +291,16 @@ export async function send(url, path, { method = 'GET', body, signal, token } = 
     const parsed = new URL(path, url);
     target = { host: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}` };
   }
-  let status, text;
+  let status, bytes;
   try {
-    ({ status, text } = await new Promise((resolveResponse, reject) => {
+    ({ status, bytes } = await new Promise((resolveResponse, reject) => {
       const outgoing = httpRequest(
         { ...target, method, headers, signal: signal ?? AbortSignal.timeout(35_000) },
         (response) => {
-          let data = '';
-          response.setEncoding('utf8');
-          response.on('data', (chunk) => {
-            data += chunk;
-          });
-          response.on('end', () => resolveResponse({ status: response.statusCode, text: data }));
+          /** @type {Buffer[]} */
+          const chunks = [];
+          response.on('data', (chunk) => chunks.push(chunk));
+          response.on('end', () => resolveResponse({ status: response.statusCode, bytes: Buffer.concat(chunks) }));
           response.on('error', reject);
         },
       );
@@ -306,9 +310,10 @@ export async function send(url, path, { method = 'GET', body, signal, token } = 
   } catch (error) {
     throw new Error(`Cannot reach Mu at ${url}: ${error.message}`, { cause: error });
   }
+  if (binary && status >= 200 && status < 300) return bytes;
   let data;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new Error(`Mu returned non-JSON data (HTTP ${status}).`);
   }
@@ -330,6 +335,22 @@ async function htmlAttachment(file, title) {
     throw new Error(`${file} is not UTF-8 text; an HTML attachment is a UTF-8 page.`);
   }
   return { type: 'html', title: title ?? basename(file, extname(file)), html };
+}
+
+// Each picture is checked by its file name before anything is sent, as the service checks it again.
+async function imageUploads(files) {
+  if (files.length > MAX_IMAGES) throw new Error(`A message holds at most ${MAX_IMAGES} images; got ${files.length}.`);
+  return Promise.all(
+    files.map(async (file) => {
+      const data = await readFile(file);
+      try {
+        checkImage(data, file);
+      } catch (error) {
+        throw new Error(`${error.message}.`, { cause: error });
+      }
+      return { data: data.toString('base64') };
+    }),
+  );
 }
 
 const CHAT_POLL_MS = 1000;
@@ -443,6 +464,7 @@ export async function main(
   if (!allowed) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = Object.fromEntries([...allowed, 'url'].map((name) => [name, { type: 'string' }]));
   options.help = { type: 'boolean', short: 'h' };
+  if (options.image && command === 'say') options.image = { type: 'string', multiple: true };
   for (const flag of [
     'include-verified',
     'include-checked',
@@ -539,6 +561,7 @@ export async function main(
       const from = values.from ?? env.MU_AGENT_ID ?? 'user';
       const conversationId = selectedConversation ?? env.MU_CONVERSATION_ID ?? 'common';
       const attachment = values.html === undefined ? undefined : await htmlAttachment(values.html, values.title);
+      const images = values.image === undefined ? undefined : await imageUploads(values.image);
       const choices = values.choices?.split('|').map((label) => label.trim());
       const sent = await request(url, '/api/messages', {
         method: 'POST',
@@ -547,9 +570,15 @@ export async function main(
           conversationId,
           text: required(text, 'message text'),
           ...(attachment && { attachment }),
+          ...(images && { images }),
           ...(choices && { choices }),
         },
       });
+      // A service started before images existed posts the text and drops the pictures without an error.
+      if (images && sent.images?.length !== images.length)
+        throw new Error(
+          `Mu posted message #${sent.id} without its images: the running service is older than this CLI. Restart Mu, then send the images again.`,
+        );
       // A service started before attachments existed posts the text and drops the page without an error.
       if (attachment && !sent.attachment)
         throw new Error(
@@ -569,6 +598,27 @@ export async function main(
     case 'attachment': {
       const message = integer(required(values.message, '--message'), '--message', 1);
       return (await request(url, `/api/messages/${message}/attachment`)).html;
+    }
+    case 'image': {
+      const id = integer(required(values.message, '--message'), '--message', 1);
+      const index = values.index === undefined ? 1 : integer(values.index, '--index', 1, MAX_IMAGES);
+      const out = resolve(required(values.out, '--out'));
+      const message = await request(url, `/api/messages/${id}`);
+      const image = message.images?.[index - 1];
+      if (!image)
+        throw new Error(
+          message.images?.length
+            ? `Message #${id} has ${message.images.length} images; --index must be 1–${message.images.length}.`
+            : `Message #${id} has no images.`,
+        );
+      const bytes = await request(url, `/api/messages/${id}/images/${index}`, { binary: true });
+      try {
+        await writeFile(out, bytes, { flag: 'wx' });
+      } catch (error) {
+        if (error.code === 'EEXIST') throw new Error(`${out} exists; give --out a new file name.`, { cause: error });
+        throw error;
+      }
+      return `Saved image ${index} of message #${id} (${IMAGE_TYPES[image.type]?.name ?? image.type}, ${image.width}×${image.height}, ${sizeLabel(bytes.length)}) to ${out}`;
     }
     case 'room:create':
       return request(url, '/api/conversations', {

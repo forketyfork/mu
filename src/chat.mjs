@@ -418,10 +418,13 @@ export class Chat extends EventEmitter {
       const observer = await this.connect(this.observerNick);
       await this.inviteMember(observer, from, conversation.channel);
     }
-    // IRC clients cannot run an attachment or click a choice, so the line carries their placeholders; Mu records
-    // the attachment and the choices themselves.
+    // IRC clients cannot show a picture, run an attachment or click a choice, so the line carries their placeholders;
+    // Mu records the images, the attachment and the choices themselves.
     const line = plainMessageText({
       text,
+      ...(meta.images && {
+        images: meta.images.map(({ type, width, height, data }) => ({ type, width, height, bytes: data.length })),
+      }),
       ...(meta.attachment && { attachment: { ...meta.attachment, bytes: Buffer.byteLength(meta.attachment.html) } }),
       ...(meta.choices && { choices: meta.choices }),
     });

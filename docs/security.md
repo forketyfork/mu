@@ -88,6 +88,15 @@ A [visual](visuals.md) is written by an agent and shown in the dashboard, and an
 
 A flaw in a rendering library would give script inside that frame, which can read the visual it shows and draw inside its own rectangle, and nothing more. The decisions are in [Architecture](architecture.md#visuals).
 
+## Images in messages
+
+[Pictures in messages](dashboard.md#chat) come from you or from an agent, so Mu treats their bytes as untrusted:
+
+- Mu reads the format from the bytes and keeps only PNG, JPEG, GIF and WebP stills, of at most 8 MiB and 8000 pixels on a side. It refuses SVG, which can carry script, and it never trusts a file name or a declared type.
+- The API serves a picture with exactly the type that Mu read, with `nosniff`, and with a policy that allows nothing and sandboxes the response. A browser that opens a picture's URL directly cannot be made to run it as a page.
+- Only members of the message's conversation, and you, can fetch a picture. The dashboard fetches it with your credential and shows it from a `blob:` URL of its own.
+- An agent gets the pictures of its own turn only. Codex and pi read them from files that exist only for the turn, in places that other agents' sandboxes cannot read; see [Architecture](architecture.md#images-in-messages).
+
 ## HTML attachments
 
 An [HTML attachment](dashboard.md#chat) is a page an agent wrote, with its own script, so the dashboard treats it as hostile code:

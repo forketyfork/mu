@@ -52,6 +52,7 @@ import {
 } from './service.mjs';
 import { httpError as bad } from './http-error.mjs';
 import { MAX_MESSAGE_BODY_BYTES, validateAttachment } from './attachments.mjs';
+import { IMAGE_TYPES, MAX_IMAGES_BODY_BYTES, validateImages } from './images.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // NUL and the CTCP marker would corrupt the IRC line that carries a message.
@@ -61,19 +62,45 @@ function object(value) {
   if (!value || Array.isArray(value) || typeof value !== 'object') throw bad('Expected a JSON object');
   return value;
 }
+// The body is collected as bytes and decoded once: a message with images is tens of MiB, and measuring a growing
+// string on every chunk would take time quadratic in its size.
 async function body(request, limit = 512 * 1024) {
-  request.setEncoding('utf8');
-  let text = '';
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0;
   for await (const chunk of request) {
-    text += chunk;
-    if (Buffer.byteLength(text) > limit) throw bad(`Request exceeds ${limit / 1024} KiB`, 413);
+    bytes += chunk.length;
+    if (bytes > limit)
+      throw bad(
+        `Request exceeds ${limit < 1024 * 1024 ? `${limit / 1024} KiB` : `${(limit / 1024 / 1024).toFixed(1)} MiB`}`,
+        413,
+      );
+    chunks.push(chunk);
   }
   try {
-    return object(JSON.parse(text));
+    return object(JSON.parse(Buffer.concat(chunks).toString('utf8')));
   } catch (error) {
     if (error.status) throw error;
     throw bad('Invalid JSON body');
   }
+}
+// A picture goes out as the type that the service read from its bytes when it was posted, which is one of
+// IMAGE_TYPES, never a type that a sender declared. nosniff keeps the browser to that type, and the sandbox policy
+// gives anything opened as a document an opaque origin without script. The response needs the credential, so no cache
+// keeps it for a request without one.
+function sendImage(response, messageId, position, type, data) {
+  if (!Object.hasOwn(IMAGE_TYPES, type) || !data)
+    throw new Error(`Image ${position} of message ${messageId} is not stored`);
+  response.writeHead(200, {
+    'Content-Type': type,
+    'Content-Length': data.length,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Disposition': `inline; filename="mu-message-${messageId}-image-${position}.${IMAGE_TYPES[type].extension}"`,
+    'Cache-Control': 'no-store',
+  });
+  response.end(data);
 }
 function send(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -810,18 +837,29 @@ export async function createApp({
         if (!message.attachment) throw bad(`Message ${message.id} has no attachment`, 404);
         return send(response, 200, { ...message.attachment, html: store.attachmentHtml(message.id) });
       }
+      const imageMatch = pathname.match(/^\/api\/messages\/([1-9]\d{0,15})\/images\/([1-9]\d{0,2})$/);
+      if (request.method === 'GET' && imageMatch) {
+        const message = store.message(Number(imageMatch[1]));
+        if (!message || !memberOf(request.caller, message.conversationId))
+          throw bad(`Unknown message ${imageMatch[1]}`, 404);
+        const position = Number(imageMatch[2]);
+        const image = message.images?.[position - 1];
+        if (!image) throw bad(`Message ${message.id} has no image ${position}`, 404);
+        return sendImage(response, message.id, position, image.type, store.messageImage(message.id, position));
+      }
       if (request.method === 'POST' && pathname === '/api/messages') {
-        const input = await body(request, MAX_MESSAGE_BODY_BYTES);
+        const input = await body(request, MAX_MESSAGE_BODY_BYTES + MAX_IMAGES_BODY_BYTES);
         const from = actor(request, input);
         if (request.headers.origin && input.conversationId === undefined)
           throw bad('Select a conversation before sending. Refresh the dashboard if it is out of date.');
         const conversation = conversationFor(input.conversationId ?? 'common', from);
         const attachment = input.attachment === undefined ? undefined : validateAttachment(input.attachment);
-        let meta = {};
+        /** @type {Record<string, any>} */
+        let meta = input.images === undefined ? {} : { images: validateImages(input.images) };
         if (input.choices !== undefined) {
           // The user answers by a click, and only an agent asks; the user's own message is already the answer.
           if (from === 'user') throw bad('Only an agent offers choices; they ask the user');
-          meta = { choices: validChoices(input.choices) };
+          meta = { ...meta, choices: validChoices(input.choices) };
         }
         return send(response, 201, (await postMessage(from, input.text, conversation, { attachment, meta })).message);
       }

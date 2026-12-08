@@ -102,6 +102,9 @@ export class Store extends EventEmitter {
       -- The page of a message's HTML attachment. The message keeps only its title and size, so that the state, the
       -- history and the turn prompts never carry the page.
       CREATE TABLE IF NOT EXISTS attachments (message_id INTEGER PRIMARY KEY REFERENCES messages(id), html TEXT NOT NULL);
+      -- The pictures of a message, by their place in it from 1. The message keeps their type and size only, for the
+      -- same reason as an attachment's page.
+      CREATE TABLE IF NOT EXISTS message_images (message_id INTEGER NOT NULL REFERENCES messages(id), position INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(message_id, position));
       -- The role files of the Mu home as the service last saw them, so that a change shows up once, also across restarts.
       CREATE TABLE IF NOT EXISTS role_files (name TEXT PRIMARY KEY, data TEXT NOT NULL);
       -- The full context of a message: an agent's explanation, in plain words, of what the message is about, which the
@@ -286,12 +289,13 @@ export class Store extends EventEmitter {
     this.changed(['agents', id]);
     return this.agent(id);
   }
-  // `attachment` is a checked HTML attachment, { type, title, html }; see src/attachments.mjs. `choices` are the
+  // `attachment` is a checked HTML attachment, { type, title, html }; see src/attachments.mjs. `images` are checked
+  // pictures, { type, width, height, bytes, data }; see src/images.mjs. `choices` are the
   // labelled answers an agent offers the user; `answers` and `choice` mark the user's message that picked one of them,
   // by the ID of the question. Messages never change, so whether a question is answered is read from its answer.
   addMessage(transportId, from, text, conversationId = 'common', meta = {}) {
-    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
-    const { autoRouted = false, attachment, choices, answers, choice, turnConversationId } = meta;
+    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: import('./images.mjs').ImageUpload[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
+    const { autoRouted = false, attachment, images, choices, answers, choice, turnConversationId } = meta;
     const existing = this.db.prepare('SELECT id,data FROM messages WHERE transport_id=?').get(transportId);
     if (existing) return { id: existing.id, ...parseData(existing) };
     const conversation = this.conversation(conversationId);
@@ -307,6 +311,9 @@ export class Store extends EventEmitter {
       ...(autoRouted && { autoRouted: true }),
       ...(attachment && {
         attachment: { type: attachment.type, title: attachment.title, bytes: Buffer.byteLength(attachment.html) },
+      }),
+      ...(images?.length && {
+        images: images.map(({ type, width, height, data }) => ({ type, width, height, bytes: data.length })),
       }),
       ...(choices && { choices }),
       ...(answers !== undefined && { answers, choice }),
@@ -327,6 +334,10 @@ export class Store extends EventEmitter {
         .run(message.id, text, conversationId);
       if (attachment)
         this.db.prepare('INSERT INTO attachments (message_id,html) VALUES (?,?)').run(message.id, attachment.html);
+      for (const [index, image] of (images ?? []).entries())
+        this.db
+          .prepare('INSERT INTO message_images (message_id,position,data) VALUES (?,?,?)')
+          .run(message.id, index + 1, image.data);
       for (const agent of this.agents()) {
         const addressed =
           (conversation.kind === 'direct' && from !== 'system') ||
@@ -487,6 +498,20 @@ export class Store extends EventEmitter {
     const context = this.messageContext(messageId);
     if (!context || context.agentId !== agentId || !['pending', 'running'].includes(context.status)) return null;
     return this.saveContext({ ...context, ...patch });
+  }
+  /**
+   * The bytes of a message's picture at `position`, from 1, or null.
+   * @param {number} messageId
+   * @param {number} position
+   * @returns {Buffer | null}
+   */
+  messageImage(messageId, position) {
+    const row = this.db
+      .prepare('SELECT data FROM message_images WHERE message_id=? AND position=?')
+      .get(messageId, position);
+    if (!row) return null;
+    const data = /** @type {Uint8Array} */ (row.data);
+    return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   }
   /** The page of a message's HTML attachment, or null. @param {number} messageId */
   attachmentHtml(messageId) {

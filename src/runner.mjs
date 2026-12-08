@@ -1,17 +1,28 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { attachmentPlaceholder, choicesPlaceholder, plainMessageText } from './attachments.mjs';
-import { NO_REPLY, commandFor, emptyTurn, foldTurn, muCommand, turnReply, withoutNoReply } from './adapters.mjs';
+import {
+  IMAGE_ADAPTERS,
+  NO_REPLY,
+  claudeImageInput,
+  commandFor,
+  emptyTurn,
+  foldTurn,
+  muCommand,
+  turnReply,
+  withoutNoReply,
+} from './adapters.mjs';
+import { MAX_TURN_IMAGES, imageExtension, imageSummary, imagesNote } from './images.mjs';
 import { MAX_MESSAGE_BYTES } from './chat.mjs';
 import { DEFAULTS } from './home.mjs';
 import { memoryPrompt, readLeadMemoryIndex } from './memory.mjs';
 import { mentions } from './store.mjs';
 import { explainerError } from './contexts.mjs';
 import { CodexRollouts } from './codex-rollout.mjs';
-import { codexAccess, commandPath, privateUserPaths } from './sandbox.mjs';
+import { codexAccess, commandPath, piHome, privateUserPaths } from './sandbox.mjs';
 import { LAUNCHD_VARIABLES, withoutVariables } from './service.mjs';
 
 const LIVE_USAGE_INTERVAL_MS = 5000;
@@ -132,14 +143,46 @@ export function explanationText(format, turn) {
   return characters.length > MAX_CONTEXT_CHARS ? `${characters.slice(0, MAX_CONTEXT_CHARS - 1).join('')}…` : text;
 }
 
-// A queued message as the prompt of a turn gives it: its words, the placeholders of its attachment and its choices, and
-// the full context that an agent wrote for the user, which agents read with the message wherever they read it. Every
-// field of a message is either here or named as left out in tests/message-fields.test.mjs.
-export function incomingMessage(message) {
+// A queued message as the prompt of a turn gives it: its words, a line per picture, the placeholders of its attachment
+// and its choices, and the full context that an agent wrote for the user, which agents read with the message wherever
+// they read it. `image` writes a picture's line, which says whether the picture came with the prompt. Every field of a
+// message is either here or named as left out in tests/message-fields.test.mjs.
+export function incomingMessage(message, image = undefined) {
   const context = message.fullContext
     ? `\nIts full context, which @${message.fullContext.agentId} wrote for the user:\n${message.fullContext.text}`
     : '';
-  return `Incoming chat message #${message.id} from ${senderName(message.from)}:\n${plainMessageText(message)}${context}`;
+  return `Incoming chat message #${message.id} from ${senderName(message.from)}:\n${plainMessageText(message, image)}${context}`;
+}
+
+/**
+ * The pictures of a turn's messages in the order of its prompt, each with its message and its place in it from 1.
+ * @param {any[]} batch
+ */
+export const turnPictures = (batch) =>
+  batch.flatMap((message) =>
+    (message.images ?? []).map((/** @type {import('./images.mjs').ImageInfo} */ info, index) => ({
+      message,
+      position: index + 1,
+      info,
+    })),
+  );
+
+/**
+ * Writes the line of each picture of a turn's message: an adapter that takes pictures gets them with the prompt, in
+ * the order of these lines; any other gets the command that saves the picture to a file.
+ * @param {string} adapter
+ * @param {ReturnType<typeof turnPictures>} pictures
+ * @param {string} mu the Mu command
+ */
+export function pictureLines(adapter, pictures, mu) {
+  const attached = IMAGE_ADAPTERS.includes(adapter);
+  return (message) => (image, index, count) => {
+    const summary = imageSummary(image, index, count);
+    if (!attached)
+      return `[${summary}; your CLI takes no pictures from Mu, so it is not in this prompt: save it with ${mu} image --message ${message.id} --index ${index} --out FILE and read that file]`;
+    const place = pictures.findIndex((picture) => picture.message.id === message.id && picture.position === index);
+    return `[${summary}; it comes with this prompt as picture ${place + 1} of ${pictures.length}]`;
+  };
 }
 
 export function sessionFor(agent, conversationId) {
@@ -409,7 +452,7 @@ export class Runner {
     const excerpt = this.store.messages(EXPLAIN_EXCERPT_MESSAGES, message.conversationId, message.id);
     const before = excerpt.map(
       (item) =>
-        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
+        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${imagesNote(item)}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
     );
     // The history that the excerpt leaves out ends just before its oldest message; a short excerpt is all there is.
     const history =
@@ -450,9 +493,12 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     const batch = [];
     let bytes = 0;
     // The budget counts each message as the prompt holds it, with its full context, and the blank line between two.
+    // The pictures of a turn's messages come with its prompt, and a CLI's model takes a limited number per request.
+    let images = 0;
     for (const message of queued) {
       bytes += Buffer.byteLength(incomingMessage(message)) + (batch.length ? 2 : 0);
-      if (batch.length && bytes > MAX_BATCH_BYTES) break;
+      images += message.images?.length ?? 0;
+      if (batch.length && (bytes > MAX_BATCH_BYTES || images > MAX_TURN_IMAGES)) break;
       batch.push(message);
     }
     return batch;
@@ -533,16 +579,26 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     const directChatContext =
       agent.role === 'lead' && conversationId === 'dm-lead' ? this.directChatContext(agent, batch) : null;
     const memoryText = memory ? memoryPrompt(memory, { known: memoryKnown }) : '';
-    const prompt = `${skill}\n${memoryText}${agent.sessionId ? 'Continue your existing session for this conversation.\n' : 'This is a new session for this conversation.\n'}${largeContext}${codeReminder}${taskReminder}${cardReminder}${directChatContext?.text || ''}Mu's projects and local clones are listed in ${join(this.home, 'projects.md')}.\n${resumedAfterShutdown ? `The Mu service shut down while you were handling ${describeMessages(interrupted)} and terminated that turn before it finished. Inspect the state of the work you had started, such as files, branches, processes, and messages already posted, then complete the request without repeating effects that already happened.\n` : ''}\nYour identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Task: ${assignment}.\nConversation: ${conversationId} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}.${conversation.sourceConversationId ? ` The request originated in ${conversation.sourceConversationId}; the lead should send the user a final summary there using Mu chat.` : ''}\nMu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${access.url}. Environment MU_CLI, MU_AGENT_ID, MU_LEAD_ID, MU_URL, MU_TOKEN_FILE and MU_CONVERSATION_ID are available; the file named by MU_TOKEN_FILE holds your credential for this turn, and Mu accepts nothing you send as another identity.\nThis managed runner delivers the queued chat messages of this conversation together in one turn, oldest first, and acknowledges them after you finish; answer them in one final reply, and do not call inbox or ack yourself. All communication, assignments and follow-ups must use Mu chat. A harness reminder to tell the user what you are doing is answered with one short line of plain text, never with a chat message. Your final reply is automatically posted to ${conversationId}; do not duplicate it with a say command. Keep it focused, but retain necessary evidence. The transport accepts up to ${MAX_MESSAGE_BYTES} UTF-8 bytes per message. The user has identity @user. In a direct conversation, reply to the user; do not move private content to a task room or common chat. Do not reply merely to acknowledge another agent's acknowledgement: return exactly NO_REPLY when no response is needed.\n${batch.length > 1 ? `${batch.length} chat messages are queued for you in this conversation, oldest first.\n\n` : ''}${batch.map(incomingMessage).join('\n\n')}`;
+    const pictures = turnPictures(batch);
+    const pictureLine = pictureLines(agent.adapter, pictures, muCommand(this.root));
+    const prompt = `${skill}\n${memoryText}${agent.sessionId ? 'Continue your existing session for this conversation.\n' : 'This is a new session for this conversation.\n'}${largeContext}${codeReminder}${taskReminder}${cardReminder}${directChatContext?.text || ''}Mu's projects and local clones are listed in ${join(this.home, 'projects.md')}.\n${resumedAfterShutdown ? `The Mu service shut down while you were handling ${describeMessages(interrupted)} and terminated that turn before it finished. Inspect the state of the work you had started, such as files, branches, processes, and messages already posted, then complete the request without repeating effects that already happened.\n` : ''}\nYour identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Task: ${assignment}.\nConversation: ${conversationId} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}.${conversation.sourceConversationId ? ` The request originated in ${conversation.sourceConversationId}; the lead should send the user a final summary there using Mu chat.` : ''}\nMu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${access.url}. Environment MU_CLI, MU_AGENT_ID, MU_LEAD_ID, MU_URL, MU_TOKEN_FILE and MU_CONVERSATION_ID are available; the file named by MU_TOKEN_FILE holds your credential for this turn, and Mu accepts nothing you send as another identity.\nThis managed runner delivers the queued chat messages of this conversation together in one turn, oldest first, and acknowledges them after you finish; answer them in one final reply, and do not call inbox or ack yourself. All communication, assignments and follow-ups must use Mu chat. A harness reminder to tell the user what you are doing is answered with one short line of plain text, never with a chat message. Your final reply is automatically posted to ${conversationId}; do not duplicate it with a say command. Keep it focused, but retain necessary evidence. The transport accepts up to ${MAX_MESSAGE_BYTES} UTF-8 bytes per message. The user has identity @user. In a direct conversation, reply to the user; do not move private content to a task room or common chat. Do not reply merely to acknowledge another agent's acknowledgement: return exactly NO_REPLY when no response is needed.\n${batch.length > 1 ? `${batch.length} chat messages are queued for you in this conversation, oldest first.\n\n` : ''}${batch.map((item) => incomingMessage(item, pictureLine(item))).join('\n\n')}`;
+    const input = `${prompt}\n${MU_COMMAND_RULE(this.root)}`;
     let result, command;
+    /** @type {string[]} */
+    let pictureFiles = [];
     try {
-      command = this.command(agent, access, socket);
-      result = await this.execute(command, agent, message, `${prompt}\n${MU_COMMAND_RULE(this.root)}`, entry);
+      const images = IMAGE_ADAPTERS.includes(agent.adapter) ? await this.stageImages(agent, pictures) : [];
+      pictureFiles = images.flatMap(({ file }) => (file ? [file] : []));
+      command = this.command(agent, access, socket, images);
+      if (command.format === 'claude' && images.length)
+        command = { ...command, input: claudeImageInput(input, images) };
+      result = await this.execute(command, agent, message, input, entry);
     } catch (error) {
       if (error.turn) await this.recordFailedUsage(agent, conversationId, command, error.turn);
       throw error;
     } finally {
       this.identity.revoke(access.token);
+      await Promise.all(pictureFiles.map((file) => rm(file, { force: true })));
     }
     if (entry.stopped) return;
     const usage = await this.turnUsage(command, result);
@@ -585,9 +641,43 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     this.store.updateAgent(agent.id, { pendingResult });
     await this.deliver(agent, pendingResult);
   }
+  // The pictures of a turn as its CLI takes them, in the order of the prompt. Claude Code gets their bytes in its input;
+  // Codex and pi read files, which live only for the turn. A sandboxed pi reads its own pi home only. The Codex process
+  // reads the identity data directory, which the Codex profile denies to every command that the process runs. Each file
+  // gets a name that nobody can guess and is created anew, so a link that an agent left in the pi home cannot redirect
+  // the write.
+  async stageImages(agent, pictures) {
+    const directory =
+      agent.adapter === 'pi'
+        ? piHome(this.dataDir, agent.id)
+        : agent.adapter === 'codex'
+          ? join(this.identity.dataDir, 'turn-images')
+          : null;
+    if (directory) mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const images = [];
+    try {
+      for (const { message, position, info } of pictures) {
+        const data = this.store.messageImage(message.id, position);
+        if (!data) throw new Error(`Image ${position} of message #${message.id} is missing from the Mu database`);
+        if (!directory) {
+          images.push({ type: info.type, data });
+          continue;
+        }
+        const file = join(directory, `mu-image-${randomUUID()}.${imageExtension(info)}`);
+        await writeFile(file, data, { flag: 'wx', mode: 0o600 });
+        images.push({ type: info.type, data, file });
+      }
+    } catch (error) {
+      await Promise.all(images.map(({ file }) => file && rm(file, { force: true })));
+      throw error;
+    }
+    return images;
+  }
   // The agent's CLI for one turn, with the turn's credential. `agent.sessionId` is the session that the turn resumes.
-  command(agent, access, socket) {
+  // `images` are the turn's pictures, which stageImages prepared.
+  command(agent, access, socket, images = []) {
     const command = commandFor(agent, this.root, this.custom, this.cliArgsFor(agent), {
+      images,
       pi:
         agent.adapter === 'pi'
           ? {
@@ -692,7 +782,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       ? `Messages from your other sessions posted in this direct chat since your last turn (shortened):\n${messages
           .map(
             (message) =>
-              `#${message.id}: ${shortenDirectMessage(message.text)}${message.attachment ? ` ${attachmentPlaceholder(message.attachment)}` : ''}${message.choices ? ` ${choicesPlaceholder(message.choices)}` : ''}`,
+              `#${message.id}: ${shortenDirectMessage(message.text)}${imagesNote(message)}${message.attachment ? ` ${attachmentPlaceholder(message.attachment)}` : ''}${message.choices ? ` ${choicesPlaceholder(message.choices)}` : ''}`,
           )
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';
@@ -1094,7 +1184,8 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         if (lastLineError) return reject(lastLineError);
         resolve(command.format === 'text' ? { stdout } : turn);
       });
-      child.stdin.end(prompt);
+      // Claude Code takes a turn with pictures as a stream-json message that holds the prompt; see claudeImageInput.
+      child.stdin.end(command.input ?? prompt);
     });
   }
   signal(entry, signal) {

@@ -45,6 +45,58 @@ export const effortArgs = ({ adapter, effort }) =>
 // Adapters whose agents run in a sandbox that keeps Mu's data directory unreadable, apart from their own files.
 export const SANDBOXED_ADAPTERS = ['codex', 'pi'];
 
+// Adapters whose CLI takes the pictures of a turn's messages with the prompt: Claude Code as image blocks of a
+// stream-json user message, Codex as --image files and pi as @file arguments. Other adapters get a line per picture
+// that names the command that saves it. See "Images in messages" in docs/architecture.md.
+export const IMAGE_ADAPTERS = ['claude', 'codex', 'pi'];
+
+/**
+ * The arguments that hand a turn's pictures to its CLI. Codex and pi read files, which the runner writes for the turn.
+ * @param {string} adapter
+ * @param {{ file?: string }[]} images
+ */
+function imageArgs(adapter, images) {
+  if (!images.length) return [];
+  if (adapter === 'claude') return ['--input-format', 'stream-json'];
+  const files = images.map(({ file }) => {
+    if (!file) throw new Error(`The ${adapter} adapter takes pictures as files, and Mu wrote none for this turn`);
+    return file;
+  });
+  // Codex splits an --image value at commas and drops a file it cannot read without a word, so a path with a comma
+  // would leave the agent without the picture.
+  if (adapter === 'codex') {
+    const comma = files.find((file) => file.includes(','));
+    if (comma)
+      throw new Error(
+        `Codex splits --image paths at commas, so it cannot read ${comma}; move the Mu data directory to a path without a comma`,
+      );
+    return files.map((file) => `--image=${file}`);
+  }
+  if (adapter === 'pi') return files.map((file) => `@${file}`);
+  throw new Error(`The ${adapter} adapter takes no pictures`);
+}
+
+/**
+ * Claude Code's input for a turn with pictures: one stream-json user message, the prompt and then each picture.
+ * @param {string} prompt
+ * @param {{ type: string, data: Buffer }[]} images
+ */
+export function claudeImageInput(prompt, images) {
+  return `${JSON.stringify({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [
+        { type: 'text', text: prompt },
+        ...images.map(({ type, data }) => ({
+          type: 'image',
+          source: { type: 'base64', media_type: type, data: data.toString('base64') },
+        })),
+      ],
+    },
+  })}\n`;
+}
+
 export function muCommand(root) {
   const filename = join(root, 'src/cli.mjs');
   const argument = /^[a-zA-Z0-9_./-]+$/.test(filename) ? filename : `'${filename.replaceAll("'", "'\\''")}'`;
@@ -123,8 +175,13 @@ export function claudeLeadArgs(args) {
 
 // options.pi: {dataDir, home, localPorts, writableRoots, socket, credentialFile, platform, privatePaths} for the pi sandbox.
 // options.codex: {dataDir, credentialFile, privatePaths, writable, readOnly, unreadable} for the Codex permission profile.
-/** @returns {{command: string, args: string[], format: string, env?: Record<string, string>}} */
+// options.images: the pictures of the turn, for an adapter in IMAGE_ADAPTERS; Codex and pi need each one's file.
+/** @returns {{command: string, args: string[], format: string, env?: Record<string, string>, input?: string}} */
 export function commandFor(agent, root, custom = {}, cliArgs = {}, options = {}) {
+  /** @type {{ file?: string }[]} */
+  const images = options.images ?? [];
+  if (images.length && !IMAGE_ADAPTERS.includes(agent.adapter))
+    throw new Error(`The ${agent.adapter} adapter takes no pictures`);
   if (agent.adapter === 'codex') {
     if (!options.codex?.dataDir || !options.codex.credentialFile)
       throw new Error('A Codex agent needs the Mu data directory and its credential file for its permission profile');
@@ -139,10 +196,23 @@ export function commandFor(agent, root, custom = {}, cliArgs = {}, options = {})
     return agent.sessionId
       ? {
           command: 'codex',
-          args: [...globalArgs, 'exec', 'resume', ...model, ...CODEX_EXEC_OPTIONS, agent.sessionId, '-'],
+          args: [
+            ...globalArgs,
+            'exec',
+            'resume',
+            ...model,
+            ...CODEX_EXEC_OPTIONS,
+            ...imageArgs('codex', images),
+            agent.sessionId,
+            '-',
+          ],
           format: 'codex',
         }
-      : { command: 'codex', args: [...globalArgs, 'exec', ...model, ...CODEX_EXEC_OPTIONS, '-'], format: 'codex' };
+      : {
+          command: 'codex',
+          args: [...globalArgs, 'exec', ...model, ...CODEX_EXEC_OPTIONS, ...imageArgs('codex', images), '-'],
+          format: 'codex',
+        };
   }
   // The agent's own model and effort come after cliArgs, so they override those set there for the whole adapter;
   // each CLI takes the last occurrence of a repeated option.
@@ -162,6 +232,7 @@ export function commandFor(agent, root, custom = {}, cliArgs = {}, options = {})
         '--allowedTools',
         `Bash(${muCommand(root)} *)`,
         ...(agent.sessionId ? ['--resume', agent.sessionId] : []),
+        ...imageArgs('claude', images),
       ],
       format: 'claude',
     };
@@ -182,6 +253,7 @@ export function commandFor(agent, root, custom = {}, cliArgs = {}, options = {})
           ...effortArgs(agent),
           '--session-id',
           agent.sessionId || randomUUID(),
+          ...imageArgs('pi', images),
         ],
       }),
       format: 'pi',
