@@ -10,6 +10,7 @@ import {
   conversationActivity,
   conversationMessages,
   conversationName,
+  contextsAfterSnapshot,
   defaultConversationId,
   filterAgents,
   formatBytes,
@@ -2582,7 +2583,7 @@ function applySnapshot(snapshot) {
     visuals: snapshot.visuals,
     reminders: snapshot.reminders,
     // A service started before full contexts existed sends none.
-    contexts: snapshot.contexts ?? [],
+    contexts: contextsAfterSnapshot(previous?.contexts ?? [], snapshot.contexts ?? []),
     transport: snapshot.transport,
     adapters: snapshot.adapters,
     lastMessageIds: snapshot.lastMessageIds,
@@ -2606,6 +2607,7 @@ function applySnapshot(snapshot) {
         showStateError(`Could not load the missed messages: ${error.message}`);
       });
   }
+  if (previous) messageContexts.resync();
   render(allKinds);
   // A page that was opened at the address of a visual shows it once the workspace is known.
   if (!previous && view === 'visuals') visualsView.show(visualFromHash(location.hash));

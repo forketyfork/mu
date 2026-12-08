@@ -12,7 +12,7 @@ import { testIdentity } from './identity-fixture.mjs';
 import { temporaryMuHome } from './isolation.mjs';
 
 const lines = (events) => events.map((event) => JSON.stringify(event)).join('\n') + '\n';
-const claudeTurn = ({ session = 'claude-session', context = 40000 } = {}) =>
+const claudeTurn = ({ session = 'claude-session', context = 40000, failed = false } = {}) =>
   lines([
     { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' },
     {
@@ -31,10 +31,10 @@ const claudeTurn = ({ session = 'claude-session', context = 40000 } = {}) =>
     },
     {
       type: 'result',
-      subtype: 'success',
+      subtype: failed ? 'error_during_execution' : 'success',
       session_id: session,
-      is_error: false,
-      result: 'NO_REPLY',
+      is_error: failed,
+      result: failed ? 'The model stopped.' : 'NO_REPLY',
       total_cost_usd: 0.1,
       modelUsage: { 'claude-opus-5-5': { contextWindow: 1000000 } },
     },
@@ -76,7 +76,7 @@ async function setup(t, adapter = 'claude') {
   };
   t.after(async () => {
     runner.close();
-    await until(() => !runner.active.size);
+    await until(() => !runner.active.size && !runner.explaining.size);
     store.close();
   });
   let count = 0;
@@ -87,7 +87,16 @@ async function setup(t, adapter = 'claude') {
     await until(() => !runner.active.size);
     return prompts.at(-1);
   };
-  return { home, root, prompts, store, turn };
+  // An explanation of a message of the worker, which resumes the session of the private chat.
+  const explain = async (output) => {
+    outputs.push(output);
+    const message = store.addMessage(`explained-${++count}`, 'worker', 'Measured.', 'dm-worker');
+    store.requestContext(message.id, 'worker');
+    runner.kick();
+    await until(() => store.messageContext(message.id).status !== 'pending' && !runner.explaining.size);
+    return store.messageContext(message.id);
+  };
+  return { home, root, prompts, store, runner, turn, explain };
 }
 
 test('a resumed session gets the full skill once and a short reference afterwards', async (t) => {
@@ -171,6 +180,22 @@ test('a shrinking context means compaction, so the next turn gets the full skill
   );
   assert.ok((await turn(claudeTurn({ context: 95000 }))).includes(SKILL_MARKER));
   assert.ok(!(await turn(claudeTurn({ context: 99000 }))).includes(SKILL_MARKER));
+});
+
+test('a run that compacted the session and then failed, an explanation or a chat turn, still means compaction', async (t) => {
+  const { store, turn, explain } = await setup(t);
+  await turn(claudeTurn({ context: 400000 }));
+  assert.ok(!(await turn(claudeTurn({ context: 410000 }))).includes(SKILL_MARKER), 'the skill was delivered');
+  const failed = await explain(claudeTurn({ context: 90000, failed: true }));
+  assert.deepEqual([failed.status, failed.error], ['failed', 'The model stopped.']);
+  assert.equal(store.agent('worker').usage['dm-worker'].contextTokens, 90000);
+  assert.ok((await turn(claudeTurn({ context: 95000 }))).includes(SKILL_MARKER), 'after a failed explanation');
+
+  assert.ok(!(await turn(claudeTurn({ context: 400000 }))).includes(SKILL_MARKER));
+  await turn(claudeTurn({ context: 90000, failed: true }));
+  assert.equal(store.agent('worker').status, 'error');
+  store.updateAgent('worker', { status: 'idle', lastError: null });
+  assert.ok((await turn(claudeTurn({ context: 95000 }))).includes(SKILL_MARKER), 'after a failed chat turn');
 });
 
 test('an adapter that reports no context size always gets the full skill', async (t) => {

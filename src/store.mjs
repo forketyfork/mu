@@ -395,6 +395,16 @@ export class Store extends EventEmitter {
       .all()
       .map(parseData);
   }
+  // The contexts that a dashboard holds apart from the messages: those being written, and the failed ones, which stay
+  // until the user asks again. A written context is final and reaches a dashboard with its message.
+  unwrittenContexts() {
+    return this.db
+      .prepare(
+        "SELECT data FROM message_contexts WHERE json_extract(data,'$.status') IN ('pending','running','failed') ORDER BY message_id",
+      )
+      .all()
+      .map(parseData);
+  }
   saveContext(context) {
     if (!CONTEXT_STATUSES.includes(context.status)) throw new Error(`Unknown context status ${context.status}`);
     this.db

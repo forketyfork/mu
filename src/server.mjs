@@ -226,14 +226,12 @@ export async function createApp({
   });
   let stopEventLoopMonitor = null;
   const adapters = ['codex', 'claude', 'pi', 'manual', 'demo', ...Object.keys(custom)];
-  const withPid = (agent) => {
-    const active = runner.active.get(agent.id);
-    return {
-      ...agent,
-      pid: active?.child?.pid || null,
-      activeConversationId: active?.conversationId ?? null,
-    };
-  };
+  // The process ID of a chat turn or an explanation; only a chat turn works in a conversation.
+  const withPid = (agent) => ({
+    ...agent,
+    pid: runner.running(agent.id)?.child?.pid || null,
+    activeConversationId: runner.active.get(agent.id)?.conversationId ?? null,
+  });
   const agentState = () => store.agents().map(withPid);
   const memberOf = (caller, conversationId) =>
     caller === 'user' || Boolean(store.conversation(conversationId)?.members.includes(caller));
@@ -372,7 +370,7 @@ export async function createApp({
   const working = (except) =>
     store
       .agents()
-      .filter((agent) => agent.id !== except && runner.active.has(agent.id))
+      .filter((agent) => agent.id !== except && runner.running(agent.id))
       .map((agent) => agent.id);
   const finishRestart = async (ended) => {
     // A shutdown for another reason, such as a signal, ended the requesting turn; that is not the requested restart.
@@ -530,6 +528,14 @@ export async function createApp({
     const names = paused.map((agent) => `${agent.id} (${agent.status})`).join(', ');
     return `@user Message #${message.id} is queued, but nobody will process it now: ${names} ${paused.length === 1 ? 'does' : 'do'} not run turns until resumed. Ask the lead to take over the request, or resume the agent from its card.`;
   };
+  // Sends a message of the user or an agent to the chat; Mu's own notices, from system, go to chat.send. A managed
+  // agent that posts from its turn in another conversation wrote the message in that turn's session, which is the
+  // session that explains it (see "Full context of a message" in docs/architecture.md), so the message records it.
+  const sendAs = (from, text, conversationId, meta = {}) => {
+    const turn = from === 'user' ? null : runner.active.get(from);
+    // eslint-disable-next-line no-restricted-syntax -- the one place where an author's message goes to the chat
+    return chat.send(from, text, conversationId, { ...meta, ...(turn && { turnConversationId: turn.conversationId }) });
+  };
   // Posts a chat message with the checks of a message typed in the chat; the user's comments on a visual take the
   // same way. `wake` names a stopped agent that the message is for: it runs turns again once the message is in the chat,
   // as when its card is resumed, so the message gets no notice that nobody will process it. Answers `notice` with the
@@ -554,17 +560,9 @@ export async function createApp({
         );
     }
     if (!chat.state.connected) throw bad(chat.state.error || 'IRC unavailable', 503);
-    // A managed agent that posts from its turn in another conversation wrote the message in that turn's session, which
-    // is the session that explains it; see "Full context of a message" in docs/architecture.md.
-    const turn = from === 'user' ? null : runner.active.get(from);
-    const turnConversationId = turn && !turn.explaining ? turn.conversationId : undefined;
     let message;
     try {
-      message = await chat.send(from, text.trim(), conversation.id, {
-        ...meta,
-        ...(attachment && { attachment }),
-        ...(turnConversationId && { turnConversationId }),
-      });
+      message = await sendAs(from, text.trim(), conversation.id, { ...meta, ...(attachment && { attachment }) });
     } catch (error) {
       if (!chat.state.connected) throw bad(chat.state.error || error.message || 'IRC unavailable', 503);
       throw error;
@@ -644,7 +642,8 @@ export async function createApp({
       visuals: { list: () => visuals.list(), get: (id) => visuals.find(id) },
       // Only pending reminders; a delivered or cancelled one leaves the list.
       reminders: { list: () => reminders.list(), get: (id) => reminders.find(id) },
-      // Only the contexts being written; a written one also arrives with its message, as the history pages carry it.
+      // The contexts being written and the failed ones; a written one is sent once as it is written, and a dashboard that
+      // connects later reads it with its message, as the history pages carry it.
       contexts: { list: () => contexts.list(), get: (id) => contexts.find(id) },
     },
     lastMessageIds: () => store.lastMessageIds(),
@@ -924,7 +923,7 @@ export async function createApp({
         await syncConversation(conversation);
         if (task.trim()) {
           try {
-            await chat.send(from, `@${input.id}\n\n${task}`, conversationId);
+            await sendAs(from, `@${input.id}\n\n${task}`, conversationId);
           } catch (error) {
             store.updateAgent(input.id, {
               status: 'error',
@@ -1069,7 +1068,7 @@ export async function createApp({
                 403,
               );
             const current = store.agent(id);
-            if (!['stopped', 'error'].includes(current.status) || runner.active.has(id))
+            if (!['stopped', 'error'].includes(current.status) || runner.running(id))
               throw bad(
                 'Stop the agent before changing its adapter, model, working directory, reasoning effort or session',
                 409,
@@ -1341,7 +1340,8 @@ export async function createApp({
         dashboard.close();
         await new Promise((resolveClose) => server.close(resolveClose));
         await sockets.close();
-        while (runner.active.size) await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+        while (runner.active.size || runner.explaining.size)
+          await new Promise((resolveWait) => setTimeout(resolveWait, 20));
         await runner.repricing;
         chat.close();
         await remindersStopped;

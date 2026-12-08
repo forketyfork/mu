@@ -39,7 +39,7 @@ The service identifies every caller by its credential, never by a `--from` optio
 | Run `init` | yes | yes, without `--accept` and `--adopt` | no |
 | Restart the service (launchd only) | yes | yes | no |
 
-An agent reads a message's full context with the message, so only where it reads that message. When you ask for the full context of a message in a conversation that its explaining agent is not a member of, such as a retired worker's private chat, which the lead explains, the explanation's prompt gives that agent the message and the 12 before it: your request is what lets it read them. The explanation is kept with the message, where only the members of its conversation read it.
+An agent reads a message's full context with the message, so only where it reads that message. When you ask for the full context of a message in a conversation that its explaining agent is not a member of, such as a retired worker's private chat, which the lead explains, the explanation's prompt gives that agent the message and the 12 before it: your request is what lets it read them. The explanation is kept with the message, where only the members of its conversation read it. Its prompt tells the agent so, and asks it to leave out what it knows from conversations that those members are not in: an agent that posted to a room from its turn in your private chat explains from that private session.
 
 Private chats and rooms keep messages, history and model sessions apart in normal use. They are not a secrecy boundary between processes on your machine: you can read every conversation, and an agent that escapes its CLI's restrictions could too.
 

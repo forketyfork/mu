@@ -17,6 +17,7 @@ import {
   applyChanges,
   contextOf,
   contextPhase,
+  contextsAfterSnapshot,
   mergeLatestPage,
   mergeMessages,
   isNewMessage,
@@ -868,4 +869,25 @@ test('a context waits while its agent runs a turn, and says when it is being wri
   assert.equal(contextPhase({ ...pending, status: 'running' }, null), 'writing');
   assert.equal(contextPhase({ ...pending, status: 'ready' }, null), 'ready');
   assert.equal(contextPhase({ ...pending, status: 'failed' }, null), 'failed');
+});
+
+test('a new snapshot replaces every context that is not written, and keeps the written ones that the page holds', () => {
+  const record = (id, status) => ({
+    id: String(id),
+    messageId: id,
+    status,
+    agentId: 'worker',
+    text: null,
+    error: null,
+  });
+  const held = [
+    record(1, 'ready'),
+    record(2, 'pending'),
+    record(3, 'running'),
+    record(4, 'ready'),
+    record(5, 'failed'),
+  ];
+  const snapshot = [record(3, 'failed'), record(6, 'pending'), record(4, 'pending')];
+  assert.deepEqual(contextsAfterSnapshot(held, snapshot), [...snapshot, held[0]]);
+  assert.deepEqual(contextsAfterSnapshot([], snapshot), snapshot);
 });

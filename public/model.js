@@ -684,6 +684,13 @@ export function contextOf(contexts, message, asked = null) {
   return asked.requestedAt > record.requestedAt ? asked : record;
 }
 
+// The contexts after a new snapshot, which holds every context that is not written: being written, or failed. A written
+// one that the stream sent this page stays, since it never changes; a page that connects now reads it with its message.
+export function contextsAfterSnapshot(held, snapshot) {
+  const listed = new Set(snapshot.map((context) => context.id));
+  return [...snapshot, ...held.filter((context) => context.status === 'ready' && !listed.has(context.id))];
+}
+
 // What the popover of a context says: nothing asked yet, the page's request on its way, waiting while the agent finishes
 // another turn, about to start, being written, written, or failed.
 export function contextPhase(context, agent) {

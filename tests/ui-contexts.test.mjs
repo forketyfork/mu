@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fixture, initialState, message, settle } from './ui-fixture.mjs';
+import { fixture, initialState, message, settle, snapshotOf } from './ui-fixture.mjs';
 
 const workspace = () => {
   const state = initialState();
@@ -182,4 +182,81 @@ test('the popover follows its message when the chat is drawn again, and closes w
   click('[data-conversation="room-a"]');
   await settle();
   assert.ok(!shown($), 'another conversation does not show the message');
+});
+
+test('the popover is placed over its button again when a rebuilt chat moves the button', async (t) => {
+  const initial = workspace();
+  initial.messages[1].fullContext = { text: 'Kept.', agentId: 'worker', createdAt: '2026-12-08T10:00:20Z' };
+  const { $, window, update } = await fixture(t, { initial });
+  // JSDOM has no layout, so the buttons of the chat say where they are.
+  let top = 300;
+  const box = window.Element.prototype.getBoundingClientRect;
+  window.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.matches('button.message-context')
+      ? { top, bottom: top + 22, left: 774, right: 800, width: 26, height: 22, x: 774, y: top }
+      : box.call(this);
+  };
+  button($, 2).click();
+  await settle();
+  assert.equal(popover($).style.top, '292px', 'over the button');
+  top = 500;
+  const renamed = structuredClone(initial);
+  renamed.tasks[0].title = 'Review the changes';
+  update(renamed);
+  await settle();
+  assert.equal(popover($).style.top, '492px', 'over the new button, though the context is the same');
+});
+
+test('a failed context is shown to a new page as it is, and Ask again from the keyboard keeps the focus in the popover', async (t) => {
+  const initial = workspace();
+  initial.contexts = [
+    context(3, { agentId: 'lead', status: 'failed', error: '@lead was stopped before it finished.' }),
+  ];
+  const { $, window } = await fixture(t, { initial, hash: '#team-chat' });
+  const asked = answering(window, (id) => ({
+    status: 202,
+    body: context(id, { agentId: 'lead', requestedAt: '2026-12-08T11:00:00Z' }),
+  }));
+  assert.equal(button($, 3).dataset.context, 'failed');
+  button($, 3).focus();
+  button($, 3).click();
+  await settle();
+  assert.deepEqual(asked, [], 'a failed context waits for the user to ask again');
+  const again = popover($).querySelector('.context-again');
+  again.focus();
+  assert.equal(window.document.activeElement, again);
+  again.click();
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.match(popover($).textContent, /@lead explains this message in a moment\./);
+  assert.equal(window.document.activeElement, popover($).querySelector('[data-context-close]'), 'the focus stays');
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(!shown($));
+  assert.equal(window.document.activeElement, button($, 3), 'Escape gives the focus back');
+});
+
+test('a new snapshot settles what the page asked for, and keeps the contexts written while it was connected', async (t) => {
+  const initial = workspace();
+  const { $, window, update, send } = await fixture(t, { initial });
+  let answer = { status: 202, body: context(2) };
+  const asked = answering(window, () => answer);
+  const written = workspace();
+  written.contexts = [
+    context(1, { status: 'ready', text: 'Sent by the stream.', completedAt: '2026-12-08T10:00:30Z' }),
+  ];
+  update(written);
+  await settle();
+  assert.equal(button($, 1).dataset.context, 'ready');
+  button($, 2).click();
+  await settle();
+  assert.match(popover($).textContent, /@worker explains this message in a moment\./);
+
+  // Mu restarted, and the context was written before this page connected again: the snapshot lists neither context.
+  answer = { status: 200, body: context(2, { status: 'ready', text: 'Written meanwhile.' }) };
+  send('snapshot', snapshotOf(workspace()));
+  await settle();
+  assert.equal(asked.length, 2, 'the open popover asks again');
+  assert.equal(popover($).querySelector('.context-text').textContent.trim(), 'Written meanwhile.');
+  assert.equal(button($, 2).dataset.context, 'ready');
+  assert.equal(button($, 1).dataset.context, 'ready', 'a written context never changes, so the page keeps it');
 });

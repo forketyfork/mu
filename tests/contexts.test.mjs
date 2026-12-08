@@ -37,7 +37,9 @@ async function until(check, what = 'the condition') {
 
 // An agent CLI that records each run. An explanation (MU_EXPLAIN_MESSAGE_ID) answers with the session it resumed; a
 // chat turn answers "done". Files in its directory steer it: `hold` keeps a chat turn running until it is removed,
-// `fail` makes every run exit 3, `slow` keeps an explanation running, `long` makes the explanation longer than a context.
+// `fail` makes every run exit 3, `slow` keeps an explanation running, `long` makes the explanation longer than a context,
+// `late` keeps an explanation running until SIGTERM and then prints a reply and exits 0, and `read` makes it read the
+// history that its prompt names with the Mu CLI and answer with the line that mentions a pelican.
 // A chat turn whose prompt says SAY-DM first posts in its agent's private chat with the Mu CLI.
 async function fixtureAdapter(directory) {
   const script = join(directory, 'adapter.mjs');
@@ -46,12 +48,24 @@ async function fixtureAdapter(directory) {
   await writeFile(
     script,
     `import { appendFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 const explain = process.env.MU_EXPLAIN_MESSAGE_ID ?? null;
 appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ agent: process.env.MU_AGENT_ID, explain: explain && Number(explain), message: Number(process.env.MU_MESSAGE_ID), conversation: process.env.MU_CONVERSATION_ID, session: process.argv[2] || null, prompt }) + '\\n');
 if (existsSync(${file('fail')})) process.exit(3);
 if (explain) {
+  if (existsSync(${file('late')})) {
+    process.on('SIGTERM', () => { console.log('A reply after the deadline.'); process.exit(0); });
+    await new Promise(() => setInterval(() => {}, 1000));
+  }
+  if (existsSync(${file('read')})) {
+    const [, conversation, before] = /history --conversation (\\S+) --before (\\d+) --limit 50/.exec(prompt);
+    const output = execFileSync(process.execPath, [${JSON.stringify(join(ROOT, 'src/cli.mjs'))}, 'history', '--conversation', conversation, '--before', before, '--limit', '50'], { encoding: 'utf8' });
+    const found = JSON.parse(output).messages.find((message) => message.text.includes('pelican'));
+    console.log(found ? 'Earlier, #' + found.id + ' said: ' + found.text : 'Nothing about a pelican.');
+    process.exit(0);
+  }
   while (existsSync(${file('slow')})) await new Promise((r) => setTimeout(r, 10));
   console.log(existsSync(${file('long')}) ? 'x'.repeat(${MAX_CONTEXT_CHARS + 500}) : 'It is about #' + explain + ', from session ' + (process.argv[2] || 'none') + '.');
 } else {
@@ -147,7 +161,7 @@ test('an agent explains its own message in the session that wrote it, and the co
     ['worker', message.id, message.id, 'room-a', 'worker-room'],
   );
   assert.match(run.prompt, /The migration is merged; the old table goes next week\./);
-  assert.match(run.prompt, /It is not posted to the chat/);
+  assert.match(run.prompt, /it is not posted to the chat/);
   assert.match(run.prompt, /at most two short paragraphs/);
   assert.equal(app.store.messages(1000).length, before, 'the explanation is no chat message');
   assert.deepEqual(
@@ -328,4 +342,120 @@ test('a context that a stopped service was writing is asked for again at the nex
   store.updateContext(message.id, 'worker', { status: 'ready', text: 'Done.', completedAt: 'now' });
   assert.throws(() => store.requestContext(message.id, 'lead'), /has its context/);
   assert.equal(store.updateContext(message.id, 'worker', { status: 'failed' }), null, 'a written context is final');
+});
+
+test('an explaining agent reads with the Mu CLI what the messages in its prompt leave out', async (t) => {
+  const { app, post, say, ready, adapter } = await startApp(t);
+  const plan = say('lead', 'The pelican plan: move the nightly import to the new queue.');
+  for (let index = 1; index <= 15; index += 1) say('helper', `Note ${index}.`);
+  const message = say('worker', 'Done, as planned.');
+  await adapter.set('read');
+  await post(`/api/messages/${message.id}/context`);
+  await ready(message.id);
+  const context = app.store.messageContext(message.id);
+  assert.equal(context.status, 'ready', context.error);
+  assert.equal(context.text, `Earlier, #${plan.id} said: ${plan.text}`);
+  const { prompt } = (await adapter.runs()).find((run) => run.explain === message.id);
+  assert.doesNotMatch(prompt, /pelican/, 'the plan is older than the messages in the prompt');
+  assert.match(prompt, /Find out before you write/);
+  assert.match(prompt, /task list --conversation room-a/);
+  assert.match(prompt, /room list/);
+});
+
+test('a short history needs no reading back, and the prompt says who reads the context', async (t) => {
+  const { app, post, say, ready, adapter } = await startApp(t);
+  say('lead', 'Look at the import.');
+  const message = say('worker', 'Done.');
+  await post(`/api/messages/${message.id}/context`);
+  await ready(message.id);
+  const { prompt } = (await adapter.runs()).find((run) => run.explain === message.id);
+  assert.doesNotMatch(prompt, /history --conversation/, 'the prompt holds every earlier message');
+  assert.match(
+    prompt,
+    /every agent that reads message #\d+ gets it with the message: the members of room-a \(@lead, @worker, @helper\)/,
+  );
+  assert.match(prompt, /leave out what you know from conversations that they are not in/);
+  assert.equal(app.store.messageContext(message.id).status, 'ready');
+});
+
+test('an explanation keeps no worker from retirement: the worker is stopped, and the context asks to be asked again', async (t) => {
+  const { app, call, post, say, ready, adapter } = await startApp(t);
+  const created = await post('/api/tasks', { title: 'Import', conversationId: 'room-a', agentIds: ['worker'] });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const message = say('worker', 'The import is done.');
+  await adapter.set('slow');
+  await post(`/api/messages/${message.id}/context`);
+  await until(() => app.store.messageContext(message.id).status === 'running', 'the explanation');
+  assert.equal(app.runner.active.size, 0, 'an explanation is no chat turn');
+  const done = await call('PATCH', `/api/tasks/${created.body.id}`, { status: 'ready', result: 'Imported' });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const verified = await post(`/api/tasks/${created.body.id}/verify`);
+  assert.equal(verified.status, 200, JSON.stringify(verified.body));
+  const task = app.tasks.find(created.body.id);
+  assert.deepEqual([task.retiredAgentIds, task.retirementIssues], [['worker'], []]);
+  assert.equal(app.store.agent('worker').status, 'stopped');
+  await ready(message.id);
+  assert.match(app.store.messageContext(message.id).error, /@worker was stopped before it finished/);
+});
+
+test('an explanation past its deadline fails even when its CLI then prints a reply and exits 0', async (t) => {
+  const { app, post, say, ready, adapter } = await startApp(t);
+  const message = say('worker', 'Merged.');
+  await adapter.set('late');
+  app.runner.explainTimeoutMs = 200;
+  await post(`/api/messages/${message.id}/context`);
+  await ready(message.id);
+  const context = app.store.messageContext(message.id);
+  assert.equal(context.status, 'failed');
+  assert.match(context.error, /@worker did not finish the explanation within 0\.2 seconds/);
+  assert.equal(context.text, null);
+});
+
+test("an assignment from the lead's turn in another conversation records that turn, as a message does", async (t) => {
+  const { app, call, say, adapter } = await startApp(t);
+  await adapter.set('hold');
+  say('user', 'Start the import work, please.', 'dm-lead');
+  await until(() => app.runner.active.get('lead')?.child, "the lead's turn");
+  const lead = { 'Content-Type': 'application/json', Authorization: `Bearer ${app.identity.issue('lead')}` };
+  const spawned = await call(
+    'POST',
+    '/api/agents',
+    {
+      id: 'importer',
+      role: 'worker',
+      adapter: 'manual',
+      cwd: ROOT,
+      task: 'Move the import.',
+      taskTitle: 'Import',
+      conversationId: 'room-a',
+    },
+    lead,
+  );
+  assert.equal(spawned.status, 201, JSON.stringify(spawned.body));
+  const assignment = app.store.messages(10, 'room-a').at(-1);
+  assert.deepEqual(
+    [assignment.from, assignment.text, assignment.turnConversationId],
+    ['lead', '@importer\n\nMove the import.', 'dm-lead'],
+  );
+  await adapter.clear('hold');
+});
+
+test("a queued message reaches its agent's turn with the full context written meanwhile", async (t) => {
+  const { app, post, say, ready, adapter } = await startApp(t);
+  await adapter.set('hold');
+  say('user', '@worker first');
+  await until(() => app.runner.active.get('worker')?.child, 'the chat turn');
+  const queued = say('lead', '@worker take the import next');
+  await post(`/api/messages/${queued.id}/context`);
+  await ready(queued.id);
+  assert.equal(app.store.messageContext(queued.id).agentId, 'lead');
+  await adapter.clear('hold');
+  await until(() => !app.runner.active.size && !app.store.inbox('worker').length, 'the second chat turn');
+  const turn = (await adapter.runs()).filter((run) => run.agent === 'worker' && !run.explain).at(-1);
+  assert.match(
+    turn.prompt,
+    new RegExp(
+      `Incoming chat message #${queued.id} from @lead:\\n@worker take the import next\\nIts full context, which @lead wrote for the user:\\nIt is about #${queued.id}, from session none\\.`,
+    ),
+  );
 });

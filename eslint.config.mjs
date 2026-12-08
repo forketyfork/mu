@@ -60,6 +60,20 @@ export default tseslint.config(
     },
   },
   {
+    // A message of the user or an agent records the turn it was written in, which a direct send would leave out.
+    files: ['src/**'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...['chat', 'this.chat'].map((object) => ({
+          selector: `CallExpression[callee.property.name='send']${object === 'chat' ? "[callee.object.name='chat']" : "[callee.object.type='MemberExpression'][callee.object.property.name='chat']"}:not([arguments.0.value='system'])`,
+          message:
+            "Send a message of the user or an agent with sendAs in src/server.mjs, which records the turn it was written in; chat.send is for Mu's own notices, from 'system'.",
+        })),
+      ],
+    },
+  },
+  {
     files: ['public/**'],
     languageOptions: { globals: globals.browser },
   },

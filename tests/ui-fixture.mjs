@@ -157,12 +157,14 @@ export async function fixture(
   window.matchMedia = () => preference;
   Object.defineProperty(window.navigator, 'platform', { value: platform });
   // JSDOM has no popover API; hiding one that is not open does nothing, as in a browser. A shown popover is marked, so a
-  // test can tell.
+  // test can tell, and displayed, as the browser displays an open one, so that its controls can take the focus.
   window.HTMLElement.prototype.hidePopover = function () {
     delete this.dataset.popoverOpen;
+    this.style.removeProperty('display');
   };
   window.HTMLElement.prototype.showPopover = function () {
     this.dataset.popoverOpen = '';
+    this.style.display = 'block';
   };
   let events;
   let current = structuredClone(initial);

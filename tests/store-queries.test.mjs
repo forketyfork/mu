@@ -81,6 +81,7 @@ test('reading conversations, messages and inboxes never scans the message histor
     store.requestContext(3, 'worker');
     store.updateContext(3, 'worker', { status: 'running' });
     store.openContexts();
+    store.unwrittenContexts();
     store.messageContext(3);
     store.lastMessageIds();
     store.inbox('worker');
@@ -94,6 +95,10 @@ test('reading conversations, messages and inboxes never scans the message histor
   assert.ok(
     statements.some((sql) => sql.includes("FROM message_contexts WHERE json_extract(data,'$.status')")),
     'the read of open contexts is among the recorded statements',
+  );
+  assert.ok(
+    statements.some((sql) => sql.includes("IN ('pending','running','failed')")),
+    'the read of the contexts that a dashboard holds is among the recorded statements',
   );
   const inboxQuery = statements.find((sql) =>
     /SELECT m\.id,m\.data,c\.data AS context FROM inbox i JOIN messages m/.test(sql),

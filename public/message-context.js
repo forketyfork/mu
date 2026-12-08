@@ -99,15 +99,20 @@ export function createMessageContexts({ document, window, popover, request, stat
     popover.dataset.side = above >= margin ? 'above' : 'below';
   };
 
-  // The popover is drawn again only when what it shows changed, so a state update does not move the reader's selection.
+  // The popover's content is drawn again only when what it shows changed, so a state update does not move the reader's
+  // selection. A control that had the focus goes with the old content, such as Ask again pressed from the keyboard, so
+  // the focus moves to the close button and stays in the popover. It is placed every time: a rebuilt chat moves its button.
   const draw = () => {
     if (!open) return;
     const context = current(open.id);
     const signature = JSON.stringify([open.id, context, contextPhase(context, agentOf(context?.agentId))]);
-    if (signature === shown) return;
-    shown = signature;
-    title.textContent = `Full context of #${open.id}`;
-    body.replaceChildren(...content(open.id));
+    if (signature !== shown) {
+      shown = signature;
+      const focused = body.contains(document.activeElement);
+      title.textContent = `Full context of #${open.id}`;
+      body.replaceChildren(...content(open.id));
+      if (focused) close.focus();
+    }
     place();
   };
 
@@ -228,5 +233,12 @@ export function createMessageContexts({ document, window, popover, request, stat
     },
     refresh,
     hide,
+    // A snapshot tells how every context that is not written stands now, so the page's own records of its requests give
+    // way to it; a written one never changes and stays. The open popover asks again when nothing is known of its
+    // message now: Mu answers with the context as it stands and starts nothing that runs already.
+    resync() {
+      for (const [id, context] of asked) if (context.status !== 'ready') asked.delete(id);
+      if (open && !current(open.id)) void ask(open.id);
+    },
   };
 }

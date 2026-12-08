@@ -79,8 +79,9 @@ export function createContexts({ store, runner }) {
   return {
     request,
     handle,
-    // The contexts that are still being written; written ones reach the dashboard with their messages.
-    list: () => store.openContexts(),
+    // What a dashboard that connects now needs: the contexts being written and the failed ones. A written one reaches it
+    // with its message, and one that a connected dashboard holds stays there, as it never changes.
+    list: () => store.unwrittenContexts(),
     find: (id) => store.messageContext(Number(id)),
   };
 }
