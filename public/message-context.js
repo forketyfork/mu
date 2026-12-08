@@ -85,19 +85,24 @@ export function createMessageContexts({ document, window, popover, request, stat
   };
 
   // Above the button, its right edges aligned, or below it where the chat has no room above; always inside the window.
+  // It never covers the button, which would then not close it: where neither side has room for all of it, it takes the
+  // side with more room, only as high as that room, and scrolls.
   const place = () => {
     if (!open) return;
     const margin = 12;
+    const gap = 8;
     const anchor = open.button.getBoundingClientRect();
+    popover.style.maxHeight = '';
+    const natural = popover.offsetHeight;
+    const room = { above: anchor.top - gap - margin, below: window.innerHeight - anchor.bottom - gap - margin };
+    const side = natural <= room.above || room.above >= room.below ? 'above' : 'below';
+    if (natural > room[side]) popover.style.maxHeight = `${Math.max(0, room[side])}px`;
     const width = popover.offsetWidth;
     const height = popover.offsetHeight;
     const left = Math.max(margin, Math.min(anchor.right - width, window.innerWidth - width - margin));
-    const above = anchor.top - height - 8;
-    const top =
-      above >= margin ? above : Math.max(margin, Math.min(anchor.bottom + 8, window.innerHeight - height - margin));
     popover.style.left = `${left}px`;
-    popover.style.top = `${top}px`;
-    popover.dataset.side = above >= margin ? 'above' : 'below';
+    popover.style.top = `${side === 'above' ? anchor.top - gap - height : anchor.bottom + gap}px`;
+    popover.dataset.side = side;
   };
 
   // The popover's content is drawn again only when what it shows changed, so a state update does not move the reader's
@@ -131,13 +136,19 @@ export function createMessageContexts({ document, window, popover, request, stat
   async function ask(id) {
     if (current(id)?.status === 'ready') return draw();
     const after = (state()?.contexts ?? []).find((context) => context.messageId === id)?.requestedAt ?? null;
-    asked.set(id, { messageId: id, status: 'asking', after });
+    const own = { messageId: id, status: 'asking', after };
+    asked.set(id, own);
     refresh();
+    // A snapshot or a newer request replaces this one, and its answer then comes too late, unless it is a written
+    // context, which is final whichever request brings it.
+    const answered = (record) => {
+      if (asked.get(id) === own || record.status === 'ready') asked.set(id, record);
+    };
     try {
-      asked.set(id, { ...(await request(`/api/messages/${id}/context`, { method: 'POST', body: '{}' })), after });
+      answered({ ...(await request(`/api/messages/${id}/context`, { method: 'POST', body: '{}' })), after });
     } catch (error) {
       const old = error.message === 'Not found';
-      asked.set(id, {
+      answered({
         messageId: id,
         status: 'failed',
         after,

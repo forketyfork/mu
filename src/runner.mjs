@@ -240,8 +240,10 @@ export class Runner {
   }
 
   kick() {
-    if (this.closed || this.paused || !this.chat.state.connected) return;
+    if (this.closed || this.paused) return;
+    // An explanation posts nothing to the chat, so it runs while the chat is down; a chat turn waits for the chat.
     this.kickExplanations();
+    if (!this.chat.state.connected) return;
     for (const agent of this.store.agents()) {
       if (agent.adapter === 'manual' || ['error', 'stopped'].includes(agent.status) || this.running(agent.id)) continue;
       const batch = this.batch(agent);
@@ -354,6 +356,9 @@ export class Runner {
       this.identity.revoke(access.token);
     }
     if (entry.stopped) {
+      // A stopped run reports nothing more, and it may have compacted the session that it resumed, so the skill and the
+      // lead's memory count as delivered there no longer.
+      if (agent.sessionId) this.forgetDelivery(agent.id, sessionConversationId);
       // A shutdown asks again at the next start; a stop leaves the request to the user, who asks another agent.
       this.store.updateContext(
         message.id,

@@ -398,6 +398,20 @@ test('an explaining agent finds the done tasks of the conversation with the task
   assert.match(context.text, /Watch the queue/);
 });
 
+test('an explanation runs while the chat is down, and the chat turns wait for the chat', async (t) => {
+  const { app, say, post, ready, adapter } = await startApp(t);
+  app.runner.chat.state.connected = false;
+  const queued = say('lead', '@worker Check the import.');
+  const message = say('worker', 'The import is done.');
+  assert.equal((await post(`/api/messages/${message.id}/context`)).status, 202);
+  await ready(message.id);
+  assert.equal(app.store.messageContext(message.id).status, 'ready', app.store.messageContext(message.id).error);
+  assert.ok(!(await adapter.runs()).some((run) => !run.explain), 'no chat turn ran without the chat');
+  app.runner.chat.state.connected = true;
+  app.runner.kick();
+  await until(async () => (await adapter.runs()).some((run) => !run.explain && run.message === queued.id), 'the turn');
+});
+
 test('an explanation cannot acknowledge the messages that wait for its next turn', async (t) => {
   const { app, say, post, ready, adapter } = await startApp(t);
   // A paused runner starts nothing, so that the explanation runs before the turn of the queued message.

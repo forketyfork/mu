@@ -198,6 +198,27 @@ test('a run that compacted the session and then failed, an explanation or a chat
   assert.ok((await turn(claudeTurn({ context: 95000 }))).includes(SKILL_MARKER), 'after a failed chat turn');
 });
 
+test('an explanation stopped in a resumed session may have compacted it, so the next turn gets the full skill', async (t) => {
+  const { store, runner, turn } = await setup(t);
+  await turn(claudeTurn({ context: 400000 }));
+  assert.ok(!(await turn(claudeTurn({ context: 410000 }))).includes(SKILL_MARKER), 'the skill was delivered');
+  // The run reports nothing before it is stopped, as a pi or Codex run reports no size while it runs.
+  const execute = runner.execute;
+  runner.execute = async (command, agent, message, prompt, entry) => {
+    while (!entry.stopped) await new Promise((resolve) => setTimeout(resolve, 10));
+    return null;
+  };
+  const message = store.addMessage('explained', 'worker', 'Measured.', 'dm-worker');
+  store.requestContext(message.id, 'worker');
+  runner.kick();
+  await until(() => runner.explaining.size);
+  runner.stop('worker');
+  await until(() => store.messageContext(message.id).status === 'failed' && !runner.explaining.size);
+  runner.execute = execute;
+  store.updateAgent('worker', { status: 'idle' });
+  assert.ok((await turn(claudeTurn({ context: 420000 }))).includes(SKILL_MARKER), 'after the stopped explanation');
+});
+
 test('an adapter that reports no context size always gets the full skill', async (t) => {
   const { turn } = await setup(t, 'demo');
   const plain = 'NO_REPLY\n';

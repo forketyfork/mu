@@ -289,3 +289,72 @@ test('a new snapshot settles what the page asked for, and keeps the contexts wri
   assert.equal(button($, 2).dataset.context, 'ready');
   assert.equal(button($, 1).dataset.context, 'ready', 'a written context never changes, so the page keeps it');
 });
+
+test('a late answer to a request that a snapshot replaced does not undo the answer to the newer one', async (t) => {
+  const { $, window, send } = await fixture(t, { initial: workspace() });
+  // The page's requests for a context are answered when the test says, in any order.
+  const answers = [];
+  const fetch = window.fetch;
+  window.fetch = async (path, options) => {
+    if (!/^\/api\/messages\/\d+\/context$/.test(path)) return fetch(path, options);
+    const { status, body } = await new Promise((resolve) => answers.push(resolve));
+    return { ok: status < 400, status, json: async () => structuredClone(body) };
+  };
+  const text = () => popover($).querySelector('.context-text')?.textContent.trim();
+  button($, 2).click();
+  await settle();
+  send('snapshot', snapshotOf(workspace()));
+  await settle();
+  assert.equal(answers.length, 2, 'the open popover asks again after the snapshot');
+  answers[1]({ status: 200, body: context(2, { status: 'ready', text: 'Written meanwhile.' }) });
+  await settle();
+  assert.equal(text(), 'Written meanwhile.');
+  answers[0]({ status: 202, body: context(2) });
+  await settle();
+  assert.equal(text(), 'Written meanwhile.', 'the first request answered late');
+  assert.equal(button($, 2).dataset.context, 'ready');
+
+  button($, 3).click();
+  await settle();
+  send('snapshot', snapshotOf(workspace()));
+  await settle();
+  assert.equal(answers.length, 4);
+  answers[3]({ status: 202, body: context(3, { agentId: 'lead' }) });
+  await settle();
+  answers[2]({ status: 409, body: { error: 'No agent can explain message #3 now.' } });
+  await settle();
+  assert.match(popover($).textContent, /@lead explains this message in a moment\./, 'nor does a late refusal');
+});
+
+test('a popover taller than the room on either side of its button takes the larger side and never covers the button', async (t) => {
+  const initial = workspace();
+  initial.messages[1].fullContext = { text: 'Kept.', agentId: 'worker', createdAt: '2026-12-08T10:00:20Z' };
+  const { $, window } = await fixture(t, { initial });
+  // JSDOM has no layout: the button says where it is, and the popover how high it is, up to its maximum height.
+  const box = window.Element.prototype.getBoundingClientRect;
+  window.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.matches('button.message-context')
+      ? { top: 300, bottom: 322, left: 774, right: 800, width: 26, height: 22, x: 774, y: 300 }
+      : box.call(this);
+  };
+  let natural = 600;
+  Object.defineProperty(popover($), 'offsetHeight', {
+    get: () => Math.min(natural, parseFloat(popover($).style.maxHeight) || Infinity),
+  });
+  assert.equal(window.innerHeight, 768);
+  button($, 2).click();
+  await settle();
+  // 280 pixels above the button, 426 below it.
+  assert.deepEqual(
+    [popover($).dataset.side, popover($).style.top, popover($).style.maxHeight],
+    ['below', '330px', '426px'],
+  );
+  button($, 2).click();
+  await settle();
+  assert.ok(!shown($), 'the button that the popover leaves free closes it');
+
+  natural = 200;
+  button($, 2).click();
+  await settle();
+  assert.deepEqual([popover($).dataset.side, popover($).style.top, popover($).style.maxHeight], ['above', '92px', '']);
+});

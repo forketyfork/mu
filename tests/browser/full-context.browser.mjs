@@ -1,6 +1,7 @@
 // A check of a message's full context in a real browser: the button sits in the bottom right corner of the message,
 // below its text; a click shows the popover over the button while the author writes the context, then the context
-// itself; the keyboard opens it with the focus inside and Escape gives the focus back. It starts a throwaway Mu app
+// itself; the keyboard opens it with the focus inside and Escape gives the focus back; in a window too short for it,
+// it leaves the button free. It starts a throwaway Mu app
 // with a fake chat and an agent CLI that explains, and drives headless Chrome; `npm run test:browser` runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -174,4 +175,34 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   await until('Escape closes the popover', async () => !(await popoverOpen()));
   assert.equal(await evaluate(`document.activeElement.matches(${JSON.stringify(button)})`), true);
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(button)}).dataset.context`), 'ready');
+
+  // A window too short for the popover on either side of its button: it takes the larger side and scrolls, and it
+  // leaves the button free, which closes it.
+  const height = 280;
+  await browser.send(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 1400, height, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
+  await evaluate(`document.querySelector(${JSON.stringify(button)}).scrollIntoView({ block: 'center' })`);
+  await sleep(100);
+  await click(button);
+  await until('the popover opens in the short window', popoverOpen);
+  const short = await box('#context-popover');
+  const free = await box(button);
+  assert.ok(
+    short.bottom <= free.top + 0.5 || short.top >= free.bottom - 0.5,
+    `the popover ${JSON.stringify(short)} leaves its button ${JSON.stringify(free)} free`,
+  );
+  assert.ok(short.top >= 0 && short.bottom <= height, `the popover ${JSON.stringify(short)} is inside the window`);
+  assert.ok(
+    await evaluate(`(() => {
+      const popover = document.getElementById('context-popover');
+      return popover.scrollHeight > popover.clientHeight;
+    })()`),
+    'the popover is too high for either side, and scrolls',
+  );
+  await shot('short-window');
+  await click(button);
+  await until('its button closes the popover', async () => !(await popoverOpen()));
 });
