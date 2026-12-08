@@ -95,7 +95,7 @@ A flaw in a rendering library would give script inside that frame, which can rea
 - Mu reads the format from the bytes and keeps only PNG, JPEG, GIF and WebP stills, of at most 8 MiB and 8000 pixels on a side. It refuses SVG, which can carry script, and it never trusts a file name or a declared type.
 - The API serves a picture with exactly the type that Mu read, with `nosniff`, and with a policy that allows nothing and sandboxes the response. A browser that opens a picture's URL directly cannot be made to run it as a page.
 - Only members of the message's conversation, and you, can fetch a picture. The dashboard fetches it with your credential and shows it from a `blob:` URL of its own.
-- An agent gets the pictures of its own turn only. Codex and pi read them from files that exist only for the turn, in places that other agents' sandboxes cannot read; see [Architecture](architecture.md#images-in-messages).
+- An agent gets the pictures of its own turn only. Codex and pi read them from files that exist only for the turn, in places that other agents' sandboxes cannot read; a service that was killed during a turn removes them when it starts again. See [Architecture](architecture.md#images-in-messages). Like the prompt text, each picture also stays in the session file of the agent's CLI, which Mu does not control: Claude Code keeps a scaled copy, Codex the picture itself.
 
 ## HTML attachments
 

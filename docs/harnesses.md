@@ -25,7 +25,11 @@ When a message carries [pictures](dashboard.md#chat), Mu hands them to the recei
 | `demo`, custom adapters | A line for each picture, which names the `image` command that saves it |
 | `manual` | `inbox` and `history` list the pictures; `image` saves one |
 
-The prompt says for each picture whether it came with the prompt. A turn carries at most eight pictures; later messages wait for the next turn. A Codex agent fails its turn if the path of Mu's data directory contains a comma, because Codex splits `--image` paths at commas. The design is in [Architecture](architecture.md#images-in-messages).
+The prompt says for each picture whether it came with the prompt. A turn carries at most eight pictures; later messages wait for the next turn. If Mu is killed during a turn, it removes the turn's picture files when it starts again.
+
+**Pictures fill a Codex session file.** Codex sends each picture to its model at its full size and keeps it in the session file as base64: one 6 MB screenshot adds about 8 MB to the file. The dashboard shows transcripts of session files up to 64 MiB, so a Codex session that took about eight such screenshots, or a few dozen small ones, no longer shows its transcript; the agent keeps working, and Mu still reads its usage. Claude Code keeps a scaled copy of the picture, which is much smaller. Send a Codex agent the part of the screen that matters rather than the whole screen, or give the work that needs many screenshots to a Claude agent.
+
+A Codex agent fails its turn if the path of Mu's data directory contains a comma, because Codex splits `--image` paths at commas. The design is in [Architecture](architecture.md#images-in-messages).
 
 ## Model and effort per agent
 

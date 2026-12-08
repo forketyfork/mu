@@ -836,6 +836,38 @@ test('a Claude interruption is a notice in the interrupted turn, not a new turn'
   );
 });
 
+test('a Claude prompt that carries pictures starts its own turn for its message', () => {
+  const user = (content) => ({ type: 'user', message: { role: 'user', content } });
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+  const { turns } = parseClaude(
+    jsonl([
+      user('Incoming chat message #1 from @lead:\nStart.'),
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Started.' }] } },
+      user([{ type: 'text', text: 'Incoming chat message #2 from @user:\nWhich color is this?' }, picture]),
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Red' }] } },
+    ]),
+  );
+  assert.deepEqual(
+    turns.map((turn) => [turn.messageId, turn.entries.map((entry) => [entry.kind, entry.text])]),
+    [
+      [
+        1,
+        [
+          ['prompt', 'Incoming chat message #1 from @lead:\nStart.'],
+          ['text', 'Started.'],
+        ],
+      ],
+      [
+        2,
+        [
+          ['prompt', 'Incoming chat message #2 from @user:\nWhich color is this?\n[image omitted: image/png]'],
+          ['text', 'Red'],
+        ],
+      ],
+    ],
+  );
+});
+
 test('after a pi branch, a full entry is returned only for the entry its page showed', async (t) => {
   const { files, get } = await workspace(t);
   const reply = (id, text) => ({

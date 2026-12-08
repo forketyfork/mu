@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { attachmentPlaceholder, choicesPlaceholder, plainMessageText } from './attachments.mjs';
@@ -15,7 +15,7 @@ import {
   turnReply,
   withoutNoReply,
 } from './adapters.mjs';
-import { MAX_TURN_IMAGES, imageExtension, imageSummary, imagesNote } from './images.mjs';
+import { IMAGE_TYPES, MAX_TURN_IMAGES, imageExtension, imageSummary, imagesNote } from './images.mjs';
 import { MAX_MESSAGE_BYTES } from './chat.mjs';
 import { DEFAULTS } from './home.mjs';
 import { memoryPrompt, readLeadMemoryIndex } from './memory.mjs';
@@ -187,6 +187,23 @@ export function pictureLines(adapter, pictures, mu) {
 
 export function sessionFor(agent, conversationId) {
   return agent.sessionIds?.[conversationId] || null;
+}
+
+// The name stageImages gives a picture file.
+const STAGED_IMAGE = new RegExp(
+  `^mu-image-[0-9a-f-]{36}\\.(${Object.values(IMAGE_TYPES)
+    .map(({ extension }) => extension)
+    .join('|')})$`,
+);
+
+// The entries of a directory, none for a directory that was never created.
+async function entries(directory) {
+  try {
+    return await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
 }
 
 export class Runner {
@@ -640,6 +657,16 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     };
     this.store.updateAgent(agent.id, { pendingResult });
     await this.deliver(agent, pendingResult);
+  }
+  // Removes the picture files that turns of an earlier process left behind when it was killed before their cleanup ran.
+  // It runs before the first turn of this process, so no picture it removes belongs to a turn.
+  async sweepImages() {
+    const directories = [join(this.identity.dataDir, 'turn-images')];
+    const pi = join(this.dataDir, 'pi');
+    for (const home of await entries(pi)) if (home.isDirectory()) directories.push(join(pi, home.name));
+    for (const directory of directories)
+      for (const file of await entries(directory))
+        if (STAGED_IMAGE.test(file.name)) await rm(join(directory, file.name), { force: true });
   }
   // The pictures of a turn as its CLI takes them, in the order of the prompt. Claude Code gets their bytes in its input;
   // Codex and pi read files, which live only for the turn. A sandboxed pi reads its own pi home only. The Codex process

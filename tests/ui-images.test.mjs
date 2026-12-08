@@ -103,14 +103,18 @@ const strip = (ui) =>
 test('the user adds pictures to a message by picking, pasting and dropping them, and they go with its text', async (t) => {
   /** @type {any[]} */
   const posts = [];
-  let refuse = true;
+  /** @type {'refuse' | 'old' | 'take'} */
+  let service = 'refuse';
   const ui = await fixture(t, {
     route: (path, options) => {
       if (path !== '/api/messages' || options?.method !== 'POST') return null;
-      posts.push(JSON.parse(options.body));
-      return refuse
-        ? Response.json({ error: 'Image 1 is an animated GIF; Mu takes still images' }, { status: 400 })
-        : Response.json({ id: 9 }, { status: 201 });
+      const body = JSON.parse(options.body);
+      posts.push(body);
+      if (service === 'refuse')
+        return Response.json({ error: 'Image 1 is an animated GIF; Mu takes still images' }, { status: 400 });
+      // A service older than images posts the text and leaves the pictures out of its answer.
+      if (service === 'old') return Response.json({ id: 8, text: body.text }, { status: 201 });
+      return Response.json({ id: 9, images: body.images.map(() => ({ type: 'image/png' })) }, { status: 201 });
     },
   });
   await openChat(ui);
@@ -160,6 +164,16 @@ test('the user adds pictures to a message by picking, pasting and dropping them,
     'evil.svg is not a PNG, JPEG, GIF or WebP image. A message holds at most 4 images.',
   );
 
+  // A file dropped outside the chat is not opened by the browser in place of the dashboard, and is not added.
+  const outside = new window.Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(outside, 'dataTransfer', {
+    value: { types: ['Files'], files: [file(window, RED, 'stray.png', 'image/png')], dropEffect: 'copy' },
+  });
+  ui.$('.rail').dispatchEvent(outside);
+  assert.equal(outside.defaultPrevented, true);
+  assert.equal(outside.dataTransfer.dropEffect, 'none');
+  assert.equal(strip(ui).length, 4);
+
   ui.$('#composer-images [aria-label="Remove third.png"]').click();
   assert.deepEqual(strip(ui).length, 3);
 
@@ -180,10 +194,22 @@ test('the user adds pictures to a message by picking, pasting and dropping them,
   assert.equal(ui.$('#chat-error').textContent, 'Message not sent: Image 1 is an animated GIF; Mu takes still images');
   assert.equal(strip(ui).length, 3);
 
-  refuse = false;
+  // A service that dropped the pictures posted the text: the text goes, the pictures stay to be sent again.
+  service = 'old';
   ui.$('#message-form').requestSubmit();
   await settle();
   await settle();
+  assert.match(ui.$('#chat-error').textContent, /^Mu posted the message without its pictures: .*Restart Mu/);
+  assert.equal(ui.$('#message-input').value, '');
+  assert.equal(strip(ui).length, 3);
+
+  service = 'take';
+  ui.$('#message-input').value = '@lead Look at these';
+  ui.$('#message-input').dispatchEvent(new window.Event('input', { bubbles: true }));
+  ui.$('#message-form').requestSubmit();
+  await settle();
+  await settle();
+  assert.equal(ui.$('#chat-error').textContent, '');
   const sent = posts.at(-1);
   assert.equal(sent.text, '@lead Look at these');
   assert.deepEqual(

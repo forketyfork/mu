@@ -193,6 +193,18 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     ],
   );
   assert.equal(await evaluate(`document.querySelector('#team-chat').classList.contains('dropping')`), false);
+  // A file dropped outside the chat leaves the dashboard and its pictures in place instead of being opened.
+  const navigations = [];
+  browser.on((message) => {
+    if (['Page.frameRequestedNavigation', 'Page.frameStartedNavigating'].includes(message.method))
+      navigations.push(message.params.url);
+  });
+  const rail = await center('.rail');
+  for (const type of ['dragEnter', 'dragOver', 'drop'])
+    await browser.send('Input.dispatchDragEvent', { type, ...rail, data: drag }, sessionId);
+  await sleep(1000);
+  assert.deepEqual(navigations, []);
+  assert.equal(await evaluate(`document.querySelectorAll('#composer-images .composer-image').length`), 3);
   // The strip sits in the composer box, inside its width.
   assert.equal(
     await evaluate(`(() => {

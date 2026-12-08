@@ -3003,16 +3003,23 @@ $('message-form').addEventListener('submit', async (event) => {
   showError('chat-error', '');
   try {
     const { entries, images } = await composerImages.payload(sentConversationId);
-    await request('/api/messages', {
+    const posted = await request('/api/messages', {
       method: 'POST',
       body: JSON.stringify({ conversationId: sentConversationId, text, ...(images.length && { images }) }),
     });
-    composerImages.sent(sentConversationId, entries);
     drafts.delete(sentConversationId);
     if (conversationId === sentConversationId) {
       elements.input.value = '';
       forceScroll = true;
     }
+    // A service started before images existed posts the text and drops the pictures without an error; the pictures
+    // stay in the composer to be sent again.
+    if (images.length && posted.images?.length !== images.length)
+      showError(
+        'chat-error',
+        'Mu posted the message without its pictures: the running service is older than this page. Restart Mu, then send the pictures again.',
+      );
+    else composerImages.sent(sentConversationId, entries);
   } catch (error) {
     showError('chat-error', `Message not sent: ${error.message}`);
   } finally {
@@ -3056,6 +3063,15 @@ chatPane.addEventListener('drop', (event) => {
   composerImages.add(event.dataTransfer.files);
   elements.input.focus();
 });
+// A file dropped anywhere else would make the browser open it in place of the dashboard, with every draft.
+/** @param {DragEvent} event */
+const refuseDrop = (event) => {
+  if (!carriesFiles(event) || event.defaultPrevented) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'none';
+};
+window.addEventListener('dragover', refuseDrop);
+window.addEventListener('drop', refuseDrop);
 
 elements.agentForm.addEventListener('submit', async (event) => {
   event.preventDefault();

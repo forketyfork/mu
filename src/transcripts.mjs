@@ -299,10 +299,17 @@ export function parseClaude(text) {
       const blocks =
         typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : null;
       if (!blocks) throw fail('Claude session file has a user record without content');
-      if (blocks.every((block) => block.type === 'text')) {
-        const text = blocks.map((block) => block.text).join('\n');
-        if (CLAUDE_INTERRUPTION.test(text)) out.add({ kind: 'notice', text: text.trim(), at });
-        else out.prompt(text, at);
+      // A prompt that carries pictures is one record of its text and its image blocks.
+      if (
+        blocks.some((block) => block.type === 'text') &&
+        blocks.every((block) => ['text', 'image'].includes(block.type))
+      ) {
+        const text = blocks
+          .filter((block) => block.type === 'text')
+          .map((block) => block.text)
+          .join('\n');
+        if (CLAUDE_INTERRUPTION.test(text)) out.add({ kind: 'notice', text: contentText(blocks).trim(), at });
+        else out.prompt(contentText(blocks), at);
         continue;
       }
       for (const block of blocks) {

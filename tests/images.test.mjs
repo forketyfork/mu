@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
@@ -476,6 +477,33 @@ test(
     );
   },
 );
+
+test('a start removes the picture files that turns of a killed service left behind, and nothing else', async (t) => {
+  const dataDir = await shortTempDir(t, 'images-sweep');
+  const app = await createApp({
+    home: await temporaryMuHome(t),
+    port: await freePort(),
+    dataDir,
+    chatFactory: (options) => new FakeChat(options),
+    pricing: offlinePricing(),
+  });
+  t.after(() => app.close());
+  const staged = (extension) => `mu-image-${randomUUID()}.${extension}`;
+  const plant = async (directory, names) => {
+    await mkdir(directory, { recursive: true });
+    for (const name of names) await writeFile(join(directory, name), RED);
+  };
+  const codex = join(app.identity.dataDir, 'turn-images');
+  const pi = join(dataDir, 'pi', 'worker');
+  const kept = ['mu-image-notes.png', 'screenshot.png', `${staged('png')}.bak`];
+  await plant(codex, [staged('png'), staged('webp'), ...kept]);
+  await plant(pi, [staged('jpg'), staged('gif'), ...kept]);
+  await plant(join(pi, 'sessions'), [staged('png')]);
+  await app.start();
+  assert.deepEqual((await readdir(codex)).sort(), [...kept].sort());
+  assert.deepEqual((await readdir(pi)).sort(), [...kept, 'sessions'].sort());
+  assert.equal((await readdir(join(pi, 'sessions'))).length, 1, 'only the top of a pi home holds pictures');
+});
 
 test('a CLI that takes no pictures from Mu reads in the prompt how to save each one', async (t) => {
   const { send, run } = await runnerFor(t, 'echo');

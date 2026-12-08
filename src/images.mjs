@@ -12,7 +12,8 @@ export const IMAGE_TYPES = Object.freeze({
   'image/webp': { extension: 'webp', name: 'WebP' },
 });
 export const MAX_IMAGES = 4;
-// A full-screen Retina screenshot as PNG; every CLI scales larger pictures down before it sends them to its model.
+// A full-screen Retina screenshot as PNG. Claude Code scales a large picture down before it sends it to its model, but
+// Codex sends it and keeps it in its session file at its full size (see docs/harnesses.md).
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 // The largest side the Claude API takes; it also bounds what a browser decodes for a picture that compresses well.
 export const MAX_IMAGE_SIDE = 8000;

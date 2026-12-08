@@ -1312,6 +1312,7 @@ export async function createApp({
     sockets,
     signInUrl: `${url}/?token=${identity.token}`,
     async start() {
+      await runner.sweepImages();
       await new Promise((resolveListen, reject) => {
         server.once('error', reject);
         server.listen(port, '127.0.0.1', () => resolveListen());
