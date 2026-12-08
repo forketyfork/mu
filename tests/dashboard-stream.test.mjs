@@ -633,8 +633,10 @@ function memoryStream(records) {
     transport: () => ({ connected: true }),
     adapters: [],
   });
+  // A response that closes when it ends, as a real one does, so that the stream stops its keepalive timer.
   const response = () => {
     const events = [];
+    const closed = [];
     return {
       events,
       writeHead() {},
@@ -643,8 +645,12 @@ function memoryStream(records) {
         const event = /^event: (\S+)$/m.exec(text)?.[1];
         if (event) events.push({ event, data: JSON.parse(/^data: (.*)$/m.exec(text)[1]) });
       },
-      on() {},
-      end() {},
+      on(name, listener) {
+        if (name === 'close') closed.push(listener);
+      },
+      end() {
+        for (const listener of closed.splice(0)) listener();
+      },
     };
   };
   return { dashboard, response, reads: () => reads };

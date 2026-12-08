@@ -45,12 +45,14 @@ test('a browser that exits with a status reports the code, and an empty output i
 });
 
 test('a browser that exits while a helper still holds its output fails at once', async (t) => {
-  const directory = await shortTempDir(t, 'browser');
-  const pidFile = join(directory, 'helper.pid');
+  // A helper left running keeps this file from ending, because it holds the browser's stderr pipe. The hooks of a test
+  // run in the order they are added, so this one comes before the one that removes the directory of the pid file.
+  let pidFile = '';
   t.after(async () => {
     const pid = Number(await readFile(pidFile, 'utf8').catch(() => 0));
     if (pid) process.kill(pid, 'SIGKILL');
   });
+  pidFile = join(await shortTempDir(t, 'browser'), 'helper.pid');
   const error = await failureOf(t, `sleep 30 &\necho $! > '${pidFile}'\necho oops >&2\nexit 3`);
   assert.match(error.message, /code 3/);
   assert.match(error.message, /sandbox/);

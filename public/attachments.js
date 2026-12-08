@@ -30,7 +30,8 @@ export function createAttachments({ document, window, request }) {
   let engaged = null;
   /** @type {HTMLElement | null} */
   let lastFocus = null;
-  /** @type {ReturnType<typeof setInterval> | null} */
+  // The timer of the page it is given, so that closing that window ends it.
+  /** @type {number | null} */
   let watch = null;
 
   const node = (tag, className, text) => {
@@ -116,7 +117,7 @@ export function createAttachments({ document, window, request }) {
     figure.append(stage);
     Object.assign(part, { frame, shield, served: false });
     running.set(part.message.id, figure);
-    watch ??= setInterval(guard, 200);
+    watch ??= window.setInterval(guard, 200);
     engage(figure);
   }
 
@@ -170,7 +171,7 @@ export function createAttachments({ document, window, request }) {
       if (back?.isConnected) back.focus();
     } else if (engaged && (!engaged.isConnected || parts.get(engaged).frame !== active)) disengage();
     if (!running.size && watch) {
-      clearInterval(watch);
+      window.clearInterval(watch);
       watch = null;
     }
   }

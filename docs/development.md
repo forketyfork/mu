@@ -14,6 +14,8 @@ npm run test:integration   # only the integration tests; already part of npm tes
 
 `npm run check` runs `tsc` over the JSDoc types, ESLint, stylelint and a Prettier check. When it reports formatting, run `npm run format`. Prettier does not format Markdown.
 
+Each test file must end on its own once its tests are done. The test scripts load `tests/exit-guard.mjs` into every file's process: a file that a server, a child process, a socket or a timer keeps running for ten seconds after its last test fails, with what holds it open, instead of hanging the run. Close what a test opens in `t.after`. Do not add `--test-force-exit`: it can end a file's process before the runner has its results, and the runner then counts the tests it received as passed and silently drops the rest (see [Development workflow](architecture.md#development-workflow)).
+
 `npm test` runs `npm ci` first when the installed packages are not the ones of `package-lock.json`, so it works in a fresh clone or Git worktree, and after a merge that changed the dependencies. The service does not install anything: it refuses to start, and to restart, until you run `npm ci` (see [Installed packages](architecture.md#running-under-launchd)).
 
 The integration tests (`tests/*.integration.mjs`) run against a real Ergo chat server. Each test starts its own temporary container from the image in `compose.yaml`, on a port that Docker picks, and removes it afterwards. The suite therefore needs a running Docker daemon, but not `npm run chat:up`, and it never touches the chat server of a running Mu. Without a Docker daemon the suite fails and says why.
