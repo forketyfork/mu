@@ -31,7 +31,8 @@ Usage: node src/cli.mjs COMMAND [options]
   history         [--conversation ID] [--before MESSAGE_ID | --after MESSAGE_ID] [--limit COUNT]
   search          QUERY [--conversation ID] [--since TIME] [--until TIME] [--limit COUNT]
                   (full-text search of the messages in your conversations, best match first; every word must occur,
-                   "quoted words" are a phrase, a trailing * matches a prefix. TIME is a date, midnight UTC, or has
+                   "quoted words" are a phrase, a trailing * matches a prefix. The shell removes double quotes and
+                   expands *, so single-quote a query that has them: search '"merge queue" fail*'. TIME is a date, midnight UTC, or has
                    an offset or zone: 2026-12-07, 2026-12-07T20:40+01:00. Each hit has an ID and a snippet; read the
                    message with history --conversation ID --after HIT_ID-1 --limit 1)
   task create     --title TITLE --conversation ID [--description TEXT] [--agents worker-one,reviewer]

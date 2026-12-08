@@ -17,7 +17,8 @@ export function matchExpression(query) {
   if (typeof query !== 'string') throw bad('q must be a string');
   if (query.length > MAX_QUERY_LENGTH) throw bad(`q holds at most ${MAX_QUERY_LENGTH} characters`);
   const terms = [];
-  for (const [, phrase, word] of query.matchAll(/"([^"]*)"|(\S+)/g)) {
+  // A NUL ends the string for SQLite, which would cut a quoted term open; control characters only separate words.
+  for (const [, phrase, word] of query.replace(/\p{Cc}/gu, ' ').matchAll(/"([^"]*)"|(\S+)/g)) {
     const text = (phrase ?? word).replaceAll('"', '');
     if (!SEARCHABLE.test(text)) continue;
     const prefix = word !== undefined && text.endsWith('*');

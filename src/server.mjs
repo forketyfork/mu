@@ -753,7 +753,7 @@ export async function createApp({
         else if (request.caller !== 'user')
           conversationIds = store
             .conversations()
-            .filter((conversation) => conversation.members.includes(request.caller))
+            .filter((conversation) => memberOf(request.caller, conversation.id))
             .map((conversation) => conversation.id);
         return send(response, 200, { results: store.search(match, { conversationIds, since, until, limit }) });
       }

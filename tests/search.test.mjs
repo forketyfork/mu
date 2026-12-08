@@ -24,7 +24,9 @@ test('a query becomes quoted FTS5 terms, so punctuation and operator words are s
   assert.equal(matchExpression('cats AND NOT (dogs) NEAR'), '"cats" "AND" "NOT" "(dogs)" "NEAR"');
   assert.equal(matchExpression('say "hi'), '"say" "hi"');
   assert.equal(matchExpression('  ---  café  '), '"café"');
+  assert.equal(matchExpression('a\0b "c\0d"'), '"a" "b" "c d"');
   refused(() => matchExpression(''), /at least one word/);
+  refused(() => matchExpression('\0 \x01'), /at least one word/);
   refused(() => matchExpression(' -- "#" * '), /at least one word/);
   refused(() => matchExpression(null), /q must be a string/);
   refused(() => matchExpression('x'.repeat(501)), /at most 500/);
@@ -120,28 +122,44 @@ test('search stays within the given conversations and the time bounds', () => {
   store.close();
 });
 
-test('a search reads the index and fetches messages by ID; it never scans the message history', () => {
+test('every form of the search statement reads the index and fetches messages by ID; none scans the message history', () => {
   const store = populated();
   store.addMessage('1', 'lead', 'alpha', 'work');
-  const plan = store.db
-    .prepare(
-      `EXPLAIN QUERY PLAN SELECT message_search.rowid AS id, m.data FROM message_search JOIN messages m ON m.id=message_search.rowid
-       WHERE message_search MATCH ? AND conversation_id IN (?) AND json_extract(m.data,'$.createdAt') >= ? ORDER BY bm25(message_search) LIMIT ?`,
-    )
-    .all('"alpha"', 'work', '2026', 5)
-    .map((row) => String(row.detail));
-  assert.ok(
-    plan.some((detail) => /VIRTUAL TABLE INDEX/.test(detail)),
-    plan.join('\n'),
-  );
-  assert.ok(
-    plan.some((detail) => /SEARCH m USING INTEGER PRIMARY KEY/.test(detail)),
-    plan.join('\n'),
-  );
-  assert.deepEqual(
-    plan.filter((detail) => /^SCAN m\b/.test(detail)),
-    [],
-  );
+  // The statements that store.search really prepares, with the plan of each.
+  const prepare = store.db.prepare.bind(store.db);
+  const statements = [];
+  store.db.prepare = (sql) => {
+    if (sql.includes('message_search MATCH')) statements.push(sql);
+    return prepare(sql);
+  };
+  const since = '2026-01-01T00:00:00.000Z';
+  const forms = [
+    { conversationIds: null },
+    { conversationIds: ['work', 'common'] },
+    { conversationIds: ['work'], since, until: since },
+  ];
+  for (const form of forms) store.search('"alpha"', { limit: 5, ...form });
+  store.db.prepare = prepare;
+  assert.equal(statements.length, forms.length);
+  for (const sql of statements) {
+    const parameters = Array.from({ length: (sql.match(/\?/g) || []).length }, () => 'alpha');
+    const plan = store.db
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...parameters)
+      .map((row) => String(row.detail));
+    assert.ok(
+      plan.some((detail) => /VIRTUAL TABLE INDEX/.test(detail)),
+      plan.join('\n'),
+    );
+    assert.ok(
+      plan.some((detail) => /SEARCH m USING INTEGER PRIMARY KEY/.test(detail)),
+      plan.join('\n'),
+    );
+    assert.deepEqual(
+      plan.filter((detail) => /^SCAN m\b/.test(detail)),
+      [],
+    );
+  }
   store.close();
 });
 
@@ -240,12 +258,14 @@ test('the search API shows a caller only the conversations it is a member of', a
   const inSecret = await post(lead, 'secret', 'The kraken is in the secret room');
   const inCommon = await post(user, 'common', 'A kraken sighting in common');
   const inLeadChat = await post(user, 'dm-lead', 'Private kraken note for the lead');
+  const inWorkerChat = await post(user, 'dm-worker', 'Private kraken note for the worker');
   const search = (as, query = 'kraken') => as('GET', `/api/search?q=${encodeURIComponent(query)}`);
   const ids = async (as, query) => (await search(as, query)).body.results.map((hit) => hit.id).sort();
 
-  assert.deepEqual(await ids(user), [inWork, inSecret, inCommon, inLeadChat].sort());
+  assert.deepEqual(await ids(user), [inWork, inSecret, inCommon, inLeadChat, inWorkerChat].sort());
+  // The lead belongs to the most conversations, and still never reads another agent's private chat.
   assert.deepEqual(await ids(lead), [inWork, inSecret, inCommon, inLeadChat].sort());
-  assert.deepEqual(await ids(worker), [inWork, inCommon].sort());
+  assert.deepEqual(await ids(worker), [inWork, inCommon, inWorkerChat].sort());
   assert.deepEqual(await ids(outsider), [inCommon]);
   const hit = (await search(worker, 'work room')).body.results[0];
   assert.deepEqual(Object.keys(hit), ['id', 'conversationId', 'from', 'createdAt', 'snippet']);
@@ -282,6 +302,8 @@ test('the search API checks its parameters and applies the time bounds and the l
   assert.deepEqual(await ids('&since=2026-12-05'), [second.id]);
   assert.deepEqual(await ids('&since=2026-12-01T13:00%2B01:00&until=2026-12-01T12:00Z'), [first.id]);
   assert.equal((await ids('&limit=1')).length, 1);
+  // A NUL in the query separates words; it must not reach FTS5 inside a quoted term.
+  assert.deepEqual(await ids('%00one'), [first.id]);
 
   const refusal = async (query, pattern) => {
     const response = await user('GET', `/api/search${query}`);
