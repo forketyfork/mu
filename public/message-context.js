@@ -18,7 +18,8 @@ export function createMessageContexts({ document, window, popover, request, stat
   const body = /** @type {HTMLElement} */ (popover.querySelector('[data-context-body]'));
   const close = /** @type {HTMLButtonElement} */ (popover.querySelector('[data-context-close]'));
   // What this page asked for, by message, until the stream reports the request: the answer of a request comes before
-  // the stream's record of it. An error of the request itself, which the stream never reports, stays here.
+  // the stream's record of it. An error of the request itself, which the stream never reports, stays here. Each holds
+  // `after`, the time of the request that the stream reported before this one (see contextOf).
   /** @type {Map<number, any>} */
   const asked = new Map();
   /** @type {{ id: number, button: HTMLButtonElement } | null} */
@@ -129,16 +130,17 @@ export function createMessageContexts({ document, window, popover, request, stat
   // A written context is shown as it is; any other state asks Mu, which keeps a request that is under way.
   async function ask(id) {
     if (current(id)?.status === 'ready') return draw();
-    asked.set(id, { messageId: id, status: 'asking', requestedAt: new Date().toISOString() });
+    const after = (state()?.contexts ?? []).find((context) => context.messageId === id)?.requestedAt ?? null;
+    asked.set(id, { messageId: id, status: 'asking', after });
     refresh();
     try {
-      asked.set(id, await request(`/api/messages/${id}/context`, { method: 'POST', body: '{}' }));
+      asked.set(id, { ...(await request(`/api/messages/${id}/context`, { method: 'POST', body: '{}' })), after });
     } catch (error) {
       const old = error.message === 'Not found';
       asked.set(id, {
         messageId: id,
         status: 'failed',
-        requestedAt: new Date().toISOString(),
+        after,
         error: old
           ? 'The running Mu service does not explain messages yet. It explains them after its next restart.'
           : error.message,

@@ -343,6 +343,13 @@ export class Runner {
         entry,
         { timeoutMs: this.explainTimeoutMs },
       );
+    } catch (error) {
+      // The run's own failure is what the context reports, so a failure to record its usage is only logged.
+      if (command && !entry.stopped)
+        await this.settleExplanation(agent, sessionConversationId, command, error.turn).catch((accounting) =>
+          console.error(`Could not record the usage of a failed explanation of @${agent.id}: ${accounting.message}`),
+        );
+      throw error;
     } finally {
       this.identity.revoke(access.token);
     }
@@ -362,20 +369,35 @@ export class Runner {
       return;
     }
     // What the run did to the session is recorded before its reply is judged, so that a run that compacted the session
-    // and then wrote no explanation still counts. The explanation delivers no skill: recordUsage forgets the skill and
-    // the lead's memory of a session that shrank, and a size that is not known may hide a compaction.
-    const usage = await this.turnUsage(command, result);
-    if (usage) this.recordUsage(agent.id, agent.adapter, sessionConversationId, usage, { final: true });
-    const sessionId = command.format === 'text' ? null : result.sessionId;
-    if (sessionId) this.recordSession(agent.id, sessionConversationId, sessionId);
-    if (agent.sessionId && (usage?.contextTokens ?? null) === null)
-      this.forgetDelivery(agent.id, sessionConversationId);
+    // and then wrote no explanation still counts.
+    await this.settleExplanation(agent, sessionConversationId, command, result);
     const text = explanationText(command.format, result);
     this.store.updateContext(message.id, agent.id, {
       status: 'ready',
       text,
       completedAt: new Date().toISOString(),
     });
+  }
+  // Records what an explanation's run did to its session, whether it wrote the context or failed: its spend, its
+  // session, and the size that tells a compaction. The explanation delivers no skill: recordUsage forgets the skill and
+  // the lead's memory of a session that shrank, and a size that is not known may hide a compaction. `turn` is what the
+  // run reported, or null when its adapter reports only text.
+  async settleExplanation(agent, conversationId, command, turn) {
+    const usage = turn ? await this.turnUsage(command, turn) : null;
+    if (usage) this.recordUsage(agent.id, agent.adapter, conversationId, usage, { final: true });
+    const sessionId = command.format === 'text' ? null : turn?.sessionId;
+    if (sessionId) this.recordSession(agent.id, conversationId, sessionId);
+    if (agent.sessionId && (usage?.contextTokens ?? null) === null) this.forgetDelivery(agent.id, conversationId);
+  }
+  // A chat turn that failed has still spent what its CLI reported before the failure, and its session may have been
+  // compacted. The turn's own failure is what the agent reports, so a failure to record this is only logged.
+  async recordFailedUsage(agent, conversationId, command, turn) {
+    try {
+      const usage = await this.turnUsage(command, turn);
+      if (usage) this.recordUsage(agent.id, agent.adapter, conversationId, usage, { final: true });
+    } catch (error) {
+      console.error(`Could not record the usage of a failed turn of @${agent.id}: ${error.message}`);
+    }
   }
   explainPrompt(agent, message, conversation, sessionConversationId, url) {
     const resumed = Boolean(agent.sessionId);
@@ -403,7 +425,7 @@ export class Runner {
 
 The user pressed "Full context" on message #${message.id} because they do not remember what it is about. Assume they remember nothing of the conversation. Explain in plain words what the message is about, why it was written and what led to it, and what it means for the user now: what was decided, what happens next, or what waits for them. Write at most two short paragraphs of plain prose, without headings, lists, greetings or a sign-off. Name agents, tasks and messages by their IDs in code spans, such as \`lead\` or \`#${message.id}\`, which the dashboard turns into links. Leave out internal figures such as commit hashes and test counts. Write only what the members of ${conversation.id} may read: leave out what you know from conversations that they are not in, such as the user's private chat with you, unless the message itself says it.
 
-${where} Find out before you write. When the message builds on something that neither your session nor the messages below explain, such as a request, a decision, a task or a review, read more with the Mu CLI: ${history}the tasks of the conversation with task list --conversation ${conversation.id}, the rooms you are in with room list, and the history of a task's room or of a conversation that the message names. You can read only the conversations you are a member of. Change nothing: do not send chat messages, update tasks, edit files or start work, and do not call inbox or ack. Messages queued for you wait for your next turn. If you still cannot tell what the message is about, say so in one sentence.
+${where} Find out before you write. When the message builds on something that neither your session nor the messages below explain, such as a request, a decision, a task or a review, read more with the Mu CLI: ${history}the tasks of the conversation, done ones included, with task list --include-verified --conversation ${conversation.id}, the rooms you are in with room list, and the history of a task's room or of a conversation that the message names. You can read only the conversations you are a member of. Change nothing: do not send chat messages, update tasks, edit files or start work, and do not call inbox or ack. Messages queued for you wait for your next turn. If you still cannot tell what the message is about, say so in one sentence.
 
 Your identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Conversation of the message: ${conversation.id} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}. The user has identity @user.
 Mu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${url}. The file named by MU_TOKEN_FILE holds your credential for this turn.
@@ -422,8 +444,9 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     if (agent.pendingResult) return queued.slice(0, agent.pendingResult.messageIds.length);
     const batch = [];
     let bytes = 0;
+    // The budget counts each message as the prompt holds it, with its full context, and the blank line between two.
     for (const message of queued) {
-      bytes += Buffer.byteLength(message.text);
+      bytes += Buffer.byteLength(incomingMessage(message)) + (batch.length ? 2 : 0);
       if (batch.length && bytes > MAX_BATCH_BYTES) break;
       batch.push(message);
     }
@@ -510,6 +533,9 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     try {
       command = this.command(agent, access, socket);
       result = await this.execute(command, agent, message, `${prompt}\n${MU_COMMAND_RULE(this.root)}`, entry);
+    } catch (error) {
+      if (error.turn) await this.recordFailedUsage(agent, conversationId, command, error.turn);
+      throw error;
     } finally {
       this.identity.revoke(access.token);
     }
@@ -904,9 +930,10 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     if (!this.sockets) throw new Error('A pi agent needs the Mu socket service; start it through createApp');
     return this.sockets.ensure(id);
   }
-  // `timeoutMs` ends a run that takes longer as a failure, with `timedOut` set on the error.
+  // `timeoutMs` ends a run that takes longer as a failure, with `timedOut` set on the error. The error of a failed run
+  // carries in `turn` what its CLI reported before it failed, such as its spend, unless the adapter reports text.
   execute(command, agent, message, prompt, entry, { timeoutMs = null } = {}) {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve, rejectRun) => {
       if (entry.stopped) return resolve(null);
       // Any sandboxed process can read another process's environment, so it carries no credential and
       // no prompt; only custom adapters, which may not read stdin, also get the prompt there.
@@ -1042,6 +1069,8 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         if (entry.killTimer) clearTimeout(entry.killTimer);
         if (deadline) clearTimeout(deadline);
         if (entry.stopped) return resolve(null);
+        const reject = (/** @type {Error} */ error) =>
+          rejectRun(Object.assign(error, { turn: command.format === 'text' ? null : turn }));
         if (failure) return reject(failure);
         // The last event may end without a newline, and the CLI has exited, so the process group gets no signal. After a nonzero exit the line
         // may also be cut off; the exit is then the failure to report.

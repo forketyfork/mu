@@ -644,7 +644,11 @@ export async function createApp({
       reminders: { list: () => reminders.list(), get: (id) => reminders.find(id) },
       // The contexts being written and the failed ones; a written one is sent once as it is written, and a dashboard that
       // connects later reads it with its message, as the history pages carry it.
-      contexts: { list: () => contexts.list(), get: (id) => contexts.find(id) },
+      contexts: {
+        list: () => contexts.list(),
+        get: (id) => contexts.find(id),
+        final: (/** @type {{ id: string, status: string }} */ context) => context.status === 'ready',
+      },
     },
     lastMessageIds: () => store.lastMessageIds(),
     transport: () => ({ ...chat.state }),
@@ -1157,7 +1161,8 @@ export async function createApp({
           selfOrUser(request, id);
           const input = await body(request);
           if (!Number.isSafeInteger(input.id) || input.id < 1) throw bad('id must be a positive message integer');
-          if (runner.active.has(id))
+          // An explanation leaves the agent's queue for its next turn, so it acknowledges nothing either.
+          if (runner.running(id))
             throw bad('Managed turns acknowledge their own messages; manual ack is unavailable while running', 409);
           if (store.agent(id).pendingResult?.messageIds.includes(input.id))
             throw bad(

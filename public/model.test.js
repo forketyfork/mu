@@ -833,7 +833,7 @@ test('a visual search matches title, ID, author and task title, and finds archiv
   assert.deepEqual(ids({ query: 'nothing like it' }), []);
 });
 
-test('a written context is final wherever it comes from, and otherwise the newer request is shown', () => {
+test('a written context is final wherever it comes from, and otherwise the newer request is shown, by the service clock alone', () => {
   const message = { id: 7 };
   const pending = { messageId: 7, status: 'pending', agentId: 'worker', requestedAt: '2026-12-08T10:00:00Z' };
   const failed = { ...pending, status: 'failed', error: 'stopped' };
@@ -848,14 +848,23 @@ test('a written context is final wherever it comes from, and otherwise the newer
     completedAt: '2026-12-08T10:01:00Z',
   });
   const ready = { ...pending, status: 'ready', text: 'Streamed.' };
-  assert.equal(contextOf([ready], message, { ...pending, status: 'asking' }), ready);
-  // The page's own request is newer than the failure the stream reported; once the stream has the request, it wins.
-  const asking = { messageId: 7, status: 'asking', requestedAt: '2026-12-08T10:05:00Z' };
+  assert.equal(contextOf([ready], message, { messageId: 7, status: 'asking', after: pending.requestedAt }), ready);
+  // The page asks again after the failure that the stream reported. Its request, and the refusal or the answer to it,
+  // win until the stream reports a newer request, however far the page's clock is from the service's.
+  const asking = { messageId: 7, status: 'asking', after: failed.requestedAt };
   assert.equal(contextOf([failed], message, asking), asking);
+  const refused = { messageId: 7, status: 'failed', error: 'No agent can explain #7 now.', after: failed.requestedAt };
+  assert.equal(contextOf([failed], message, refused), refused);
   const again = { ...pending, requestedAt: '2026-12-08T10:05:00Z' };
+  const answered = { ...again, after: failed.requestedAt };
+  assert.equal(contextOf([failed], message, answered), answered);
   const running = { ...again, status: 'running' };
-  assert.equal(contextOf([running], message, again), running);
-  assert.equal(contextOf([], message, again), again);
+  assert.equal(contextOf([running], message, answered), running);
+  assert.equal(contextOf([], message, answered), answered);
+  // Mu answers with the request under way, which the stream then reports as it goes on.
+  const underWay = { ...pending, after: pending.requestedAt };
+  const writing = { ...pending, status: 'running' };
+  assert.equal(contextOf([writing], message, underWay), writing);
   assert.equal(contextOf([{ ...pending, messageId: 8 }], message), null, 'another message has its own context');
 });
 

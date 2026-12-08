@@ -38,8 +38,10 @@ async function until(check, what = 'the condition') {
 // An agent CLI that records each run. An explanation (MU_EXPLAIN_MESSAGE_ID) answers with the session it resumed; a
 // chat turn answers "done". Files in its directory steer it: `hold` keeps a chat turn running until it is removed,
 // `fail` makes every run exit 3, `slow` keeps an explanation running, `long` makes the explanation longer than a context,
-// `late` keeps an explanation running until SIGTERM and then prints a reply and exits 0, and `read` makes it read the
-// history that its prompt names with the Mu CLI and answer with the line that mentions a pelican.
+// `late` keeps an explanation running until SIGTERM and then prints a reply and exits 0, `read` makes it read the
+// history that its prompt names with the Mu CLI and answer with the line that mentions a pelican, `tasks` makes it run
+// the task list command of its prompt and answer with the titles, and `ack` makes it try to acknowledge the message
+// whose ID the file holds and answer with what Mu said.
 // A chat turn whose prompt says SAY-DM first posts in its agent's private chat with the Mu CLI.
 async function fixtureAdapter(directory) {
   const script = join(directory, 'adapter.mjs');
@@ -47,8 +49,9 @@ async function fixtureAdapter(directory) {
   const file = (name) => JSON.stringify(join(directory, name));
   await writeFile(
     script,
-    `import { appendFileSync, existsSync } from 'node:fs';
+    `import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+const cli = (...args) => execFileSync(process.execPath, [${JSON.stringify(join(ROOT, 'src/cli.mjs'))}, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 const explain = process.env.MU_EXPLAIN_MESSAGE_ID ?? null;
@@ -61,9 +64,23 @@ if (explain) {
   }
   if (existsSync(${file('read')})) {
     const [, conversation, before] = /history --conversation (\\S+) --before (\\d+) --limit 50/.exec(prompt);
-    const output = execFileSync(process.execPath, [${JSON.stringify(join(ROOT, 'src/cli.mjs'))}, 'history', '--conversation', conversation, '--before', before, '--limit', '50'], { encoding: 'utf8' });
+    const output = cli('history', '--conversation', conversation, '--before', before, '--limit', '50');
     const found = JSON.parse(output).messages.find((message) => message.text.includes('pelican'));
     console.log(found ? 'Earlier, #' + found.id + ' said: ' + found.text : 'Nothing about a pelican.');
+    process.exit(0);
+  }
+  if (existsSync(${file('tasks')})) {
+    const [, options] = /task list ((?:--[a-z-]+(?: [a-z0-9][a-z0-9-]*)? ?)+)/.exec(prompt);
+    console.log('Tasks: ' + JSON.parse(cli('task', 'list', ...options.trim().split(' '))).map((task) => task.title).join(', ') + '.');
+    process.exit(0);
+  }
+  if (existsSync(${file('ack')})) {
+    try {
+      cli('ack', '--message', readFileSync(${file('ack')}, 'utf8'));
+      console.log('Acknowledged.');
+    } catch (error) {
+      console.log('Refused: ' + error.stderr.trim());
+    }
     process.exit(0);
   }
   while (existsSync(${file('slow')})) await new Promise((r) => setTimeout(r, 10));
@@ -87,7 +104,7 @@ if (explain) {
             .split('\n')
             .map((line) => JSON.parse(line))
         : [],
-    set: (name) => writeFile(join(directory, name), ''),
+    set: (name, content = '') => writeFile(join(directory, name), content),
     clear: (name) => rm(join(directory, name), { force: true }),
   };
 }
@@ -305,6 +322,7 @@ test('a context whose agent stops goes to the lead when asked again, and a slow 
   await ready(message.id);
   assert.match(app.store.messageContext(message.id).error, /@worker was stopped before it finished/);
 
+  const deadline = app.runner.explainTimeoutMs;
   app.runner.explainTimeoutMs = 200;
   const rerouted = await post(`/api/messages/${message.id}/context`);
   assert.deepEqual([rerouted.status, rerouted.body.agentId], [202, 'lead']);
@@ -312,6 +330,8 @@ test('a context whose agent stops goes to the lead when asked again, and a slow 
   assert.match(app.store.messageContext(message.id).error, /@lead did not finish the explanation within 0\.2 seconds/);
   assert.equal(app.store.agent('lead').status, 'idle');
 
+  // The request that succeeds has the usual deadline: starting the CLI alone can take 200 ms on a busy machine.
+  app.runner.explainTimeoutMs = deadline;
   await adapter.clear('slow');
   await post(`/api/messages/${message.id}/context`);
   await ready(message.id);
@@ -358,8 +378,40 @@ test('an explaining agent reads with the Mu CLI what the messages in its prompt 
   const { prompt } = (await adapter.runs()).find((run) => run.explain === message.id);
   assert.doesNotMatch(prompt, /pelican/, 'the plan is older than the messages in the prompt');
   assert.match(prompt, /Find out before you write/);
-  assert.match(prompt, /task list --conversation room-a/);
   assert.match(prompt, /room list/);
+});
+
+test('an explaining agent finds the done tasks of the conversation with the task list command of its prompt', async (t) => {
+  const { app, call, post, say, ready, adapter } = await startApp(t);
+  const created = await post('/api/tasks', { title: 'Move the import', conversationId: 'room-a', agentIds: [] });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  await call('PATCH', `/api/tasks/${created.body.id}`, { status: 'ready', result: 'Moved' });
+  assert.equal((await post(`/api/tasks/${created.body.id}/verify`)).status, 200);
+  await post('/api/tasks', { title: 'Watch the queue', conversationId: 'room-a', agentIds: [] });
+  const message = say('worker', 'Both are on the board.');
+  await adapter.set('tasks');
+  await post(`/api/messages/${message.id}/context`);
+  await ready(message.id);
+  const context = app.store.messageContext(message.id);
+  assert.equal(context.status, 'ready', context.error);
+  assert.match(context.text, /^Tasks: .*Move the import/, 'a verified task is listed');
+  assert.match(context.text, /Watch the queue/);
+});
+
+test('an explanation cannot acknowledge the messages that wait for its next turn', async (t) => {
+  const { app, say, post, ready, adapter } = await startApp(t);
+  // A paused runner starts nothing, so that the explanation runs before the turn of the queued message.
+  app.runner.paused = true;
+  const queued = say('lead', '@worker Check the import.');
+  const message = say('worker', 'The import is done.');
+  await adapter.set('ack', String(queued.id));
+  await post(`/api/messages/${message.id}/context`);
+  app.runner.paused = false;
+  app.runner.kick();
+  await ready(message.id);
+  const context = app.store.messageContext(message.id);
+  assert.match(context.text, /^Refused: .*unavailable while running/, context.text);
+  await until(async () => (await adapter.runs()).some((run) => !run.explain && run.message === queued.id), 'the turn');
 });
 
 test('a short history needs no reading back, and the prompt says who reads the context', async (t) => {

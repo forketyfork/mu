@@ -666,8 +666,10 @@ export const recordKinds = Object.freeze([
 ]);
 
 // The full context of a message as the dashboard knows it. A written one is final, wherever it comes from: the message
-// carries it once it is written, and the stream sends it as it is written. Otherwise the newer request wins: the stream's
-// record, or the page's own request, whose answer arrives before the stream reports it. Null when nobody asked.
+// carries it once it is written, and the stream sends it as it is written. Otherwise the newer request wins: the page's
+// own request, whose answer arrives before the stream reports it, or a request that the stream reported since the page
+// asked. `asked.after` is when the request that the stream held then was made, by the service's clock, so no time of the
+// page's own clock is compared with one of the service. Null when nobody asked.
 export function contextOf(contexts, message, asked = null) {
   const record = contexts.find((context) => context.messageId === message.id) ?? null;
   if (record?.status === 'ready') return record;
@@ -681,7 +683,8 @@ export function contextOf(contexts, message, asked = null) {
     };
   if (asked?.status === 'ready') return asked;
   if (!record || !asked) return record ?? asked;
-  return asked.requestedAt > record.requestedAt ? asked : record;
+  // The service may answer with the request under way, which the stream then reports as it goes on.
+  return record.requestedAt === asked.after && record.requestedAt !== asked.requestedAt ? asked : record;
 }
 
 // The contexts after a new snapshot, which holds every context that is not written: being written, or failed. A written

@@ -757,6 +757,39 @@ test('a dashboard that connects after the stream closed gets a network failure, 
   await new Promise((resolve) => server.close(resolve));
 });
 
+test('a final record is sent once, and the stream keeps nothing of it', async () => {
+  // As a written context is: it never changes again and is never removed.
+  const contexts = { 1: { id: '1', status: 'pending' } };
+  // Only for its fake response.
+  const { dashboard, response } = memoryStream({});
+  dashboard.close();
+  const stream = createDashboardStream({
+    sources: {
+      ...Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, { list: () => [], get: () => null }])),
+      contexts: {
+        list: () => Object.values(contexts).filter((context) => context.status !== 'ready'),
+        get: (id) => contexts[id] ?? null,
+        final: (/** @type {{ id: string, status: string }} */ context) => context.status === 'ready',
+      },
+    },
+    lastMessageIds: () => ({}),
+    transport: () => ({ connected: true }),
+    adapters: [],
+  });
+  const client = response();
+  stream.connect(/** @type {any} */ (client), undefined);
+  assert.equal(stream.held().contexts, 1);
+  contexts[1] = { id: '1', status: 'ready', text: 'Written.' };
+  stream.change([['contexts', '1']]);
+  await tick();
+  assert.equal(stream.held().contexts, 0);
+  stream.change([['contexts', null]]);
+  await tick();
+  assert.deepEqual(fold(client.events).contexts, [{ id: '1', status: 'ready', text: 'Written.' }]);
+  assert.equal(client.events.length, 2, 'the snapshot and the written context');
+  stream.close();
+});
+
 test('a change named after the stream closed reads no source', async () => {
   const records = {
     agents: { a: { id: 'a' } },
@@ -904,6 +937,7 @@ test('the snapshot and every batch after it add up to the current workspace, ste
   const report = app.store.addMessage('report', 'auto', 'Built.', 'room-a');
   await call('POST', `/api/messages/${report.id}/context`);
   await converged('context written');
+  assert.equal(app.dashboard.held().contexts, 0, 'the stream keeps nothing of a written context once it is sent');
   const note = app.store.addMessage('note', 'dev', 'Noted.', 'room-a');
   app.store.requestContext(note.id, 'dev');
   app.runner.kick();

@@ -164,6 +164,35 @@ test('a failed context says why and asks again on request; an old service is nam
   );
 });
 
+test('Ask again shows the answer to the request of the page, however far the clocks of the page and Mu are apart', async (t) => {
+  const initial = workspace();
+  // Mu's clock is far ahead of the page's, so every time the page could take is older than the failure.
+  initial.contexts = [
+    context(3, {
+      agentId: 'lead',
+      status: 'failed',
+      requestedAt: '2099-01-01T00:00:00Z',
+      error: '@lead was stopped before it finished.',
+    }),
+  ];
+  const { $, window } = await fixture(t, { initial });
+  const asked = answering(window, () => ({
+    status: 409,
+    body: { error: 'No agent can explain message #3 now: @lead is stopped.' },
+  }));
+  button($, 3).click();
+  await settle();
+  assert.equal(popover($).querySelector('.context-error').textContent, '@lead was stopped before it finished.');
+  assert.equal(asked.length, 0, 'a failed context is shown as it is');
+  popover($).querySelector('.context-again').click();
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.equal(
+    popover($).querySelector('.context-error').textContent,
+    'No agent can explain message #3 now: @lead is stopped.',
+  );
+});
+
 test('the popover follows its message when the chat is drawn again, and closes when the message is gone', async (t) => {
   const initial = workspace();
   initial.messages[1].fullContext = { text: 'Kept.', agentId: 'worker', createdAt: '2026-12-08T10:00:20Z' };

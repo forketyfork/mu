@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store } from '../src/store.mjs';
-import { Runner } from '../src/runner.mjs';
+import { incomingMessage, MAX_CONTEXT_CHARS, Runner } from '../src/runner.mjs';
 import { readTurn, turnReply } from '../src/adapters.mjs';
 import { ROOT } from '../src/server.mjs';
+import { MAX_MESSAGE_BYTES } from '../src/chat.mjs';
 import { attachmentPlaceholder, choicesPlaceholder } from '../src/attachments.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { macOSOnly } from './isolation.mjs';
@@ -317,6 +318,26 @@ test(
     );
   },
 );
+
+test('the batch budget counts the full context that the prompt shows with each message', async (t) => {
+  const { custom } = await fixture(t);
+  const store = new Store();
+  t.after(() => store.close());
+  team(store);
+  const { runner } = harness(t, store, custom);
+  // The texts of four of these fit the 256 KiB budget of a turn, but not with their full contexts.
+  const posted = [1, 2, 3, 4].map((index) => post(store, 'lead', `@worker part ${index} ${'x'.repeat(64000)}`));
+  for (const { id } of posted) {
+    store.requestContext(id, 'lead');
+    store.updateContext(id, 'lead', { status: 'ready', text: 'y'.repeat(MAX_CONTEXT_CHARS), completedAt: 'now' });
+  }
+  const batch = runner.batch(store.agent('worker'));
+  assert.deepEqual(
+    batch.map(({ id }) => id),
+    posted.slice(0, 3).map(({ id }) => id),
+  );
+  assert.ok(Buffer.byteLength(batch.map(incomingMessage).join('\n\n')) <= 4 * MAX_MESSAGE_BYTES);
+});
 
 test('a turn interrupted by shutdown resumes with all of its messages and names them in the prompt', async (t) => {
   const { runs, release, custom } = await fixture(t);
