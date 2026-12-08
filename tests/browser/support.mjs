@@ -185,6 +185,8 @@ export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {
   });
   t.after(async () => {
     chrome.kill('SIGKILL');
+    // A helper that outlives Chrome would keep the pipe, and with it the test file, open.
+    chrome.stderr.destroy();
     await sleep(300);
     await rm(profile, { recursive: true, force: true });
   });
