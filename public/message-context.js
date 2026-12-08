@@ -182,6 +182,9 @@ export function createMessageContexts({ document, window, popover, request, stat
     if (open && open.button !== button) open.button.setAttribute('aria-expanded', 'false');
     open = { id, button };
     shown = '';
+    shownId = null;
+    motion.stop(popover);
+    motion.stop(body);
     button.setAttribute('aria-expanded', 'true');
     popover.showPopover();
     draw();

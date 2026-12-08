@@ -418,3 +418,26 @@ test('a wish for less motion shows the text at once', async (t) => {
   assert.equal(popover($).querySelector('.context-text').textContent.trim(), 'The import moved.');
   assert.equal(animations.length, 0);
 });
+
+test('switching to another message during the reveal ends its effects, and the other message is shown plain', async (t) => {
+  const initial = writing();
+  initial.messages[0].fullContext = { text: 'Kept.', agentId: 'worker', createdAt: '2026-12-08T10:00:20Z' };
+  const { $, window, update, animations } = await fixture(t, { initial });
+  sizePopover(window);
+  button($, 2).click();
+  await settle();
+  update(written());
+  await settle();
+  const running = animations.filter((animation) => ['mu-reveal', 'mu-panel'].includes(animation.id));
+  assert.equal(running.length, 2, 'the popover opens to the text and the text fades in');
+  assert.ok(running.every((animation) => !animation.cancelled));
+
+  button($, 1).click();
+  await settle();
+  assert.equal(popover($).querySelector('[data-context-title]').textContent, 'Full context of #1');
+  assert.ok(
+    running.every((animation) => animation.cancelled),
+    'the effects of the first message end',
+  );
+  assert.equal(reveals(animations).length, 1, 'the second message is shown without a transition');
+});
