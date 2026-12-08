@@ -194,3 +194,19 @@ export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {
   t.after(() => browser.close());
   return browser;
 }
+
+/**
+ * How a message looks after its tint settled: the tint of its box (a background and a shadow) and the box itself, which pointing at or
+ * focusing what acts on the message must not move.
+ * @param {(expression: string) => Promise<any>} evaluate Runs an expression in the page.
+ * @param {string} row The selector of the message's row.
+ */
+export const messageTint = (evaluate, row) =>
+  evaluate(`(async () => {
+    // The tint fades in and out; read it once the fade is over.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const main = document.querySelector(${JSON.stringify(`${row} .message-main`)});
+    const style = getComputedStyle(main);
+    const { x, y, width, height } = main.getBoundingClientRect();
+    return { background: style.backgroundColor, shadow: style.boxShadow, box: [x, y, width, height] };
+  })()`);

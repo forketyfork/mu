@@ -258,6 +258,7 @@
     'message-id-ink': ['#5f7391', 'text'],
     'message-new-message-main-surface': ['#75f6db0d', 'glow'],
     'message-revealed-message-main-surface': ['#75f6db14', 'glow'],
+    'message-pointed-message-main-surface': ['#9c87ff1a', 'glow'],
     'message-ref-ink': ['#9bf1dc', 'text'],
     'message-ref-edge': ['#5aa89a', 'edge'],
     'message-ref-hover-surface': ['#1b3b39', 'surface'],
@@ -464,6 +465,7 @@
     'space-21px': '21px',
     'message-new-message-main-box-shadow': '0 0 0 7px var(--message-new-message-main-surface)',
     'message-revealed-message-main-box-shadow': '0 0 0 6px var(--message-revealed-message-main-surface)',
+    'message-pointed-message-main-box-shadow': '0 0 0 6px var(--message-pointed-message-main-surface)',
     'space-27px': '27px',
     'composer-box-box-shadow': '0 8px 25px var(--metric-glow)',
     'composer-box-focus-within-box-shadow':

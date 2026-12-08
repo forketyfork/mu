@@ -3113,6 +3113,9 @@ button.task-result {
   position: relative;
   min-width: 0;
   flex: 1;
+  transition:
+    background var(--duration-0-15s),
+    box-shadow var(--duration-0-15s);
 
   /* The room of the full context button, so that it stays inside the highlight of a new or revealed message. */
   padding-bottom: var(--space-22px);
@@ -3157,6 +3160,23 @@ button.task-result {
 .message.revealed .message-main {
   background: var(--message-revealed-message-main-surface);
   box-shadow: var(--message-revealed-message-main-box-shadow);
+  border-radius: var(--border-radius-6px);
+}
+
+/* Pointing at or focusing what acts on a message (its full context button, its choices, Reply in words) tints the whole
+   message in a calm color of its own, apart from the accent color of a new or revealed message. The tint is a
+   background and a shadow, so nothing moves. */
+.message:has(
+    .message-context:hover,
+    .message-context:focus-visible,
+    .choice:hover,
+    .choice:focus-visible,
+    .choice-words:hover,
+    .choice-words:focus-visible
+  )
+  .message-main {
+  background: var(--message-pointed-message-main-surface);
+  box-shadow: var(--message-pointed-message-main-box-shadow);
   border-radius: var(--border-radius-6px);
 }
 

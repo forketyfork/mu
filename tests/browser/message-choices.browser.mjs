@@ -1,6 +1,7 @@
 // A check of choices in chat messages in a real browser: the user clicks a button with the mouse, the answer reaches
 // the asker as the user's message, and the question shows the answer instead of its buttons; Reply in words puts a
-// quote into the message box, where the user types and sends with Enter. It starts a throwaway Mu app with a fake chat
+// quote into the message box, where the user types and sends with Enter. Pointing at a choice or at Reply in words, or
+// focusing one from the keyboard, tints the whole message in a color of its own, in a dark and a light theme. It starts a throwaway Mu app with a fake chat
 // and drives headless Chrome over the DevTools protocol; `npm run test:browser` runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import { createApp, ROOT } from '../../src/server.mjs';
 import { offlinePricing } from '../offline-pricing.mjs';
 import { userHeaders } from '../identity-fixture.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from '../isolation.mjs';
-import { FakeChat, sleep, startBrowser, until } from './support.mjs';
+import { FakeChat, messageTint, sleep, startBrowser, until } from './support.mjs';
 
 const SHOTS = process.env.SHOTS;
 
@@ -100,6 +101,75 @@ test('the user answers a question by a click, or in words', async (t) => {
   await until('the question offers its choices', async () => (await labels(question.id))?.length === 3);
   assert.deepEqual(await labels(question.id), ['Merge', 'Wait for CI', 'Reply in words']);
   await shot('question');
+
+  // The pointer or the keyboard on a choice or on Reply in words tints the message, calmly and in a color of its own,
+  // and moves nothing.
+  const pointAt = async (selector) => {
+    const point = await evaluate(`(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, sessionId);
+  };
+  const row = `#messages [data-message="${question.id}"]`;
+  const tintCheck = async (theme) => {
+    const plain = await messageTint(evaluate, row);
+    assert.equal(plain.shadow, 'none', `${theme}: a message that nothing points at is not tinted`);
+    const untinted = (tint) => tint.shadow === 'none' && tint.background === plain.background;
+    for (const target of [
+      `${block(question.id)} button:nth-child(1)`,
+      `${block(question.id)} .choice-words`,
+      `${row} button.message-context`,
+    ]) {
+      await pointAt(target);
+      const pointed = await until(`${theme}: the pointer on ${target} tints the message`, async () => {
+        const tint = await messageTint(evaluate, row);
+        return !untinted(tint) && tint;
+      });
+      assert.deepEqual(pointed.box, plain.box, `${theme}: the tint moves nothing`);
+      await shot(`${theme}-pointed`);
+      await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
+      await until(`${theme}: the tint goes with the pointer`, async () => untinted(await messageTint(evaluate, row)));
+    }
+    // The keyboard: Tab puts the page into the keyboard's mode, which makes :focus-visible match.
+    const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', ...tab }, sessionId);
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab }, sessionId);
+    for (const target of [`${block(question.id)} button:nth-child(1)`, `${block(question.id)} .choice-words`]) {
+      await evaluate(`document.querySelector(${JSON.stringify(target)}).focus()`);
+      assert.equal(await evaluate(`document.activeElement.matches(':focus-visible')`), true);
+      const focused = await until(`${theme}: focus on ${target} tints the message`, async () => {
+        const tint = await messageTint(evaluate, row);
+        return !untinted(tint) && tint;
+      });
+      assert.deepEqual(focused.box, plain.box, `${theme}: the focus tint moves nothing`);
+    }
+    await evaluate(`document.activeElement.blur()`);
+    await until(`${theme}: the tint goes with the focus`, async () => untinted(await messageTint(evaluate, row)));
+    // Its own color: the highlight of a new message is the accent color's, and this one differs.
+    await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.add('new')`);
+    const fresh = await messageTint(evaluate, row);
+    await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.remove('new')`);
+    await pointAt(`${block(question.id)} button:nth-child(1)`);
+    const pointed = await until(`${theme}: the pointer tints again`, async () => {
+      const tint = await messageTint(evaluate, row);
+      return !untinted(tint) && tint;
+    });
+    assert.notEqual(pointed.background, fresh.background, `${theme}: the tint differs from a new message's`);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
+  };
+  await tintCheck('original');
+  await evaluate(`localStorage.setItem('mu-theme', 'seed-2533678612')`);
+  await browser.send('Page.reload', {}, sessionId);
+  await until(
+    'the question offers its choices in the light theme',
+    async () => (await labels(question.id))?.length === 3,
+  );
+  assert.equal(await evaluate(`document.documentElement.dataset.theme`), 'seed-2533678612');
+  await tintCheck('light');
+  await evaluate(`localStorage.removeItem('mu-theme')`);
+  await browser.send('Page.reload', {}, sessionId);
+  await until('the question offers its choices again', async () => (await labels(question.id))?.length === 3);
 
   await click(`${block(question.id)} button:nth-child(2)`);
   await until('the answer is in the chat', () => app.store.answerTo(app.store.message(question.id)));
