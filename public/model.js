@@ -662,7 +662,35 @@ export const recordKinds = Object.freeze([
   'conversations',
   'visuals',
   'reminders',
+  'contexts',
 ]);
+
+// The full context of a message as the dashboard knows it. A written one is final, wherever it comes from: the message
+// carries it once it is written, and the stream sends it as it is written. Otherwise the newer request wins: the stream's
+// record, or the page's own request, whose answer arrives before the stream reports it. Null when nobody asked.
+export function contextOf(contexts, message, asked = null) {
+  const record = contexts.find((context) => context.messageId === message.id) ?? null;
+  if (record?.status === 'ready') return record;
+  if (message.fullContext)
+    return {
+      messageId: message.id,
+      status: 'ready',
+      agentId: message.fullContext.agentId,
+      text: message.fullContext.text,
+      completedAt: message.fullContext.createdAt,
+    };
+  if (asked?.status === 'ready') return asked;
+  if (!record || !asked) return record ?? asked;
+  return asked.requestedAt > record.requestedAt ? asked : record;
+}
+
+// What the popover of a context says: nothing asked yet, the page's request on its way, waiting while the agent finishes
+// another turn, about to start, being written, written, or failed.
+export function contextPhase(context, agent) {
+  if (!context) return 'none';
+  if (context.status === 'pending') return agent?.activeMessageId || agent?.pid ? 'waiting' : 'queued';
+  return { asking: 'asking', running: 'writing', ready: 'ready', failed: 'failed' }[context.status] ?? 'none';
+}
 
 // Applies one batch of the dashboard stream: whole records keyed by ID, a null value for a removed record, new messages,
 // and the chat transport. Returns the new state and the kinds the batch touched; the input state is not modified.

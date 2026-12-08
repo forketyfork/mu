@@ -26,6 +26,7 @@ The service identifies every caller by its credential, never by a `--from` optio
 | Change and cancel reminders | yes | yes | no |
 | Change focus-list cards | yes | yes | no |
 | Read conversations, rooms and tasks | all | its conversations | its conversations |
+| Ask for the full context of a message | yes | no | no |
 | Write a visual, and change one it wrote | as a manual agent | yes | yes |
 | Read a visual | all | of its conversations | of its conversations |
 | Comment on a visual, and read drafts or their count | yes | no | no |
@@ -37,6 +38,8 @@ The service identifies every caller by its credential, never by a `--from` optio
 | Read agent transcripts | yes | no | no |
 | Run `init` | yes | yes, without `--accept` and `--adopt` | no |
 | Restart the service (launchd only) | yes | yes | no |
+
+An agent reads a message's full context with the message, so only where it reads that message. When you ask for the full context of a message in a conversation that its explaining agent is not a member of, such as a retired worker's private chat, which the lead explains, the explanation's prompt gives that agent the message and the 12 before it: your request is what lets it read them. The explanation is kept with the message, where only the members of its conversation read it.
 
 Private chats and rooms keep messages, history and model sessions apart in normal use. They are not a secrecy boundary between processes on your machine: you can read every conversation, and an agent that escapes its CLI's restrictions could too.
 

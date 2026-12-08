@@ -15,6 +15,8 @@ import {
   isAgentBusy,
   baselineViewed,
   applyChanges,
+  contextOf,
+  contextPhase,
   mergeLatestPage,
   mergeMessages,
   isNewMessage,
@@ -828,4 +830,42 @@ test('a visual search matches title, ID, author and task title, and finds archiv
   assert.deepEqual(ids({ query: 'vis-00000002' }), ['vis-00000002']);
   assert.deepEqual(ids({ query: 'database' }), ['vis-00000001'], "the title of the visual's task counts");
   assert.deepEqual(ids({ query: 'nothing like it' }), []);
+});
+
+test('a written context is final wherever it comes from, and otherwise the newer request is shown', () => {
+  const message = { id: 7 };
+  const pending = { messageId: 7, status: 'pending', agentId: 'worker', requestedAt: '2026-12-08T10:00:00Z' };
+  const failed = { ...pending, status: 'failed', error: 'stopped' };
+  assert.equal(contextOf([], message), null);
+  assert.equal(contextOf([pending], message), pending);
+  const written = { text: 'It is about the migration.', agentId: 'worker', createdAt: '2026-12-08T10:01:00Z' };
+  assert.deepEqual(contextOf([failed], { ...message, fullContext: written }), {
+    messageId: 7,
+    status: 'ready',
+    agentId: 'worker',
+    text: 'It is about the migration.',
+    completedAt: '2026-12-08T10:01:00Z',
+  });
+  const ready = { ...pending, status: 'ready', text: 'Streamed.' };
+  assert.equal(contextOf([ready], message, { ...pending, status: 'asking' }), ready);
+  // The page's own request is newer than the failure the stream reported; once the stream has the request, it wins.
+  const asking = { messageId: 7, status: 'asking', requestedAt: '2026-12-08T10:05:00Z' };
+  assert.equal(contextOf([failed], message, asking), asking);
+  const again = { ...pending, requestedAt: '2026-12-08T10:05:00Z' };
+  const running = { ...again, status: 'running' };
+  assert.equal(contextOf([running], message, again), running);
+  assert.equal(contextOf([], message, again), again);
+  assert.equal(contextOf([{ ...pending, messageId: 8 }], message), null, 'another message has its own context');
+});
+
+test('a context waits while its agent runs a turn, and says when it is being written, written or failed', () => {
+  const pending = { messageId: 7, status: 'pending', agentId: 'worker' };
+  assert.equal(contextPhase(null, null), 'none');
+  assert.equal(contextPhase({ status: 'asking' }, null), 'asking');
+  assert.equal(contextPhase(pending, { id: 'worker', activeMessageId: null, pid: null }), 'queued');
+  assert.equal(contextPhase(pending, { id: 'worker', activeMessageId: 12, pid: 4242 }), 'waiting');
+  assert.equal(contextPhase(pending, { id: 'worker', activeMessageId: null, pid: 4242 }), 'waiting');
+  assert.equal(contextPhase({ ...pending, status: 'running' }, null), 'writing');
+  assert.equal(contextPhase({ ...pending, status: 'ready' }, null), 'ready');
+  assert.equal(contextPhase({ ...pending, status: 'failed' }, null), 'failed');
 });

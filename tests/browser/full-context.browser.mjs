@@ -1,0 +1,177 @@
+// A check of a message's full context in a real browser: the button sits in the bottom right corner of the message,
+// below its text; a click shows the popover over the button while the author writes the context, then the context
+// itself; the keyboard opens it with the focus inside and Escape gives the focus back. It starts a throwaway Mu app
+// with a fake chat and an agent CLI that explains, and drives headless Chrome; `npm run test:browser` runs it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createApp, ROOT } from '../../src/server.mjs';
+import { offlinePricing } from '../offline-pricing.mjs';
+import { userHeaders } from '../identity-fixture.mjs';
+import { freePort, shortTempDir, temporaryMuHome } from '../isolation.mjs';
+import { FakeChat, sleep, startBrowser, until } from './support.mjs';
+
+const SHOTS = process.env.SHOTS;
+
+test('the full context of a message opens over its button, and the keyboard reaches it', async (t) => {
+  const port = await freePort();
+  const directory = await shortTempDir(t, 'context-browser');
+  // The worker's CLI: an explanation takes a moment, so the popover shows the agent writing first.
+  const script = join(directory, 'agent.mjs');
+  await writeFile(
+    script,
+    `for await (const _ of process.stdin);
+await new Promise((resolve) => setTimeout(resolve, 1500));
+console.log(process.env.MU_EXPLAIN_MESSAGE_ID
+  ? 'You asked \`worker\` to move the nightly import to the new queue. It is done: the import ran twice on the new queue without errors, and the old queue is still there in case you want to roll back.\\n\\nNothing waits for you. The old queue goes away with \`task-cleanup\` next week, unless you say otherwise.'
+  : 'NO_REPLY');
+`,
+  );
+  const app = await createApp({
+    home: await temporaryMuHome(t),
+    port,
+    dataDir: join(directory, 'data'),
+    chatFactory: (options) => new FakeChat(options),
+    pricing: offlinePricing(),
+    custom: { fixture: { command: process.execPath, args: [script] } },
+  });
+  await app.start();
+  t.after(() => app.close());
+  const url = `http://127.0.0.1:${port}`;
+  const post = async (path, data) => {
+    const response = await fetch(`${url}${path}`, {
+      method: 'POST',
+      headers: userHeaders(app),
+      body: JSON.stringify(data),
+    });
+    const body = await response.json();
+    assert.ok(response.ok, `${path}: ${JSON.stringify(body)}`);
+    return body;
+  };
+  await post('/api/agents', { id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
+  await post('/api/agents', { id: 'worker', role: 'worker', adapter: 'fixture', cwd: ROOT, task: '' });
+  await post('/api/conversations', { kind: 'room', id: 'work', name: 'Nightly import', members: ['lead', 'worker'] });
+  app.store.addMessage('one', 'lead', 'Move the nightly import to the new queue, please.', 'work');
+  const report = app.store.addMessage(
+    'two',
+    'worker',
+    'Done. Two runs on the new queue were clean; the old one stays until the cleanup.',
+    'work',
+  );
+
+  const browser = await startBrowser(t);
+  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  await browser.send('Page.enable', {}, sessionId);
+  await browser.send(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
+  const evaluate = async (expression) => {
+    const result = await browser.send(
+      'Runtime.evaluate',
+      { expression, returnByValue: true, awaitPromise: true },
+      sessionId,
+    );
+    if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  };
+  let shots = 0;
+  const shot = async (name) => {
+    if (!SHOTS) return;
+    await sleep(300);
+    const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+    await writeFile(join(SHOTS, `full-context-${(shots += 1)}-${name}.png`), Buffer.from(data, 'base64'));
+  };
+  const center = (selector) =>
+    evaluate(`(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`);
+  const click = async (selector) => {
+    const point = await center(selector);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, sessionId);
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await browser.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 }, sessionId);
+  };
+  const key = async (name, code, keyCode) => {
+    for (const type of ['keyDown', 'keyUp'])
+      await browser.send(
+        'Input.dispatchKeyEvent',
+        {
+          type,
+          key: name,
+          code,
+          windowsVirtualKeyCode: keyCode,
+          ...(type === 'keyDown' && name === 'Enter' && { text: '\r' }),
+        },
+        sessionId,
+      );
+  };
+  const box = (selector) =>
+    evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(selector)});
+      if (!element) return null;
+      const { top, right, bottom, left, width, height } = element.getBoundingClientRect();
+      return { top, right, bottom, left, width, height };
+    })()`);
+  const button = `#messages [data-message="${report.id}"] button.message-context`;
+  const popoverOpen = () => evaluate(`document.getElementById('context-popover').matches(':popover-open')`);
+
+  await browser.send('Page.navigate', { url: `${url}/?token=${app.identity.token}#team-chat` }, sessionId);
+  await until('the room is listed', () => evaluate(`Boolean(document.querySelector('[data-conversation="work"]'))`));
+  await evaluate(`document.querySelector('#conversation-list [data-conversation="work"]').click()`);
+  await until('the report has its button', () => box(button));
+
+  // The button is in the corner below the text, so it covers none of it.
+  const text = await box(`#messages [data-message="${report.id}"] .message-text`);
+  const main = await box(`#messages [data-message="${report.id}"] .message-main`);
+  const corner = await box(button);
+  assert.ok(
+    corner.top >= text.bottom - 0.5,
+    `the button ${JSON.stringify(corner)} is below the text ${JSON.stringify(text)}`,
+  );
+  assert.ok(Math.abs(corner.right - main.right) < 1, 'the button is at the right edge of the message');
+  await shot('button');
+
+  await click(button);
+  await until('the popover opens', popoverOpen);
+  await until('the popover says that the worker writes the context', async () =>
+    /@worker (is writing|explains this message)/.test(
+      await evaluate(`document.getElementById('context-popover').textContent`),
+    ),
+  );
+  await shot('writing');
+  await until('the context is written', () => box('#context-popover .context-text'), 15_000);
+  const popover = await box('#context-popover');
+  const anchor = await box(button);
+  assert.ok(
+    popover.bottom <= anchor.top,
+    `the popover ${JSON.stringify(popover)} is over its button ${JSON.stringify(anchor)}`,
+  );
+  assert.ok(Math.abs(popover.right - anchor.right) < 1, 'the popover and its button share their right edge');
+  assert.ok(popover.top >= 0 && popover.left >= 0, 'the popover stays in the window');
+  assert.equal(
+    await evaluate(
+      `[...document.querySelectorAll('#context-popover .context-text .task-ref, #context-popover .context-text .agent-ref')].length`,
+    ),
+    1,
+    'the agent reference resolves; an unknown task stays code',
+  );
+  await shot('written');
+  assert.equal(app.store.messages(1000, 'work').length, 2, 'the explanation is not posted to the chat');
+
+  // Its button closes it; the keyboard opens it with the focus on its close button, and Escape gives the focus back.
+  await click(button);
+  await until('the popover closes', async () => !(await popoverOpen()));
+  await evaluate(`document.querySelector(${JSON.stringify(button)}).focus()`);
+  await key('Enter', 'Enter', 13);
+  await until('the popover opens from the keyboard', popoverOpen);
+  assert.equal(await evaluate(`document.activeElement.matches('#context-popover [data-context-close]')`), true);
+  await key('Escape', 'Escape', 27);
+  await until('Escape closes the popover', async () => !(await popoverOpen()));
+  assert.equal(await evaluate(`document.activeElement.matches(${JSON.stringify(button)})`), true);
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(button)}).dataset.context`), 'ready');
+});

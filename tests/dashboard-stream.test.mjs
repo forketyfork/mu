@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { createApp, ROOT } from '../src/server.mjs';
-import { Store } from '../src/store.mjs';
+import { CHANGE_KINDS, Store } from '../src/store.mjs';
 import { createDashboardStream } from '../src/dashboard.mjs';
 import { applyChanges, conversationActivity } from '../public/model.js';
 import { freePort, listenLocal, shortTempDir, temporaryMuHome } from './isolation.mjs';
@@ -628,12 +628,7 @@ function memoryStream(records) {
     },
   });
   const dashboard = createDashboardStream({
-    sources: Object.fromEntries(
-      ['agents', 'tasks', 'waiting', 'activities', 'conversations', 'visuals', 'reminders'].map((kind) => [
-        kind,
-        source(kind),
-      ]),
-    ),
+    sources: Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, source(kind)])),
     lastMessageIds: () => ({}),
     transport: () => ({ connected: true }),
     adapters: [],

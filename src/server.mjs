@@ -14,6 +14,7 @@ import { createWaiting } from './waiting.mjs';
 import { createReminders, systemClock } from './reminders.mjs';
 import { answerText, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
+import { createContexts } from './contexts.mjs';
 import { createVisuals } from './visuals.mjs';
 import { createEvals } from './evals.mjs';
 import { containerRunner } from './eval-runner.mjs';
@@ -216,6 +217,7 @@ export async function createApp({
   leadPromptState.waiting = waiting;
   const activities = createActivities({ store, tasks });
   const reminders = createReminders({ store, chat, clock });
+  const contexts = createContexts({ store, runner });
   const visuals = createVisuals({
     store,
     runner,
@@ -552,9 +554,17 @@ export async function createApp({
         );
     }
     if (!chat.state.connected) throw bad(chat.state.error || 'IRC unavailable', 503);
+    // A managed agent that posts from its turn in another conversation wrote the message in that turn's session, which
+    // is the session that explains it; see "Full context of a message" in docs/architecture.md.
+    const turn = from === 'user' ? null : runner.active.get(from);
+    const turnConversationId = turn && !turn.explaining ? turn.conversationId : undefined;
     let message;
     try {
-      message = await chat.send(from, text.trim(), conversation.id, { ...meta, ...(attachment && { attachment }) });
+      message = await chat.send(from, text.trim(), conversation.id, {
+        ...meta,
+        ...(attachment && { attachment }),
+        ...(turnConversationId && { turnConversationId }),
+      });
     } catch (error) {
       if (!chat.state.connected) throw bad(chat.state.error || error.message || 'IRC unavailable', 503);
       throw error;
@@ -634,6 +644,8 @@ export async function createApp({
       visuals: { list: () => visuals.list(), get: (id) => visuals.find(id) },
       // Only pending reminders; a delivered or cancelled one leaves the list.
       reminders: { list: () => reminders.list(), get: (id) => reminders.find(id) },
+      // Only the contexts being written; a written one also arrives with its message, as the history pages carry it.
+      contexts: { list: () => contexts.list(), get: (id) => contexts.find(id) },
     },
     lastMessageIds: () => store.lastMessageIds(),
     transport: () => ({ ...chat.state }),
@@ -1035,6 +1047,7 @@ export async function createApp({
       if (await waiting.handle({ request, response, pathname, body, send, actor })) return;
       if (await activities.handle({ request, response, pathname, body, send, actor })) return;
       if (await reminders.handle({ request, response, pathname, body, send, actor })) return;
+      if (await contexts.handle({ request, response, pathname, body, send, actor })) return;
       if (await visuals.handle({ request, response, pathname, body, send, actor })) return;
       const match = pathname.match(/^\/api\/agents\/([a-z][a-z0-9-]{0,23})(?:\/(stop|inbox|ack))?$/);
       if (match) {
@@ -1229,6 +1242,7 @@ export async function createApp({
     waiting,
     activities,
     reminders,
+    contexts,
     visuals,
     pricing,
     transcripts,

@@ -11,6 +11,7 @@ import * as picker from '../public/picker.js';
 import { createMentionAutocomplete } from '../public/mention-autocomplete.js';
 import { createVisualsView } from '../public/visuals-view.js';
 import { createAttachments } from '../public/attachments.js';
+import { createMessageContexts } from '../public/message-context.js';
 import { createEvalsView } from '../public/evals-view.js';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
@@ -155,8 +156,14 @@ export async function fixture(
   };
   window.matchMedia = () => preference;
   Object.defineProperty(window.navigator, 'platform', { value: platform });
-  // JSDOM has no popover API; hiding one that is not open does nothing, as in a browser.
-  window.HTMLElement.prototype.hidePopover = () => {};
+  // JSDOM has no popover API; hiding one that is not open does nothing, as in a browser. A shown popover is marked, so a
+  // test can tell.
+  window.HTMLElement.prototype.hidePopover = function () {
+    delete this.dataset.popoverOpen;
+  };
+  window.HTMLElement.prototype.showPopover = function () {
+    this.dataset.popoverOpen = '';
+  };
   let events;
   let current = structuredClone(initial);
   let seq = 0;
@@ -198,6 +205,7 @@ export async function fixture(
     createMotion: () => createMotion(preference),
     createVisualsView,
     createAttachments,
+    createMessageContexts,
     createEvalsView,
     markdownElement(className, source, options) {
       const element = window.document.createElement('div');

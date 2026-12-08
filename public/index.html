@@ -603,6 +603,19 @@
               aria-live="polite"
               aria-relevant="additions text"
             ></div>
+            <div
+              class="context-popover"
+              id="context-popover"
+              popover="manual"
+              role="dialog"
+              aria-labelledby="context-popover-title"
+            >
+              <header class="context-header">
+                <h2 class="context-title" id="context-popover-title" data-context-title>Full context</h2>
+                <button class="icon-button" type="button" data-context-close aria-label="Close full context">×</button>
+              </header>
+              <div class="context-body" data-context-body aria-live="polite"></div>
+            </div>
             <button type="button" id="new-messages" class="new-messages" hidden>New messages ↓</button>
             <form class="composer" id="message-form">
               <div class="composer-box">
