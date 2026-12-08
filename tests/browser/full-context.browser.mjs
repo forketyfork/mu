@@ -134,7 +134,30 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
     corner.top >= text.bottom - 0.5,
     `the button ${JSON.stringify(corner)} is below the text ${JSON.stringify(text)}`,
   );
-  assert.ok(Math.abs(corner.right - main.right) < 1, 'the button is at the right edge of the message');
+  // It is inside the message's own box, so inside the highlight of a new or revealed message, in a dark and a light theme.
+  const inside = (outer, inner) =>
+    inner.top >= outer.top &&
+    inner.bottom <= outer.bottom + 0.5 &&
+    inner.left >= outer.left &&
+    inner.right <= outer.right;
+  assert.ok(inside(main, corner), `the button ${JSON.stringify(corner)} is in the message ${JSON.stringify(main)}`);
+  assert.ok(main.right - corner.right < 8, 'the button is at the right edge of the message');
+  assert.ok(main.bottom - corner.bottom < 1, 'the button is at the bottom of the message');
+  for (const state of ['new', 'revealed']) {
+    await evaluate(
+      `document.querySelector('#messages [data-message="${report.id}"]').classList.add(${JSON.stringify(state)})`,
+    );
+    const lit = await evaluate(`(() => {
+      const main = document.querySelector('#messages [data-message="${report.id}"] .message-main');
+      const style = getComputedStyle(main);
+      return { shadow: style.boxShadow, surface: style.backgroundColor };
+    })()`);
+    assert.notEqual(lit.shadow, 'none', `a ${state} message is highlighted`);
+    assert.ok(inside(await box(`#messages [data-message="${report.id}"] .message-main`), await box(button)));
+    await evaluate(
+      `document.querySelector('#messages [data-message="${report.id}"]').classList.remove(${JSON.stringify(state)})`,
+    );
+  }
   await shot('button');
 
   await click(button);

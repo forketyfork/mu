@@ -3080,7 +3080,7 @@ button.task-result {
   display: flex;
   align-items: flex-start;
   gap: var(--space-12px);
-  margin-bottom: var(--space-26px);
+  margin-bottom: var(--space-6px);
 }
 
 .message-avatar {
@@ -3113,6 +3113,9 @@ button.task-result {
   position: relative;
   min-width: 0;
   flex: 1;
+
+  /* The room of the full context button, so that it stays inside the highlight of a new or revealed message. */
+  padding-bottom: var(--space-22px);
 }
 
 .message-header {
@@ -3184,12 +3187,13 @@ button.task-result {
   overflow-wrap: anywhere;
 }
 
-/* The full context button sits in the bottom right corner, in the gap below the message, so it covers no text and adds
-   no height. It stays faint until the message is pointed at; a written context keeps the accent color. */
+/* The full context button sits in the bottom right corner of the message, in the room that .message-main keeps below
+   the text, so it covers no text and stays inside the highlight of a new or revealed message. It stays faint until the
+   message is pointed at; a written context keeps the accent color. */
 .message-context {
   position: absolute;
-  top: 100%;
-  right: 0;
+  bottom: 0;
+  right: var(--space-4px);
   display: grid;
   place-items: center;
   width: 26px;
