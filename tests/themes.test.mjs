@@ -27,7 +27,7 @@ test('every registered theme defines the whole token contract, without unresolve
   const required = new Set([...`${styles}${frameStyles}`.matchAll(/var\(--([a-z0-9-]+)\)/g)].map((match) => match[1]));
   required.delete('glyph'); // Each harness icon supplies its own mask URL; it inherits the theme's color.
   for (const name of ['canvas', 'surface', 'accent', 'muted', 'ink', 'font']) required.delete(`theme-swatch-${name}`);
-  for (const kind of ['panel', 'conversation', 'message', 'status', 'expand', 'agent'])
+  for (const kind of ['panel', 'conversation', 'message', 'status', 'expand', 'agent', 'reveal', 'sweep'])
     required.add(`motion-${kind}-duration`);
   for (const name of [
     'panel-opacity',

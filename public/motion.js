@@ -23,6 +23,15 @@ export function stateChanges(previous, next) {
 export function createMotion(preference = window.matchMedia('(prefers-reduced-motion: reduce)')) {
   const active = new Map();
 
+  function track(key, animation) {
+    active.set(key, animation);
+    const release = () => {
+      if (active.get(key) === animation) active.delete(key);
+    };
+    animation.addEventListener('finish', release, { once: true });
+    animation.addEventListener('cancel', release, { once: true });
+  }
+
   function cancelAll() {
     for (const animation of active.values()) animation.cancel();
     active.clear();
@@ -61,12 +70,38 @@ export function createMotion(preference = window.matchMedia('(prefers-reduced-mo
         duration: Number.parseFloat(read(`${kind}-duration`)),
         easing: read('easing'),
       });
-      active.set(key, animation);
-      const release = () => {
-        if (active.get(key) === animation) active.delete(key);
+      track(key, animation);
+    },
+    // Opens an element that is in its new box already from the box it had, such as a popover whose content changed, by
+    // revealing it with a clip: layout never waits for the effect, and the text is never scaled. The clip reaches past
+    // the box at the end, so the shadow shows. With reduced motion, or when the new box does not extend the old one,
+    // nothing moves.
+    reveal(element, from, to) {
+      active.get(element)?.cancel();
+      active.delete(element);
+      const inset = {
+        top: Math.max(0, from.top - to.top),
+        right: Math.max(0, to.right - from.right),
+        bottom: Math.max(0, to.bottom - from.bottom),
+        left: Math.max(0, from.left - to.left),
       };
-      animation.addEventListener('finish', release, { once: true });
-      animation.addEventListener('cancel', release, { once: true });
+      if (preference.matches || Object.values(inset).every((side) => side === 0)) return;
+      const read = (name) => themeValue(element, `motion-${name}`);
+      const radius = read('origin-radius');
+      const clip = (box) => `inset(${box.top}px ${box.right}px ${box.bottom}px ${box.left}px round ${radius})`;
+      track(
+        element,
+        element.animate([{ clipPath: clip(inset) }, { clipPath: `inset(-40px round ${radius})` }], {
+          id: 'mu-reveal',
+          duration: Number.parseFloat(read('reveal-duration')),
+          easing: read('easing'),
+        }),
+      );
+    },
+    // Ends the effect that runs on `key`, so it does not play on after its element was put to another use.
+    stop(key) {
+      active.get(key)?.cancel();
+      active.delete(key);
     },
     // Grows an element from a rectangle, such as the card it expands, to its own box by revealing it with a clip,
     // so the text is never scaled. Resolves when the effect ends; with reduced motion or no origin it ends at once.

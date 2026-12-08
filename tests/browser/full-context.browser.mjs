@@ -1,7 +1,7 @@
 // A check of a message's full context in a real browser: the button sits in the bottom right corner of the message,
 // below its text; a click shows the popover over the button while the author writes the context, then the context
 // itself; the keyboard opens it with the focus inside and Escape gives the focus back; in a window too short for it,
-// it leaves the button free. It starts a throwaway Mu app
+// it leaves the button free; the note of the writing agent sweeps and the text opens the popover. It starts a throwaway Mu app
 // with a fake chat and an agent CLI that explains, and drives headless Chrome; `npm run test:browser` runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -145,8 +145,39 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
     ),
   );
   await shot('writing');
+  // The note sweeps in green while the agent writes; with a wish for less motion it keeps its tint and stands still.
+  const sweep = () =>
+    evaluate(`(() => {
+      const style = getComputedStyle(document.querySelector('#context-popover .context-writing'));
+      return { name: style.animationName, image: style.backgroundImage, color: style.backgroundColor };
+    })()`);
+  const sweeping = await sweep();
+  assert.equal(sweeping.name, 'context-sweep');
+  assert.match(sweeping.image, /linear-gradient/);
+  assert.notEqual(sweeping.color, 'rgba(0, 0, 0, 0)');
+  await browser.send(
+    'Emulation.setEmulatedMedia',
+    { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] },
+    sessionId,
+  );
+  const still = await sweep();
+  assert.equal(still.name, 'none');
+  assert.equal(still.image, 'none');
+  assert.equal(still.color, sweeping.color);
+  await browser.send('Emulation.setEmulatedMedia', { features: [] }, sessionId);
+  const noteBox = await box('#context-popover');
+  await evaluate(`(() => {
+    window.revealed = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (options?.id === 'mu-reveal') window.revealed.push(this.id);
+      return animate.call(this, frames, options);
+    };
+  })()`);
   await until('the context is written', () => box('#context-popover .context-text'), 15_000);
+  assert.deepEqual(await evaluate('window.revealed'), ['context-popover'], 'the popover opens to the text');
   const popover = await box('#context-popover');
+  assert.ok(popover.height > noteBox.height, 'the text needs more room than the note');
   const anchor = await box(button);
   assert.ok(
     popover.bottom <= anchor.top,

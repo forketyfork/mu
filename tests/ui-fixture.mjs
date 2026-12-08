@@ -147,6 +147,7 @@ export async function fixture(
     const animation = new window.EventTarget();
     animation.effect = { target: this };
     animation.id = options.id;
+    animation.frames = frames;
     animation.cancel = () => {
       animation.cancelled = true;
       animation.dispatchEvent(new window.Event('cancel'));

@@ -127,3 +127,34 @@ test('reduced motion suppresses all effects and cancels in-flight motion when th
   motion.play(element(), 'conversation');
   assert.equal(animations.length, 3);
 });
+
+const rect = (top, bottom, left = 100, right = 540) => ({ top, bottom, left, right, height: bottom - top });
+
+test('a box that grows is revealed from the box it had, and anything else does not move', (t) => {
+  const { motion, preference, animations, element } = fixture(t);
+  const popover = element();
+  // Grows upward from its bottom edge, as a popover above its button does.
+  motion.reveal(popover, rect(300, 360), rect(120, 360));
+  assert.equal(animations.length, 1);
+  assert.equal(animations[0].options.id, 'mu-reveal');
+  assert.equal(animations[0].options.duration, 320);
+  const [start, end] = animations[0].frames.map((frame) => frame.clipPath);
+  assert.equal(start, 'inset(180px 0px 0px 0px round 12px)', 'the top edge starts where the old box ended');
+  assert.equal(end, 'inset(-40px round 12px)', 'the clip ends beyond the box, so the shadow shows');
+
+  motion.reveal(popover, rect(120, 360), rect(120, 360));
+  motion.reveal(popover, rect(120, 360), rect(300, 360));
+  assert.equal(animations.length, 1, 'an unchanged or smaller box starts nothing');
+  assert.equal(animations[0].cancelled, true, 'and ends the effect of the content that it replaced');
+
+  motion.reveal(popover, rect(300, 360), rect(120, 360));
+  assert.equal(animations.length, 2);
+  motion.reveal(popover, rect(300, 360), rect(120, 360));
+  assert.equal(animations[1].cancelled, true, 'a new reveal replaces the running one');
+  motion.stop(popover);
+  assert.equal(animations[2].cancelled, true);
+
+  preference.matches = true;
+  motion.reveal(popover, rect(300, 360), rect(120, 360));
+  assert.equal(animations.length, 3, 'reduced motion reveals nothing');
+});

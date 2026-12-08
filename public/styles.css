@@ -3314,6 +3314,29 @@ button.task-result {
   color: var(--muted);
 }
 
+/* The agent is writing: a calm green band sweeps over the note, which the text replaces when it arrives. */
+.context-writing {
+  padding: var(--space-10px) var(--space-12px);
+  border-radius: var(--border-radius-8px);
+  background:
+    linear-gradient(100deg, transparent, var(--context-writing-sweep) 50%, transparent) no-repeat -100% 0 / 40% 100%,
+    var(--context-writing-surface);
+  animation: context-sweep var(--motion-sweep-duration) linear infinite;
+}
+
+@keyframes context-sweep {
+  to {
+    background-position: 200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-writing {
+    animation: none;
+    background: var(--context-writing-surface);
+  }
+}
+
 .context-error {
   font-size: var(--font-size-15px);
   line-height: var(--line-height-1-5);

@@ -139,6 +139,7 @@ const messageContexts = createMessageContexts({
   markdown: (className, text) =>
     markdown(className, text, ['all', ...(currentConversation()?.members ?? [])], { archivable: false }),
   agent: (id) => agentReference(id),
+  motion,
 });
 document.addEventListener('mu-theme-change', () => {
   motion.cancelAll();

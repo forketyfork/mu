@@ -358,3 +358,63 @@ test('a popover taller than the room on either side of its button takes the larg
   await settle();
   assert.deepEqual([popover($).dataset.side, popover($).style.top, popover($).style.maxHeight], ['above', '92px', '']);
 });
+
+// JSDOM has no layout: the popover is small while the agent writes, and taller with the text.
+function sizePopover(window) {
+  window.HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.id !== 'context-popover') return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    const top = this.querySelector('.context-text') ? 100 : 300;
+    return { top, bottom: 400, left: 200, right: 640, width: 440, height: 400 - top };
+  };
+}
+
+const writing = () => {
+  const state = workspace();
+  state.contexts = [context(2, { status: 'running', startedAt: '2026-12-08T10:00:01Z' })];
+  return state;
+};
+const written = () => {
+  const state = workspace();
+  state.contexts = [context(2, { status: 'ready', text: 'The import moved.', completedAt: '2026-12-08T10:00:20Z' })];
+  return state;
+};
+const reveals = (animations) => animations.filter((animation) => animation.id === 'mu-reveal');
+
+test('the note of the writing agent sweeps, and the text that replaces it opens the popover', async (t) => {
+  const { $, window, update, animations } = await fixture(t, { initial: writing() });
+  sizePopover(window);
+  button($, 2).click();
+  await settle();
+  const note = popover($).querySelector('.context-writing');
+  assert.match(note.textContent, /@worker is writing the full context of this message…/);
+  assert.equal(reveals(animations).length, 0, 'opening the popover does not reveal it');
+
+  update(written());
+  await settle();
+  assert.equal(popover($).querySelector('.context-writing'), null, 'the text replaces the note');
+  const [reveal] = reveals(animations);
+  assert.equal(reveals(animations).length, 1, 'the popover opens to the text');
+  assert.equal(reveal.effect.target, popover($));
+  assert.equal(reveal.frames[0].clipPath, 'inset(200px 0px 0px 0px round 12px)');
+  const fade = animations.find((animation) => animation.id === 'mu-panel');
+  assert.equal(fade.effect.target, popover($).querySelector('[data-context-body]'), 'the text fades in');
+
+  // Closing ends the effect; a written context shown when the popover opens needs none.
+  button($, 2).click();
+  await settle();
+  assert.equal(reveal.cancelled, true);
+  button($, 2).click();
+  await settle();
+  assert.equal(reveals(animations).length, 1, 'a written context is shown without a transition');
+});
+
+test('a wish for less motion shows the text at once', async (t) => {
+  const { $, window, update, animations } = await fixture(t, { initial: writing(), reduced: true });
+  sizePopover(window);
+  button($, 2).click();
+  await settle();
+  update(written());
+  await settle();
+  assert.equal(popover($).querySelector('.context-text').textContent.trim(), 'The import moved.');
+  assert.equal(animations.length, 0);
+});

@@ -12,8 +12,9 @@ import { contextOf, contextPhase } from './model.js';
  * @param {() => any} options.state The workspace as the dashboard holds it.
  * @param {(className: string, text: string) => HTMLElement} options.markdown Renders agent text with references.
  * @param {(id: string) => HTMLElement} options.agent The reference of an agent, which opens its private chat.
+ * @param {{ play: Function, reveal: Function, stop: Function }} options.motion The page's motion, which honors a wish for less.
  */
-export function createMessageContexts({ document, window, popover, request, state, markdown, agent }) {
+export function createMessageContexts({ document, window, popover, request, state, markdown, agent, motion }) {
   const title = /** @type {HTMLElement} */ (popover.querySelector('[data-context-title]'));
   const body = /** @type {HTMLElement} */ (popover.querySelector('[data-context-body]'));
   const close = /** @type {HTMLButtonElement} */ (popover.querySelector('[data-context-close]'));
@@ -25,6 +26,7 @@ export function createMessageContexts({ document, window, popover, request, stat
   /** @type {{ id: number, button: HTMLButtonElement } | null} */
   let open = null;
   let shown = '';
+  let shownId = null;
 
   const node = (tag, className, text) => {
     const element = document.createElement(tag);
@@ -78,7 +80,11 @@ export function createMessageContexts({ document, window, popover, request, stat
       again.addEventListener('click', () => void ask(id));
       return [node('p', 'context-error', context.error || 'The full context could not be written.'), again];
     }
-    if (phase === 'writing') return [about(context.agentId, 'is writing the full context of this message…')];
+    if (phase === 'writing') {
+      const note = about(context.agentId, 'is writing the full context of this message…');
+      note.classList.add('context-writing');
+      return [note];
+    }
     if (phase === 'waiting') return [about(context.agentId, 'explains this message when its current turn ends.')];
     if (phase === 'queued') return [about(context.agentId, 'explains this message in a moment.')];
     return [node('p', 'context-note', 'Asking for the full context…')];
@@ -108,18 +114,27 @@ export function createMessageContexts({ document, window, popover, request, stat
   // The popover's content is drawn again only when what it shows changed, so a state update does not move the reader's
   // selection. A control that had the focus goes with the old content, such as Ask again pressed from the keyboard, so
   // the focus moves to the close button and stays in the popover. It is placed every time: a rebuilt chat moves its button.
+  // New content in a popover that stays open, such as the text that replaces the note of the writing agent, opens the
+  // popover from its old box to the new one and fades in.
   const draw = () => {
     if (!open) return;
     const context = current(open.id);
     const signature = JSON.stringify([open.id, context, contextPhase(context, agentOf(context?.agentId))]);
+    let before = null;
     if (signature !== shown) {
+      if (shownId === open.id) before = popover.getBoundingClientRect();
       shown = signature;
+      shownId = open.id;
       const focused = body.contains(document.activeElement);
       title.textContent = `Full context of #${open.id}`;
       body.replaceChildren(...content(open.id));
       if (focused) close.focus();
     }
     place();
+    if (before) {
+      motion.reveal(popover, before, popover.getBoundingClientRect());
+      motion.play(body, 'panel');
+    }
   };
 
   const hide = ({ restoreFocus = false } = {}) => {
@@ -127,6 +142,9 @@ export function createMessageContexts({ document, window, popover, request, stat
     const { button } = open;
     open = null;
     shown = '';
+    shownId = null;
+    motion.stop(popover);
+    motion.stop(body);
     popover.hidePopover();
     button.setAttribute('aria-expanded', 'false');
     if (restoreFocus && button.isConnected) button.focus();
