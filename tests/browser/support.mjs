@@ -196,8 +196,8 @@ export async function startBrowser(t, { chrome: binary = CHROME, args = [] } = {
 }
 
 /**
- * How a message looks after its tint settled: the tint of its box (a background and a shadow) and the box itself, which pointing at or
- * focusing what acts on the message must not move.
+ * How a message looks after its tint settled: the background of its box and the box itself, which the tint must not
+ * move, and the row that holds it, whose place the neighbors depend on.
  * @param {(expression: string) => Promise<any>} evaluate Runs an expression in the page.
  * @param {string} row The selector of the message's row.
  */
@@ -205,8 +205,11 @@ export const messageTint = (evaluate, row) =>
   evaluate(`(async () => {
     // The tint fades in and out; read it once the fade is over.
     await new Promise((resolve) => setTimeout(resolve, 250));
-    const main = document.querySelector(${JSON.stringify(`${row} .message-main`)});
-    const style = getComputedStyle(main);
-    const { x, y, width, height } = main.getBoundingClientRect();
-    return { background: style.backgroundColor, shadow: style.boxShadow, box: [x, y, width, height] };
+    const rowElement = document.querySelector(${JSON.stringify(row)});
+    const main = rowElement.querySelector('.message-main');
+    const rect = (element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    return { background: getComputedStyle(main).backgroundColor, box: rect(main), row: rect(rowElement) };
   })()`);

@@ -11,7 +11,7 @@ import { createApp, ROOT } from '../../src/server.mjs';
 import { offlinePricing } from '../offline-pricing.mjs';
 import { userHeaders } from '../identity-fixture.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from '../isolation.mjs';
-import { FakeChat, sleep, startBrowser, until } from './support.mjs';
+import { FakeChat, messageTint, sleep, startBrowser, until } from './support.mjs';
 
 const SHOTS = process.env.SHOTS;
 const LIGHT_THEME = 'seed-2533678612';
@@ -184,10 +184,8 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
       const row = `#messages [data-message="${id}"]`;
       for (const state of ['new', 'revealed']) {
         await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.add(${JSON.stringify(state)})`);
-        const shadow = await evaluate(
-          `getComputedStyle(document.querySelector(${JSON.stringify(`${row} .message-main`)})).boxShadow`,
-        );
-        assert.notEqual(shadow, 'none', `${theme}: a ${state} message is highlighted`);
+        const { background: surface } = await messageTint(evaluate, row);
+        assert.notEqual(surface, 'rgba(0, 0, 0, 0)', `${theme}: a ${state} message is highlighted`);
         assert.ok(
           inside(await box(`${row} .message-main`), await box(`${row} button.message-context`)),
           `${theme}: the button is inside the ${state} message #${id}`,

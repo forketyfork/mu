@@ -3113,12 +3113,15 @@ button.task-result {
   position: relative;
   min-width: 0;
   flex: 1;
-  transition:
-    background var(--duration-0-15s),
-    box-shadow var(--duration-0-15s);
 
-  /* The room of the full context button, so that it stays inside the highlight of a new or revealed message. */
-  padding-bottom: var(--space-22px);
+  /* The box of a message is the highlight of a new, revealed or pointed message: a margin and a padding of the same
+     size give it room around the text, and take no room of the row, so nothing shifts. It reaches no further than a
+     little above the header, so the highlights of two neighbors, 2px apart, never overlap. The bottom padding holds the
+     full context button, which stays inside the highlight. */
+  margin: calc(var(--space-2px) * -1) calc(var(--space-7px) * -1) 0;
+  padding: var(--space-2px) var(--space-7px) var(--space-22px);
+  border-radius: var(--border-radius-6px);
+  transition: background var(--duration-0-15s);
 }
 
 .message-header {
@@ -3153,20 +3156,16 @@ button.task-result {
 
 .message.new .message-main {
   background: var(--message-new-message-main-surface);
-  box-shadow: var(--message-new-message-main-box-shadow);
-  border-radius: var(--border-radius-6px);
 }
 
 .message.revealed .message-main {
   background: var(--message-revealed-message-main-surface);
-  box-shadow: var(--message-revealed-message-main-box-shadow);
-  border-radius: var(--border-radius-6px);
 }
 
 /* Pointing at or focusing what acts on a message (its full context button, its choices, Reply in words) tints the whole
    message in a calm color of its own, apart from the accent color of a new or revealed message. While the control is
-   pointed at or focused, the tint takes the place of that highlight, which returns afterwards. The tint is a
-   background and a shadow, so nothing moves. */
+   pointed at or focused, the tint takes the place of that highlight, which returns afterwards. It is a background
+   inside the message's own box, so nothing moves and neighbors do not overlap. */
 .message:has(
     .message-context:hover,
     .message-context:focus-visible,
@@ -3177,8 +3176,6 @@ button.task-result {
   )
   .message-main {
   background: var(--message-pointed-message-main-surface);
-  box-shadow: var(--message-pointed-message-main-box-shadow);
-  border-radius: var(--border-radius-6px);
 }
 
 .message-ref {

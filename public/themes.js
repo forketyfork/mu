@@ -448,6 +448,7 @@
     'space-negative-4px': '-4px',
     'duration-0-6s': '0.6s',
     'task-card-revealed-box-shadow': '0 0 0 2px var(--task-card-revealed-glow)',
+    'message-revealed-message-main-box-shadow': '0 0 0 6px var(--message-revealed-message-main-surface)',
     'font-size-22px': '22px',
     'font-size-1-12em': '1.12em',
     'font-weight-650': '650',
@@ -463,9 +464,6 @@
     'border-radius-14px': '14px',
     'font-size-32px': '32px',
     'space-21px': '21px',
-    'message-new-message-main-box-shadow': '0 0 0 7px var(--message-new-message-main-surface)',
-    'message-revealed-message-main-box-shadow': '0 0 0 6px var(--message-revealed-message-main-surface)',
-    'message-pointed-message-main-box-shadow': '0 0 0 6px var(--message-pointed-message-main-surface)',
     'space-27px': '27px',
     'composer-box-box-shadow': '0 8px 25px var(--metric-glow)',
     'composer-box-focus-within-box-shadow':

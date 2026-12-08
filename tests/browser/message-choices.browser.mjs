@@ -114,9 +114,9 @@ test('the user answers a question by a click, or in words', async (t) => {
   const row = `#messages [data-message="${question.id}"]`;
   const tintCheck = async (theme) => {
     const plain = await messageTint(evaluate, row);
-    assert.equal(plain.shadow, 'none', `${theme}: a message that nothing points at is not tinted`);
+    assert.equal(plain.background, 'rgba(0, 0, 0, 0)', `${theme}: a message that nothing points at is not tinted`);
     let pointedBackground;
-    const untinted = (tint) => tint.shadow === 'none' && tint.background === plain.background;
+    const untinted = (tint) => tint.background === plain.background;
     for (const target of [
       `${block(question.id)} button:nth-child(1)`,
       `${block(question.id)} .choice-words`,
@@ -158,7 +158,7 @@ test('the user answers a question by a click, or in words', async (t) => {
     for (const state of ['new', 'revealed']) {
       await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.add(${JSON.stringify(state)})`);
       const lit = await messageTint(evaluate, row);
-      assert.notEqual(lit.shadow, 'none', `${theme}: a ${state} message is highlighted`);
+      assert.notEqual(lit.background, plain.background, `${theme}: a ${state} message is highlighted`);
       assert.notEqual(lit.background, pointedBackground, `${theme}: the ${state} highlight is not the tint`);
       await pointAt(`${block(question.id)} button:nth-child(1)`);
       const over = await until(`${theme}: the pointer tints a ${state} message`, async () => {
@@ -169,7 +169,7 @@ test('the user answers a question by a click, or in words', async (t) => {
       await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
       await until(`${theme}: the ${state} highlight comes back`, async () => {
         const tint = await messageTint(evaluate, row);
-        return tint.background === lit.background && tint.shadow === lit.shadow;
+        return tint.background === lit.background;
       });
       await evaluate(`document.querySelector(${JSON.stringify(`${row} button.message-context`)}).focus()`);
       await until(
@@ -179,7 +179,7 @@ test('the user answers a question by a click, or in words', async (t) => {
       await evaluate(`document.activeElement.blur()`);
       await until(`${theme}: the ${state} highlight comes back after the focus`, async () => {
         const tint = await messageTint(evaluate, row);
-        return tint.background === lit.background && tint.shadow === lit.shadow;
+        return tint.background === lit.background;
       });
       await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.remove(${JSON.stringify(state)})`);
     }
