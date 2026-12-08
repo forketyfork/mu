@@ -115,6 +115,7 @@ test('the user answers a question by a click, or in words', async (t) => {
   const tintCheck = async (theme) => {
     const plain = await messageTint(evaluate, row);
     assert.equal(plain.shadow, 'none', `${theme}: a message that nothing points at is not tinted`);
+    let pointedBackground;
     const untinted = (tint) => tint.shadow === 'none' && tint.background === plain.background;
     for (const target of [
       `${block(question.id)} button:nth-child(1)`,
@@ -127,6 +128,8 @@ test('the user answers a question by a click, or in words', async (t) => {
         return !untinted(tint) && tint;
       });
       assert.deepEqual(pointed.box, plain.box, `${theme}: the tint moves nothing`);
+      pointedBackground ??= pointed.background;
+      assert.equal(pointed.background, pointedBackground, `${theme}: one tint for every control`);
       await shot(`${theme}-pointed`);
       await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
       await until(`${theme}: the tint goes with the pointer`, async () => untinted(await messageTint(evaluate, row)));
@@ -135,7 +138,11 @@ test('the user answers a question by a click, or in words', async (t) => {
     const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
     await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', ...tab }, sessionId);
     await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab }, sessionId);
-    for (const target of [`${block(question.id)} button:nth-child(1)`, `${block(question.id)} .choice-words`]) {
+    for (const target of [
+      `${block(question.id)} button:nth-child(1)`,
+      `${block(question.id)} .choice-words`,
+      `${row} button.message-context`,
+    ]) {
       await evaluate(`document.querySelector(${JSON.stringify(target)}).focus()`);
       assert.equal(await evaluate(`document.activeElement.matches(':focus-visible')`), true);
       const focused = await until(`${theme}: focus on ${target} tints the message`, async () => {
@@ -146,17 +153,36 @@ test('the user answers a question by a click, or in words', async (t) => {
     }
     await evaluate(`document.activeElement.blur()`);
     await until(`${theme}: the tint goes with the focus`, async () => untinted(await messageTint(evaluate, row)));
-    // Its own color: the highlight of a new message is the accent color's, and this one differs.
-    await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.add('new')`);
-    const fresh = await messageTint(evaluate, row);
-    await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.remove('new')`);
-    await pointAt(`${block(question.id)} button:nth-child(1)`);
-    const pointed = await until(`${theme}: the pointer tints again`, async () => {
-      const tint = await messageTint(evaluate, row);
-      return !untinted(tint) && tint;
-    });
-    assert.notEqual(pointed.background, fresh.background, `${theme}: the tint differs from a new message's`);
-    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
+    // Its own color, which wins over the highlight of a new or revealed message while a control is pointed at or
+    // focused, and gives it back afterwards.
+    for (const state of ['new', 'revealed']) {
+      await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.add(${JSON.stringify(state)})`);
+      const lit = await messageTint(evaluate, row);
+      assert.notEqual(lit.shadow, 'none', `${theme}: a ${state} message is highlighted`);
+      assert.notEqual(lit.background, pointedBackground, `${theme}: the ${state} highlight is not the tint`);
+      await pointAt(`${block(question.id)} button:nth-child(1)`);
+      const over = await until(`${theme}: the pointer tints a ${state} message`, async () => {
+        const tint = await messageTint(evaluate, row);
+        return tint.background === pointedBackground && tint;
+      });
+      assert.deepEqual(over.box, plain.box, `${theme}: the tint of a ${state} message moves nothing`);
+      await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, sessionId);
+      await until(`${theme}: the ${state} highlight comes back`, async () => {
+        const tint = await messageTint(evaluate, row);
+        return tint.background === lit.background && tint.shadow === lit.shadow;
+      });
+      await evaluate(`document.querySelector(${JSON.stringify(`${row} button.message-context`)}).focus()`);
+      await until(
+        `${theme}: focus on the icon tints a ${state} message`,
+        async () => (await messageTint(evaluate, row)).background === pointedBackground,
+      );
+      await evaluate(`document.activeElement.blur()`);
+      await until(`${theme}: the ${state} highlight comes back after the focus`, async () => {
+        const tint = await messageTint(evaluate, row);
+        return tint.background === lit.background && tint.shadow === lit.shadow;
+      });
+      await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.remove(${JSON.stringify(state)})`);
+    }
   };
   await tintCheck('original');
   await evaluate(`localStorage.setItem('mu-theme', 'seed-2533678612')`);
