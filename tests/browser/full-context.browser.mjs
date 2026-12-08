@@ -14,6 +14,7 @@ import { freePort, shortTempDir, temporaryMuHome } from '../isolation.mjs';
 import { FakeChat, sleep, startBrowser, until } from './support.mjs';
 
 const SHOTS = process.env.SHOTS;
+const LIGHT_THEME = 'seed-2533678612';
 
 test('the full context of a message opens over its button, and the keyboard reaches it', async (t) => {
   const port = await freePort();
@@ -121,50 +122,80 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   const button = `#messages [data-message="${report.id}"] button.message-context`;
   const popoverOpen = () => evaluate(`document.getElementById('context-popover').matches(':popover-open')`);
 
-  await browser.send('Page.navigate', { url: `${url}/?token=${app.identity.token}#team-chat` }, sessionId);
-  await until('the room is listed', () => evaluate(`Boolean(document.querySelector('[data-conversation="work"]'))`));
-  await evaluate(`document.querySelector('#conversation-list [data-conversation="work"]').click()`);
-  await until('the report has its button', () => box(button));
-
-  // The button is in the corner below the text, so it covers none of it.
-  const text = await box(`#messages [data-message="${report.id}"] .message-text`);
-  const main = await box(`#messages [data-message="${report.id}"] .message-main`);
-  const corner = await box(button);
-  assert.ok(
-    corner.top >= text.bottom - 0.5,
-    `the button ${JSON.stringify(corner)} is below the text ${JSON.stringify(text)}`,
-  );
-  // It is inside the message's own box, so inside the highlight of a new or revealed message, in a dark and a light theme.
+  const load = async () => {
+    await browser.send('Page.navigate', { url: `${url}/?token=${app.identity.token}#team-chat` }, sessionId);
+    await until('the room is listed', () => evaluate(`Boolean(document.querySelector('[data-conversation="work"]'))`));
+    await evaluate(`document.querySelector('#conversation-list [data-conversation="work"]').click()`);
+    await until('the report has its button', () => box(button));
+  };
   const inside = (outer, inner) =>
     inner.top >= outer.top &&
     inner.bottom <= outer.bottom + 0.5 &&
     inner.left >= outer.left &&
     inner.right <= outer.right;
-  assert.ok(inside(main, corner), `the button ${JSON.stringify(corner)} is in the message ${JSON.stringify(main)}`);
-  assert.ok(main.right - corner.right < 8, 'the button is at the right edge of the message');
-  assert.ok(main.bottom - corner.bottom < 1, 'the button is at the bottom of the message');
-  // The strip for the button comes out of the gap to the next message: the text of one message ends 26px above the next.
-  const first = await box('#messages [data-message="' + report.id + '"]');
-  const previous = await box(`#messages [data-message="${report.id - 1}"] .message-text`);
-  assert.ok(
-    Math.abs(first.top - previous.bottom - 26) < 0.5,
-    `two messages stay 26px apart: ${JSON.stringify(previous)} then ${JSON.stringify(first)}`,
-  );
-  for (const state of ['new', 'revealed']) {
-    await evaluate(
-      `document.querySelector('#messages [data-message="${report.id}"]').classList.add(${JSON.stringify(state)})`,
+
+  // The button is in the corner of the message, below the text, so it covers none of it, and inside the message's own
+  // box, so inside the highlight of a new or revealed message. The strip that holds it comes out of the gap to the next
+  // message: the text of one message ends as far above the next as before the strip, which is 26px in the default text
+  // size, and a theme scales both. A dark and a light theme draw the same layout.
+  const layout = async (theme) => {
+    await evaluate(`localStorage.setItem('mu-theme', ${JSON.stringify(theme)})`);
+    await browser.send('Page.reload', {}, sessionId);
+    await until('the room is listed', () => evaluate(`Boolean(document.querySelector('[data-conversation="work"]'))`));
+    await evaluate(`document.querySelector('#conversation-list [data-conversation="work"]').click()`);
+    await until('the report has its button', () => box(button));
+    assert.equal(await evaluate(`document.documentElement.dataset.theme`), theme);
+    const text = await box(`#messages [data-message="${report.id}"] .message-text`);
+    const main = await box(`#messages [data-message="${report.id}"] .message-main`);
+    const corner = await box(button);
+    assert.ok(
+      corner.top >= text.bottom - 0.5,
+      `${theme}: the button ${JSON.stringify(corner)} is below the text ${JSON.stringify(text)}`,
     );
-    const lit = await evaluate(`(() => {
-      const main = document.querySelector('#messages [data-message="${report.id}"] .message-main');
-      const style = getComputedStyle(main);
-      return { shadow: style.boxShadow, surface: style.backgroundColor };
+    assert.ok(
+      inside(main, corner),
+      `${theme}: the button ${JSON.stringify(corner)} is in the message ${JSON.stringify(main)}`,
+    );
+    assert.ok(main.right - corner.right < 8, `${theme}: the button is at the right edge of the message`);
+    assert.ok(main.bottom - corner.bottom < 1, `${theme}: the button is at the bottom of the message`);
+    const gap = await evaluate(`(() => {
+      const row = document.querySelector('#messages [data-message="${report.id}"]');
+      const main = row.querySelector('.message-main');
+      return parseFloat(getComputedStyle(main).paddingBottom) + parseFloat(getComputedStyle(row).marginBottom);
     })()`);
-    assert.notEqual(lit.shadow, 'none', `a ${state} message is highlighted`);
-    assert.ok(inside(await box(`#messages [data-message="${report.id}"] .message-main`), await box(button)));
-    await evaluate(
-      `document.querySelector('#messages [data-message="${report.id}"]').classList.remove(${JSON.stringify(state)})`,
+    const first = await box(`#messages [data-message="${report.id}"]`);
+    const previous = await box(`#messages [data-message="${report.id - 1}"] .message-text`);
+    assert.ok(
+      Math.abs(first.top - previous.bottom - gap) < 0.5,
+      `${theme}: two messages stay ${gap}px apart: ${JSON.stringify(previous)} then ${JSON.stringify(first)}`,
     );
-  }
+    return gap;
+  };
+  await load();
+  const original = await layout('original');
+  assert.equal(original, 26, 'the default text size keeps the 26px that separated two messages');
+  const lit = async (theme) => {
+    for (const state of ['new', 'revealed']) {
+      await evaluate(
+        `document.querySelector('#messages [data-message="${report.id}"]').classList.add(${JSON.stringify(state)})`,
+      );
+      const shadow = await evaluate(
+        `getComputedStyle(document.querySelector('#messages [data-message="${report.id}"] .message-main')).boxShadow`,
+      );
+      assert.notEqual(shadow, 'none', `${theme}: a ${state} message is highlighted`);
+      assert.ok(
+        inside(await box(`#messages [data-message="${report.id}"] .message-main`), await box(button)),
+        `${theme}: the button is inside the ${state} message`,
+      );
+      await evaluate(
+        `document.querySelector('#messages [data-message="${report.id}"]').classList.remove(${JSON.stringify(state)})`,
+      );
+    }
+  };
+  await lit('original');
+  await layout(LIGHT_THEME);
+  await lit(LIGHT_THEME);
+  await layout('original');
   await shot('button');
 
   await click(button);
