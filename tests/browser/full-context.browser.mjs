@@ -143,6 +143,13 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   assert.ok(inside(main, corner), `the button ${JSON.stringify(corner)} is in the message ${JSON.stringify(main)}`);
   assert.ok(main.right - corner.right < 8, 'the button is at the right edge of the message');
   assert.ok(main.bottom - corner.bottom < 1, 'the button is at the bottom of the message');
+  // The strip for the button comes out of the gap to the next message: the text of one message ends 26px above the next.
+  const first = await box('#messages [data-message="' + report.id + '"]');
+  const previous = await box(`#messages [data-message="${report.id - 1}"] .message-text`);
+  assert.ok(
+    Math.abs(first.top - previous.bottom - 26) < 0.5,
+    `two messages stay 26px apart: ${JSON.stringify(previous)} then ${JSON.stringify(first)}`,
+  );
   for (const state of ['new', 'revealed']) {
     await evaluate(
       `document.querySelector('#messages [data-message="${report.id}"]').classList.add(${JSON.stringify(state)})`,

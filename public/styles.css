@@ -3080,7 +3080,7 @@ button.task-result {
   display: flex;
   align-items: flex-start;
   gap: var(--space-12px);
-  margin-bottom: var(--space-6px);
+  margin-bottom: var(--space-4px);
 }
 
 .message-avatar {
