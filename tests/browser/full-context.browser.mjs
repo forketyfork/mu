@@ -138,6 +138,8 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   // box, so inside the highlight of a new or revealed message. The strip that holds it comes out of the gap to the next
   // message: the text of one message ends as far above the next as before the strip, which is 26px in the default text
   // size, and a theme scales both. A dark and a light theme draw the same layout.
+  // Both messages of the room: the request and the report.
+  const ids = [report.id - 1, report.id];
   const layout = async (theme) => {
     await evaluate(`localStorage.setItem('mu-theme', ${JSON.stringify(theme)})`);
     await browser.send('Page.reload', {}, sessionId);
@@ -145,19 +147,22 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
     await evaluate(`document.querySelector('#conversation-list [data-conversation="work"]').click()`);
     await until('the report has its button', () => box(button));
     assert.equal(await evaluate(`document.documentElement.dataset.theme`), theme);
-    const text = await box(`#messages [data-message="${report.id}"] .message-text`);
-    const main = await box(`#messages [data-message="${report.id}"] .message-main`);
-    const corner = await box(button);
-    assert.ok(
-      corner.top >= text.bottom - 0.5,
-      `${theme}: the button ${JSON.stringify(corner)} is below the text ${JSON.stringify(text)}`,
-    );
-    assert.ok(
-      inside(main, corner),
-      `${theme}: the button ${JSON.stringify(corner)} is in the message ${JSON.stringify(main)}`,
-    );
-    assert.ok(main.right - corner.right < 8, `${theme}: the button is at the right edge of the message`);
-    assert.ok(main.bottom - corner.bottom < 1, `${theme}: the button is at the bottom of the message`);
+    for (const id of ids) {
+      const text = await box(`#messages [data-message="${id}"] .message-text`);
+      const main = await box(`#messages [data-message="${id}"] .message-main`);
+      const corner = await box(`#messages [data-message="${id}"] button.message-context`);
+      const where = `${theme}, message #${id}`;
+      assert.ok(
+        corner.top >= text.bottom - 0.5,
+        `${where}: the button ${JSON.stringify(corner)} is below the text ${JSON.stringify(text)}`,
+      );
+      assert.ok(
+        inside(main, corner),
+        `${where}: the button ${JSON.stringify(corner)} is in the message ${JSON.stringify(main)}`,
+      );
+      assert.ok(main.right - corner.right < 8, `${where}: the button is at the right edge of the message`);
+      assert.ok(main.bottom - corner.bottom < 1, `${where}: the button is at the bottom of the message`);
+    }
     const gap = await evaluate(`(() => {
       const row = document.querySelector('#messages [data-message="${report.id}"]');
       const main = row.querySelector('.message-main');
@@ -175,21 +180,20 @@ console.log(process.env.MU_EXPLAIN_MESSAGE_ID
   const original = await layout('original');
   assert.equal(original, 26, 'the default text size keeps the 26px that separated two messages');
   const lit = async (theme) => {
-    for (const state of ['new', 'revealed']) {
-      await evaluate(
-        `document.querySelector('#messages [data-message="${report.id}"]').classList.add(${JSON.stringify(state)})`,
-      );
-      const shadow = await evaluate(
-        `getComputedStyle(document.querySelector('#messages [data-message="${report.id}"] .message-main')).boxShadow`,
-      );
-      assert.notEqual(shadow, 'none', `${theme}: a ${state} message is highlighted`);
-      assert.ok(
-        inside(await box(`#messages [data-message="${report.id}"] .message-main`), await box(button)),
-        `${theme}: the button is inside the ${state} message`,
-      );
-      await evaluate(
-        `document.querySelector('#messages [data-message="${report.id}"]').classList.remove(${JSON.stringify(state)})`,
-      );
+    for (const id of ids) {
+      const row = `#messages [data-message="${id}"]`;
+      for (const state of ['new', 'revealed']) {
+        await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.add(${JSON.stringify(state)})`);
+        const shadow = await evaluate(
+          `getComputedStyle(document.querySelector(${JSON.stringify(`${row} .message-main`)})).boxShadow`,
+        );
+        assert.notEqual(shadow, 'none', `${theme}: a ${state} message is highlighted`);
+        assert.ok(
+          inside(await box(`${row} .message-main`), await box(`${row} button.message-context`)),
+          `${theme}: the button is inside the ${state} message #${id}`,
+        );
+        await evaluate(`document.querySelector(${JSON.stringify(row)}).classList.remove(${JSON.stringify(state)})`);
+      }
     }
   };
   await lit('original');
