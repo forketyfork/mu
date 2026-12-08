@@ -40,8 +40,12 @@ test('neighboring tinted messages do not overlap, and the tint moves nothing', a
   await post('/api/agents', { id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
   await post('/api/agents', { id: 'worker', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
   await post('/api/conversations', { kind: 'room', id: 'work', name: 'Nightly import', members: ['lead', 'worker'] });
-  const first = app.store.addMessage('one', 'lead', 'Move the nightly import to the new queue, please.', 'work');
-  const second = app.store.addMessage('two', 'worker', 'Done. Two runs on the new queue were clean.', 'work');
+  // Long enough to wrap in a narrow window, with a word that cannot break, as a path or an address is.
+  const long = (what) =>
+    `${what} the nightly import to the new queue, then compare both runs line by line and tell me if anything differs, ` +
+    `starting at /var/lib/mu/imports/nightly/2026-12-08/queue-migration/report-with-a-very-long-name.json please.`;
+  const first = app.store.addMessage('one', 'lead', long('Move'), 'work');
+  const second = app.store.addMessage('two', 'worker', long('Moved'), 'work');
   const third = app.store.addMessage('three', 'lead', 'Thanks. Remove the old queue next week.', 'work');
 
   const browser = await startBrowser(t);
@@ -100,18 +104,32 @@ test('neighboring tinted messages do not overlap, and the tint moves nothing', a
       `${what}: ${JSON.stringify(above.box)} ends above ${JSON.stringify(below.box)}`,
     );
   };
-  const check = async (theme) => {
+  const sideways = async (what) =>
+    assert.equal(
+      await evaluate(`(() => {
+        const chat = document.getElementById('messages');
+        return chat.scrollWidth > chat.clientWidth || document.documentElement.scrollWidth > innerWidth;
+      })()`),
+      false,
+      `${what}: the chat or the page scrolls sideways`,
+    );
+  const check = async (name, width) => {
+    const theme = `${name} at ${width}px`;
+    await browser.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width, height: 900, deviceScaleFactor: 1, mobile: false },
+      sessionId,
+    );
     for (const message of [first, second, third]) await classes(message, 'remove', ['new', 'revealed']);
     await pointAt('#messages');
     const plain = [];
     for (const message of [first, second, third]) plain.push(await messageTint(evaluate, row(message)));
-    assert.equal(
-      await evaluate(
-        `document.getElementById('messages').scrollWidth <= document.getElementById('messages').clientWidth`,
-      ),
-      true,
-      `${theme}: the highlights make the chat scroll sideways`,
-    );
+    await sideways(`${theme}, no tint`);
+    const lines = await evaluate(`(() => {
+      const text = document.querySelector(${JSON.stringify(`${row(second)} .message-text`)});
+      return text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight);
+    })()`);
+    if (width < 700) assert.ok(lines >= 2, `${theme}: the long message wraps (${lines} lines)`);
 
     // Two neighbors tinted at once, whichever way: new and new, new and revealed, and either of them pointed at.
     const cases = [
@@ -128,6 +146,7 @@ test('neighboring tinted messages do not overlap, and the tint moves nothing', a
       for (const [index, tint] of now.entries())
         assert.notEqual(tint.background, plain[index].background, `${theme}, ${what}: message ${index + 1} is tinted`);
       apart(now[0], now[1], `${theme}, ${what}`);
+      await sideways(`${theme}, ${what}`);
       // Nothing moved: the two rows and the message below them are where they were without the tint.
       for (const [index, tint] of now.entries())
         assert.deepEqual(tint.row, plain[index].row, `${theme}, ${what}: the tint moves message ${index + 1}`);
@@ -148,13 +167,22 @@ test('neighboring tinted messages do not overlap, and the tint moves nothing', a
     for (const message of [first, second, third]) all.push(await messageTint(evaluate, row(message)));
     apart(all[0], all[1], `${theme}, three new messages`);
     apart(all[1], all[2], `${theme}, three new messages`);
+    await sideways(`${theme}, three new messages`);
     await shot(`${theme}-three-new`);
     for (const message of [first, second, third]) await classes(message, 'remove', ['new']);
   };
-  await check('original');
-  await evaluate(`localStorage.setItem('mu-theme', ${JSON.stringify(LIGHT_THEME)})`);
-  await browser.send('Page.reload', {}, sessionId);
-  await load();
-  assert.equal(await evaluate(`document.documentElement.dataset.theme`), LIGHT_THEME);
-  await check('light');
+  // The default and a light theme, and two generated ones, which set other fonts and sizes.
+  const themes = [
+    ['original', 'original'],
+    ['light', LIGHT_THEME],
+    ['seed-3205321552', 'seed-3205321552'],
+    ['seed-7024703569', 'seed-7024703569'],
+  ];
+  for (const [name, id] of themes) {
+    await evaluate(`localStorage.setItem('mu-theme', ${JSON.stringify(id)})`);
+    await browser.send('Page.reload', {}, sessionId);
+    await load();
+    assert.equal(await evaluate(`document.documentElement.dataset.theme`), id);
+    for (const width of [1400, 520]) await check(name, width);
+  }
 });
