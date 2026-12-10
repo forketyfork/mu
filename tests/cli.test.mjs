@@ -134,6 +134,23 @@ test('say offers choices separated by |, and fails when the service drops them',
   );
 });
 
+test('say refuses a text that ends with a Choices line, which only a final reply turns into buttons', async (t) => {
+  const { calls, env } = await fixture(t, { id: 7, choices: ['Yes', 'No'] });
+  const question = 'Should I close issue 8?\nChoices: Close it | Leave it open';
+  await assert.rejects(main(['say', question], env), /ends with a "Choices:" line.*--choices "A\|B"/);
+  await assert.rejects(main(['say', '--choices', 'Yes|No', `${question}\n`], env), /ends with a "Choices:" line/);
+  const file = join(await shortTempDir(t, 'cli-choices'), 'report.md');
+  await writeFile(file, `Merge it?\r\nChoices: Yes | No\r\n`);
+  await assert.rejects(main(['say', '--file', file], env), /ends with a "Choices:" line/);
+  assert.equal(calls.length, 0);
+
+  // The line counts only as the last line, from the first column, outside a code block that is still open.
+  await main(['say', 'Choices: Yes | No\nis how a final reply asks.'], env);
+  await main(['say', 'Write it as\n  Choices: Yes | No'], env);
+  await main(['say', 'Write it as\n```\nChoices: Yes | No'], env);
+  assert.equal(calls.length, 3);
+});
+
 test('self-registration works when the shell already contains the new identity', async (t) => {
   const { calls, env } = await fixture(t);
   await main(

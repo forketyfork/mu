@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { initializeHome, resolveDataDir, resolveHome } from './home.mjs';
 import { documentSource, parseBlocks, sectionSource } from './visual-format.mjs';
 import { MAX_HTML_BYTES, plainMessageText } from './attachments.mjs';
+import { endsWithChoicesLine } from './choices.mjs';
 import { IMAGE_TYPES, MAX_IMAGES, checkImage, sizeLabel } from './images.mjs';
 
 const help = `Mu — local agent team
@@ -558,6 +559,10 @@ export async function main(
       if (values.title !== undefined && values.html === undefined)
         throw new Error('--title names an --html attachment.');
       const text = values.file ? await readFile(values.file, 'utf8') : positionals.join(' ');
+      if (endsWithChoicesLine(text))
+        throw new Error(
+          'The text ends with a "Choices:" line, which say posts as plain text: only a final reply turns that line into buttons. Remove the line, end the text with the question, and pass the answers with --choices "A|B".',
+        );
       const from = values.from ?? env.MU_AGENT_ID ?? 'user';
       const conversationId = selectedConversation ?? env.MU_CONVERSATION_ID ?? 'common';
       const attachment = values.html === undefined ? undefined : await htmlAttachment(values.html, values.title);
