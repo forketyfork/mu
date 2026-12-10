@@ -57,19 +57,6 @@ function endsInFence(lines) {
 }
 
 /**
- * Whether the text ends with the line that a final reply turns into buttons. A posted message keeps that line as
- * plain text, so the user sees the words "Choices: …" and no buttons.
- * @param {string} text
- */
-export function endsWithChoicesLine(text) {
-  const lines = text
-    .trimEnd()
-    .split('\n')
-    .map((line) => line.replace(/\r$/, ''));
-  return CHOICES_LINE.test(lines.at(-1) ?? '') && !endsInFence(lines);
-}
-
-/**
  * Splits the choices off the final reply of an agent. The reply offers choices when its last line, from the first
  * column, is `Choices: Yes | No` and reads as the choices of `say --choices`, and when the line above it ends
  * with a question mark. Any other reply is text, as written: a line in a code block, a quote, a list item or a
@@ -90,6 +77,15 @@ export function splitChoices(text) {
     if (error.status !== 400) throw error;
     return { text };
   }
+}
+
+/**
+ * Whether the text ends with a line that a final reply would turn into buttons. A posted message keeps that line as
+ * plain text, so the user sees the words "Choices: …" and no buttons.
+ * @param {string} text
+ */
+export function endsWithChoicesLine(text) {
+  return splitChoices(text.trim()).choices !== undefined;
 }
 
 /**

@@ -144,11 +144,22 @@ test('say refuses a text that ends with a Choices line, which only a final reply
   await assert.rejects(main(['say', '--file', file], env), /ends with a "Choices:" line/);
   assert.equal(calls.length, 0);
 
-  // The line counts only as the last line, from the first column, outside a code block that is still open.
-  await main(['say', 'Choices: Yes | No\nis how a final reply asks.'], env);
-  await main(['say', 'Write it as\n  Choices: Yes | No'], env);
-  await main(['say', 'Write it as\n```\nChoices: Yes | No'], env);
-  assert.equal(calls.length, 3);
+  // Only a line that a final reply would turn into buttons counts: the last line, from the first column, outside an
+  // open code block, below a question, with a list that say --choices accepts.
+  const plain = [
+    'Choices: Yes | No\nis how a final reply asks.',
+    'Write it as\n  Choices: Yes | No',
+    'Write it as\n```\nChoices: Yes | No',
+    'Write the final line as:\nChoices: Yes | No',
+    'Ok?\nChoices: Yes',
+    'Ok?\nChoices: Yes | yes',
+    'NO_REPLY\nChoices: Yes | No',
+  ];
+  for (const text of plain) await main(['say', text], env);
+  assert.deepEqual(
+    calls.map((call) => call.body.text),
+    plain,
+  );
 });
 
 test('self-registration works when the shell already contains the new identity', async (t) => {
