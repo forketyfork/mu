@@ -323,8 +323,21 @@ export async function send(url, path, { method = 'GET', body, signal, token, bin
   } catch {
     throw new Error(`Mu returned non-JSON data (HTTP ${status}).`);
   }
-  if (status < 200 || status >= 300) throw new Error(data.error ?? `Mu returned HTTP ${status}.`);
+  if (status < 200 || status >= 300)
+    throw Object.assign(new Error(data.error ?? `Mu returned HTTP ${status}.`), { status });
   return data;
+}
+
+// A CLI newer than the running service sends a digest request that the service does not know.
+async function digestRequest(request, url, options) {
+  try {
+    return await request(url, '/api/digest', options);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    throw new Error(`${error.message}: the running Mu service has no digest yet, so Mu must restart first.`, {
+      cause: error,
+    });
+  }
 }
 
 // The page is read as bytes, so that a file too large or not UTF-8 is refused with its name before it is sent.
@@ -572,7 +585,7 @@ export async function main(
       const from = values.from ?? env.MU_AGENT_ID ?? 'user';
       if (values.digest) {
         for (const [flag, value] of [
-          ['--conversation', selectedConversation],
+          [values.room === undefined ? '--conversation' : '--room', selectedConversation],
           ['--choices', values.choices],
           ['--image', values.image],
           ['--html', values.html],
@@ -581,7 +594,7 @@ export async function main(
             throw new Error(
               `say --digest takes no ${flag}: it holds a routine result for your direct chat with the user. Send a question, a decision, a failure or an attachment with say alone.`,
             );
-        return request(url, '/api/digest', { method: 'POST', body: { from, text: required(text, 'message text') } });
+        return digestRequest(request, url, { method: 'POST', body: { from, text: required(text, 'message text') } });
       }
       const conversationId = selectedConversation ?? env.MU_CONVERSATION_ID ?? 'common';
       const attachment = values.html === undefined ? undefined : await htmlAttachment(values.html, values.title);
@@ -746,7 +759,7 @@ export async function main(
     case 'reminder:list':
       return request(url, '/api/reminders');
     case 'digest:list':
-      return request(url, '/api/digest');
+      return digestRequest(request, url);
     case 'reminder:update': {
       const body = { from: values.from ?? env.MU_AGENT_ID ?? 'user' };
       if (values.at !== undefined) body.at = values.at;

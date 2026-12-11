@@ -6,6 +6,7 @@ import { Runner } from '../src/runner.mjs';
 import { readTurn } from '../src/adapters.mjs';
 import { CodexRollouts } from '../src/codex-rollout.mjs';
 import { Store } from '../src/store.mjs';
+import { createDigest } from '../src/digest.mjs';
 import { ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
@@ -232,6 +233,62 @@ test('lead direct chat carries shortened messages from other sessions and does n
   await turn(runner, store, 'direct-trigger-three', 'Continue again');
   assert.doesNotMatch(prompts[2], /Room session report/);
   assert.doesNotMatch(prompts[2], /Direct response 2/);
+});
+
+// A digest is a message from Mu, so the direct-chat session learns its results from the digest itself; the user's
+// message that posts a digest early starts the session's turn before the digest is posted.
+test('lead direct chat carries the results held for the digest once, whether or not they are posted yet', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  store.createConversation({ id: 'soc2', kind: 'room', name: 'SOC2 export', members: ['lead'] });
+  let room = 'soc2';
+  const digest = createDigest({
+    store,
+    chat: {
+      state: { connected: true },
+      on() {},
+      off() {},
+      send: async (from, text, conversationId, meta) =>
+        store.addMessage(meta.transportId, from, text, conversationId, meta),
+    },
+    turnConversation: () => room,
+    log: () => {},
+  });
+  const { runner } = await runnerFor(t, store, { heldForDigest: digest.heldAfter });
+  await digest.start();
+  t.after(() => digest.stop());
+  const prompts = [];
+  runner.execute = async (command, _agent, _message, prompt) => {
+    prompts.push(prompt);
+    return leadOutput(command.format, 'NO_REPLY');
+  };
+  const section = /Routine results that your other sessions held for the digest[^\n]*\n((?:- .*\n)*)/;
+
+  digest.add({ text: 'PR 54 is ready for your merge.' }, 'lead');
+  digest.add({ text: `Long result ${'x'.repeat(1500)}` }, 'lead');
+  await turn(runner, store, 'answer-to-digest', 'Merged 54, go on');
+  const first = prompts[0].match(section)?.[1] ?? '';
+  assert.match(first, /^- SOC2 export \(soc2\), (not posted yet|posted in #\d+): PR 54 is ready for your merge\.$/m);
+  assert.match(first, new RegExp(`Long result ${'x'.repeat(900)}`));
+  assert.doesNotMatch(first, /x{1000}/);
+
+  await digest.settled();
+  await turn(runner, store, 'next-direct-message', 'Anything else?');
+  assert.doesNotMatch(prompts[1], section, 'a result is carried once');
+
+  room = 'dm-lead';
+  digest.add({ text: 'The nightly build is green.' }, 'lead');
+  await digest.deliverDue();
+  store.addMessage('another-message', 'user', 'And now?', 'dm-lead');
+  await digest.settled();
+  const posted = store.messages(1, 'dm-lead').at(-1);
+  assert.match(posted.text, /^Digest: /);
+  runner.kick();
+  await until(() => prompts.length === 3 && !runner.active.size && store.agent('lead').status === 'idle');
+  assert.equal(
+    prompts[2].match(section)?.[1],
+    `- This chat (dm-lead), posted in #${posted.id}: The nightly build is green.\n`,
+  );
 });
 
 test('lead direct chat counts its own reply when limiting messages from other sessions', async (t) => {

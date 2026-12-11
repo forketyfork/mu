@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, loadConfig, ROOT } from '../src/server.mjs';
@@ -322,12 +325,72 @@ test('only the lead holds results, without mentions, in its direct chat with the
   assert.equal((await lead('POST', '/api/digest', { text: ' ' })).status, 400);
   assert.equal((await lead('POST', '/api/digest', { text: 'x'.repeat(4001) })).status, 400);
   assert.equal((await lead('POST', '/api/digest', { text: 'Done.', conversationId: 'soc2' })).status, 400);
-  const mention = await lead('POST', '/api/digest', { text: '@worker is done.' });
-  assert.equal(mention.status, 400);
-  assert.match(mention.body.error, /cannot mention/);
-  assert.equal((await lead('POST', '/api/digest', { text: '`@worker` is done.' })).status, 201);
+  for (const text of ['@worker is done.', '`@worker` is done.', '```\n@lead\n```'])
+    assert.match(
+      (await lead('POST', '/api/digest', { text })).body.error,
+      /cannot hold an @name, not even in code/,
+      text,
+    );
+  for (const text of ['The flag is ` on.', '```\nnpm test', '~~~ open'])
+    assert.match(
+      (await lead('POST', '/api/digest', { text })).body.error,
+      /must close every code span and fence/,
+      text,
+    );
+  for (const text of ['Mail jane@example.com.', 'Bumped `@types/node`.', 'Ran ``a ` b``.', '```\nnpm test\n```'])
+    assert.equal((await lead('POST', '/api/digest', { text })).status, 201, text);
   assert.deepEqual((await worker('GET', '/api/digest')).body, [], 'a worker does not read the direct chat');
-  assert.equal(app.digestWindow.list().length, 1);
+  assert.equal(app.digestWindow.list().length, 4);
+});
+
+// Items are checked one by one but posted together, under room names that are free text; the posted digest must
+// still wake nobody.
+test('a digest mentions no one, whatever its items and room names are', async (t) => {
+  const { app, lead, user, clock } = await team(t);
+  const room = await user('POST', '/api/conversations', {
+    kind: 'room',
+    id: 'ask',
+    name: 'Ask @lead later\nor @worker',
+    from: 'lead',
+    members: [],
+  });
+  assert.equal(room.status, 201, JSON.stringify(room.body));
+  assert.equal((await hold(app, lead, 'soc2', 'The flag is ` on.')).status, 400);
+  assert.equal((await hold(app, lead, 'soc2', '`@lead` can merge it.')).status, 400);
+  assert.equal((await hold(app, lead, 'ask', 'The flag is `on`.')).status, 201);
+  assert.equal((await hold(app, lead, 'ask', '`npm test` passed; the lead can merge.')).status, 201);
+  await clock.advance(40 * MINUTE, app.digestWindow);
+  const [message] = digests(app);
+  assert.deepEqual(message.mentions, []);
+  assert.deepEqual(app.store.inbox('lead'), []);
+  assert.deepEqual(app.store.inbox('worker'), []);
+  assert.match(message.text, /^\*\*Ask @\u2060lead later or @\u2060worker\*\* · `ask`$/m);
+});
+
+test('a batch ID that a message already has fails the pass instead of counting the batch as delivered', async (t) => {
+  const { app, lead, user, clock } = await team(t);
+  await hold(app, lead, 'soc2', 'PR 54 is ready for your merge.');
+  const taken = '00000000-0000-4000-8000-000000000000';
+  app.store.addMessage(transportIdOf(taken), 'system', 'An older digest.', 'dm-lead');
+  const original = crypto.randomUUID;
+  let calls = 0;
+  t.mock.method(crypto, 'randomUUID', () => (calls++ ? original() : taken));
+  syncBuiltinESMExports();
+  t.after(() => {
+    crypto.randomUUID = original;
+    syncBuiltinESMExports();
+  });
+  const logged = t.mock.method(console, 'error', () => {});
+  await clock.advance(40 * MINUTE, app.digestWindow);
+  assert.equal(calls, 1);
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /Digest batch ID 0{8}-.* is already in use/);
+  assert.equal((await user('GET', '/api/digest')).body.length, 1, 'the item stays held');
+  assert.equal(digests(app).length, 1, 'only the older digest is there');
+  await clock.advance(RECHECK_MS, app.digestWindow);
+  const posted = digests(app).filter((message) => message.text.startsWith('Digest:'));
+  assert.equal(posted.length, 1, 'the next pass posts it under a new batch ID');
+  assert.match(posted[0].text, /PR 54/);
+  assert.deepEqual((await user('GET', '/api/digest')).body, []);
 });
 
 test('the window is configurable, divides the day, and starts at UTC midnight', async (t) => {
@@ -373,7 +436,26 @@ test('say --digest holds the text for the direct chat and refuses what must not 
     ['--image', 'shot.png'],
   ])
     await assert.rejects(main(['say', '--digest', ...extra, 'Merge it?'], env), /say --digest takes no/);
+  await assert.rejects(main(['say', '--digest', '--room', 'soc2', 'Done.'], env), /say --digest takes no --room:/);
   assert.deepEqual(digests(app), []);
+
+  // A service that runs code from before the digest answers its route with 404.
+  const old = createServer((_request, response) => {
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'Not found' }));
+  });
+  const port = await freePort();
+  await new Promise((resolve) => old.listen(port, '127.0.0.1', () => resolve(undefined)));
+  t.after(() => old.close());
+  const stale = { ...env, MU_URL: `http://127.0.0.1:${port}` };
+  for (const command of [
+    ['say', '--digest', 'Done.'],
+    ['digest', 'list'],
+  ])
+    await assert.rejects(
+      main(command, stale),
+      /Not found: the running Mu service has no digest yet, so Mu must restart/,
+    );
 });
 
 const heldItem = (id, roomId, text, dueAt = '2026-12-11T14:00:00.000Z') => ({

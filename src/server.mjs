@@ -234,6 +234,7 @@ export async function createApp({
       return { tasks: tasks.list(), waiting: waiting.list() };
     },
     serviceCode: async () => codeState(loadedCode, await codeSnapshot(root, { configFile })),
+    heldForDigest: (conversationId, after, limit) => digestWindow.heldAfter(conversationId, after, limit),
   });
   const tasks = createTasks({ store, chat, runner });
   leadPromptState.tasks = tasks;

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MAX_MESSAGE_BYTES } from './chat.mjs';
 import { httpError as bad } from './http-error.mjs';
 import { RECHECK_MS, systemClock } from './reminders.mjs';
-import { mentions } from './store.mjs';
+import { MENTION } from './store.mjs';
 
 export const DEFAULT_EVERY_MINUTES = 60;
 const MAX_TEXT = 4000;
@@ -29,7 +29,16 @@ export const windowEnd = (ms, everyMinutes) => {
   return (Math.floor(ms / size) + 1) * size;
 };
 
+// An item is held until the message of its batch exists.
+const HELD =
+  "(json_extract(d.data,'$.batch') IS NULL OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.transport_id='digest:' || json_extract(d.data,'$.batch')))";
+
 const bullet = (text) => `- ${text.replace(/\n/g, '\n  ')}`;
+// A digest joins texts that were checked one by one, and a code span can pair across them, so no part of it may hold
+// what reads as a mention even inside code. A room's name is free text: a word joiner after its @ keeps it as written.
+const heading = (name) => name.replace(/\s+/g, ' ').replace(/@(?=[a-z])/gi, '@\u2060');
+const CLOSED_CODE = /(```|~~~)[\s\S]*?\1|(`+)[\s\S]*?\2/g;
+const hasUnclosedCode = (text) => /`|~~~/.test(text.replace(CLOSED_CODE, ''));
 
 /**
  * The message of one batch: its items grouped by the room they came from, the rooms in the order of their first item.
@@ -42,7 +51,7 @@ export function digestText(items, roomName) {
   const count = items.length === 1 ? '1 routine update' : `${items.length} routine updates`;
   const sections = [...rooms].map(
     ([roomId, held]) =>
-      `**${roomName(roomId)}**${roomId === held[0].conversationId ? '' : ` · \`${roomId}\``}\n${held.map((item) => bullet(item.text)).join('\n')}`,
+      `**${heading(roomName(roomId))}**${roomId === held[0].conversationId ? '' : ` · \`${roomId}\``}\n${held.map((item) => bullet(item.text)).join('\n')}`,
   );
   return `Digest: ${count} from the lead.\n\n${sections.join('\n\n')}`;
 }
@@ -66,12 +75,7 @@ export function createDigest({
   const read = (row) => /** @type {DigestItem} */ (JSON.parse(/** @type {string} */ (row.data)));
   /** @returns {DigestItem[]} */
   const pending = () =>
-    store.db
-      .prepare(
-        "SELECT d.data FROM digest_items d WHERE json_extract(d.data,'$.batch') IS NULL OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.transport_id='digest:' || json_extract(d.data,'$.batch')) ORDER BY d.rowid",
-      )
-      .all()
-      .map(read);
+    store.db.prepare(`SELECT d.data FROM digest_items d WHERE ${HELD} ORDER BY d.rowid`).all().map(read);
   // The batch is the delivery's bookkeeping; a reader sees the item as it was held.
   /** @param {DigestItem} item */
   const show = (item) => {
@@ -79,7 +83,10 @@ export function createDigest({
     return /** @type {DigestItem} */ (held);
   };
   const list = () => pending().map(show);
-  const find = (id) => list().find((item) => item.id === id) ?? null;
+  const find = (id) => {
+    const row = store.db.prepare(`SELECT d.data FROM digest_items d WHERE d.id=? AND ${HELD}`).get(id);
+    return row ? show(read(row)) : null;
+  };
   const roomName = (id) => {
     const conversation = store.conversation(id);
     if (conversation?.kind === 'direct') return 'This chat';
@@ -91,10 +98,11 @@ export function createDigest({
     pass = Promise.resolve();
   // Conversations whose items go out in the next pass, before their window ends: the user wrote there.
   const early = new Set();
-  // Batches that the last pass could not post, and whether it found the chat disconnected. What is due then waits
-  // RECHECK_MS, or for the chat to connect, instead of being tried again at once.
+  // Batches that the last pass could not post, whether it found the chat disconnected, and whether it failed as a
+  // whole. What is due then waits RECHECK_MS, or for the chat to connect, instead of being tried again at once.
   let failed = new Set(),
-    offline = false;
+    offline = false,
+    broken = false;
   const arm = () => {
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
@@ -104,7 +112,7 @@ export function createDigest({
     const delays = pending().map((item) => {
       const wait = item.batch ? 0 : Date.parse(item.dueAt) - now;
       if (wait > 0) return Math.min(wait, RECHECK_MS);
-      return offline || (item.batch && failed.has(item.batch)) ? RECHECK_MS : 0;
+      return offline || broken || (item.batch && failed.has(item.batch)) ? RECHECK_MS : 0;
     });
     if (!delays.length) return;
     timer = clock.setTimeout(
@@ -134,10 +142,13 @@ export function createDigest({
       }
     }
     const update = store.db.prepare('UPDATE digest_items SET data=? WHERE id=?');
+    const used = store.db.prepare('SELECT 1 FROM messages WHERE transport_id=?');
     store.db.exec('BEGIN');
     try {
       for (const batch of batches) {
-        const id = randomUUID().slice(0, 8);
+        const id = randomUUID();
+        // Any message with this transport ID would count the batch as delivered, so a reused ID must fail.
+        if (used.get(transportIdOf(id))) throw new Error(`Digest batch ID ${id} is already in use`);
         for (const item of batch) update.run(JSON.stringify({ ...item, batch: id }), item.id);
       }
       store.db.exec('COMMIT');
@@ -177,16 +188,24 @@ export function createDigest({
     }
     failed = failures;
   };
-  // Passes run one after another, so a batch is never posted by two at once.
+  // Passes run one after another, so a batch is never posted by two at once. A pass that fails still sets the timer
+  // for what it left held.
   const deliverDue = () => {
     pass = pass
       .then(async () => {
         await runPass();
-        arm();
+        broken = false;
       })
-      .catch((error) => log(`Digest delivery failed: ${error.stack || error.message}`));
+      .catch(failedPass)
+      .then(arm)
+      .catch(failedPass);
     return pass;
   };
+
+  function failedPass(error) {
+    broken = true;
+    log(`Digest delivery failed: ${error.stack || error.message}`);
+  }
 
   const add = (input, from) => {
     if (store.agent(from)?.role !== 'lead') throw bad('Only the team lead holds results for the digest', 403);
@@ -195,9 +214,13 @@ export function createDigest({
       throw bad(`text must contain 1–${MAX_TEXT} characters`);
     const text = input.text.trim();
     if (IRC_CONTROL.test(text)) throw bad('text cannot contain IRC control delimiters');
-    if (mentions(text).length)
+    if (text.match(MENTION))
       throw bad(
-        'A digest item cannot mention anyone: it goes to your direct chat with the user. Send what needs someone to act with say.',
+        'A digest item cannot hold an @name, not even in code: it goes to your direct chat with the user, joined with other items. Send what needs someone to act with say.',
+      );
+    if (hasUnclosedCode(text))
+      throw bad(
+        'A digest item must close every code span and fence it opens: the digest joins it with other items into one message.',
       );
     const conversation = store.conversation(`dm-${from}`);
     if (!conversation?.members.includes('user')) throw bad(`@${from} has no direct chat with the user`, 409);
@@ -216,6 +239,30 @@ export function createDigest({
     store.changed(['digest', item.id]);
     arm();
     return show(item);
+  };
+
+  // The items of a conversation after `after`, a position that this returns as `cursor`: the newest `limit`, oldest
+  // first, each with the ID of the message that posted it, or null while it is held. The lead's direct-chat session
+  // reads them, since the digest that carries them is a message from Mu, not from one of the lead's sessions.
+  /** @param {string} conversationId @param {number} after @param {number} limit */
+  const heldAfter = (conversationId, after, limit) => {
+    const rows = store.db
+      .prepare(
+        "SELECT d.rowid AS seq, d.data, m.id AS messageId FROM digest_items d LEFT JOIN messages m ON m.transport_id='digest:' || json_extract(d.data,'$.batch') WHERE json_extract(d.data,'$.conversationId')=? AND d.rowid>? ORDER BY d.rowid DESC LIMIT ?",
+      )
+      .all(conversationId, after, limit + 1);
+    return {
+      items: rows
+        .slice(0, limit)
+        .reverse()
+        .map((row) => {
+          const item = show(read(row));
+          const postedIn = row.messageId === null ? null : Number(row.messageId);
+          return { ...item, roomName: roomName(item.roomId), postedIn };
+        }),
+      omitted: rows.length > limit,
+      cursor: rows.length ? Number(rows[0].seq) : after,
+    };
   };
 
   const visibleTo = (caller) =>
@@ -250,6 +297,7 @@ export function createDigest({
     list,
     find,
     add,
+    heldAfter,
     handle,
     deliverDue,
     everyMinutes,
