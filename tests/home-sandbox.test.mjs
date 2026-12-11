@@ -17,6 +17,7 @@ import { codexInstalled, mockModel, mockProvider } from './codex-mock.mjs';
 import { testIdentity, userHeaders } from './identity-fixture.mjs';
 import { freePort, seatbeltSkip, shortTempDir } from './isolation.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
+import { until } from './wait.mjs';
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
 const execFileAsync = promisify(execFile);
@@ -775,11 +776,7 @@ async function noticeSetup(t, options = {}) {
   const turn = async (agent = 'worker') => {
     store.addMessage(randomUUID(), 'user', 'Report', `dm-${agent}`);
     runner.kick();
-    const end = Date.now() + 5000;
-    while (runner.active.size || store.inbox(agent).length) {
-      if (Date.now() > end) throw new Error('The turn did not finish');
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until(() => !runner.active.size && !store.inbox(agent).length);
     assert.equal(store.agent(agent).status, 'idle', store.agent(agent).lastError);
   };
   const notices = () => store.messages(300, 'common').filter((message) => message.from === 'system');

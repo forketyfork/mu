@@ -10,6 +10,7 @@ import { ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const lines = (events) => events.map((event) => JSON.stringify(event)).join('\n') + '\n';
 const claudeTurn = ({ session = 'claude-session', context = 40000, failed = false } = {}) =>
@@ -40,14 +41,6 @@ const claudeTurn = ({ session = 'claude-session', context = 40000, failed = fals
     },
   ]);
 const SKILL_MARKER = '# Worker';
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 // Each test uses its own copy of the skills so that it can change the worker skill.
 async function setup(t, adapter = 'claude') {

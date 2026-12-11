@@ -11,6 +11,7 @@ import { applyChanges, conversationActivity } from '../public/model.js';
 import { freePort, listenLocal, shortTempDir, temporaryMuHome } from './isolation.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
+import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
   constructor(options) {
@@ -96,32 +97,14 @@ function open(t, app, url, lastEventId) {
     },
     close: () => request.destroy(),
     // Resolves with the first event that matches.
-    find(predicate) {
-      return new Promise((resolve, reject) => {
-        const check = () => events.find(predicate);
-        const timer = setInterval(() => {
-          if (!check()) return;
-          clearInterval(timer);
-          clearTimeout(limit);
-          resolve(check());
-        }, 10);
-        const limit = setTimeout(() => {
-          clearInterval(timer);
-          reject(new Error(`Timed out after ${events.length} events`));
-        }, 10000);
-      });
+    async find(predicate) {
+      await until(() => events.find(predicate));
+      return events.find(predicate);
     },
     // Resolves with the first `count` events once that many arrived.
     until(count) {
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`Timed out at ${events.length} of ${count} events`)), 5000);
-        waiters.push({
-          count,
-          resolve: (value) => {
-            clearTimeout(timer);
-            resolve(value);
-          },
-        });
+      return new Promise((resolve) => {
+        waiters.push({ count, resolve });
         settle();
       });
     },
@@ -129,14 +112,6 @@ function open(t, app, url, lastEventId) {
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 test('a dashboard starts with a snapshot that holds no message history, only where each conversation ends', async (t) => {
   const { app, url } = await start(t);

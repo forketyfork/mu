@@ -10,19 +10,12 @@ import { ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { shortTempDir, FAKE_PRIVATE_PATHS, temporaryMuHome, macOSOnly } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const STREAM_AGENT = join(ROOT, 'tests/stream-agent.mjs');
 // 80 tool results of 64 KiB make 5 MiB of output, more than the whole-output limit the runner once applied.
 const toolOutput = 'x'.repeat(64 * 1024);
 const TOOL_EVENTS = 80;
-
-async function until(check, timeout = 20000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 // Runs one real turn whose CLI process is the stream agent, so the runner reads its stdout as it would the adapter's.
 async function streamTurn(t, adapter, spec, agent = {}) {

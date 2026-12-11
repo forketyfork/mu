@@ -12,6 +12,7 @@ import { ROOT, loadConfig } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const lines = (events) => events.map((event) => JSON.stringify(event)).join('\n') + '\n';
 const claudeTurn = ({ session = 'claude-session', context = 40000 } = {}) =>
@@ -41,14 +42,6 @@ const claudeTurn = ({ session = 'claude-session', context = 40000 } = {}) =>
       modelUsage: { 'claude-opus-5-5': { contextWindow: 1000000 } },
     },
   ]);
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 const INDEX = '# Lead memory\n\n- [Local proxy](local-proxy.md) — pi workers depend on it\n';
 const indexPath = (home) => join(home, 'memory/lead/MEMORY.md');

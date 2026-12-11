@@ -12,16 +12,9 @@ import { createApp, ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity, userHeaders } from './identity-fixture.mjs';
 import { freePort, shortTempDir, listenLocal, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const valueAfter = (args, flag) => args[args.lastIndexOf(flag) + 1];
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 test('configure sends the model, its removal and a request for a new session', async (t) => {
   const calls = [];

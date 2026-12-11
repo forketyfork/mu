@@ -10,14 +10,7 @@ import { createDigest } from '../src/digest.mjs';
 import { ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+import { until } from './wait.mjs';
 
 async function runnerFor(t, store, options = {}) {
   const sent = [];

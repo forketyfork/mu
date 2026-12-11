@@ -10,6 +10,7 @@ import { Store } from '../src/store.mjs';
 import { ROOT } from '../src/server.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { FAKE_PRIVATE_PATHS, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const astraPrices = {
   'gpt-6-astra': {
@@ -74,14 +75,6 @@ const codexTurn = (inputTokens, outputTokens) =>
       },
     },
   ]);
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 async function setup(
   t,
@@ -552,9 +545,8 @@ test('an explanation past its deadline still counts what its CLI reported it spe
   store.requestContext(message.id, 'worker');
   t.mock.timers.enable({ apis: ['setTimeout'] });
   runner.kick();
-  const end = Date.now() + 10_000;
+  // The mocked setTimeout is the runner's, so this wait turns the event loop with setImmediate instead.
   while (store.agent('worker').usage?.['dm-worker']?.contextTokens !== 36600) {
-    if (Date.now() > end) throw new Error('The runner did not read what the CLI reported');
     await new Promise((resolve) => setImmediate(resolve));
   }
   t.mock.timers.tick(500);

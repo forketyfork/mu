@@ -9,14 +9,7 @@ import { readTurn } from '../src/adapters.mjs';
 import { ROOT } from '../src/server.mjs';
 import { lexer } from 'marked';
 import { testIdentity } from './identity-fixture.mjs';
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+import { until } from './wait.mjs';
 
 async function fixture(t, output) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });

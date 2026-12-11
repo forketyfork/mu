@@ -18,6 +18,7 @@ import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, seatbeltSkip, shortTempDir, temporaryMuHome, FAKE_MU_HOME } from './isolation.mjs';
 import { fixture as dashboard } from './ui-fixture.mjs';
+import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
   constructor(options) {
@@ -506,9 +507,7 @@ test("a sandboxed worker cannot take a running agent's turn credential", { skip:
   const { app, dataDir, call, as } = await team(t, port, { custom: { slow } });
   app.store.updateAgent('lead', { adapter: 'slow' });
   await app.chat.send('user', 'Start a turn', 'dm-lead');
-  const started = Date.now();
-  while (!app.runner.active.get('lead')?.child?.pid && Date.now() - started < 5000)
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  await until(() => app.runner.active.get('lead')?.child?.pid);
   try {
     const steal = join(ROOT, 'tests/steal-credential.py');
     const probe = (command) =>
@@ -593,14 +592,9 @@ test('a turn environment holds no credential, eval key, prompt or Claude messagi
       else process.env[name] = saved[name];
   });
   await app.chat.send('user', 'Report', 'dm-peer');
-  const started = Date.now();
-  let reply;
-  while (
-    !(reply = app.store.messages(300, 'dm-peer').find((message) => message.from === 'peer')) &&
-    Date.now() - started < 5000
-  )
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  const env = JSON.parse(reply.text);
+  const replyOf = () => app.store.messages(300, 'dm-peer').find((message) => message.from === 'peer');
+  await until(replyOf);
+  const env = JSON.parse(replyOf().text);
   assert.equal(env.CLAUDE_CODE_HARBOR_KITE, '0');
   for (const name of [
     'CLAUDE_CODE_MESSAGING_SOCKET',

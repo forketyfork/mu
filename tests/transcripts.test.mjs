@@ -31,6 +31,7 @@ import {
 } from '../src/transcripts.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
+import { cheapestCpuMillis, cpuMillisOf } from './cpu.mjs';
 
 const fixture = (name) => readFile(new URL(`./fixtures/transcripts/${name}`, import.meta.url), 'utf8');
 const kinds = (turn) => turn.entries.map((entry) => entry.kind);
@@ -431,22 +432,7 @@ test('every masking pattern has a sample secret, and masks it', () => {
     assert.match(maskSecrets(`x ${sample} y`).text, new RegExp(`\\[masked: ${label}\\]`), label);
 });
 
-// CPU time of `work`, which a busy machine does not inflate the way it inflates wall-clock time.
-const cpuMillisOf = (work) => {
-  const before = process.cpuUsage();
-  work();
-  const used = process.cpuUsage(before);
-  return (used.user + used.system) / 1000;
-};
 const cpuMillis = (pattern, text) => cpuMillisOf(() => text.replace(new RegExp(pattern.source, pattern.flags), ''));
-// What a measurement costs at best. A pause that the process did not cause (a garbage collection, a descheduled CI
-// vCPU) only adds to a sample, so one sample under `limit` shows that the work fits it, while a super-linear pattern
-// costs far more than `limit` in every sample. The samples stop at the first one that fits.
-const cheapestCpuMillis = (measure, limit, samples = 3) => {
-  let cheapest = Infinity;
-  for (let sample = 0; sample < samples && cheapest > limit; sample++) cheapest = Math.min(cheapest, measure());
-  return cheapest;
-};
 const GROWTH_STEP = 4;
 const LINEAR_TOLERANCE = 2; // linear growth costs GROWTH_STEP times as much, quadratic growth GROWTH_STEP squared
 const NOISE_FLOOR_MS = 5;
@@ -665,25 +651,21 @@ test('long keys are cut within the display limit, at the top and nested', async 
   }
 });
 
-test(
-  'links that loop or leave a pi or Codex sessions directory neither hang the service nor widen the search',
-  { timeout: 15_000 },
-  async (t) => {
-    const { dataDir, codexHome, get } = await workspace(t);
-    const sessions = join(dataDir, 'pi/cheap/sessions');
-    await symlink('.', join(sessions, 'loop'));
-    await symlink('..', join(sessions, 'up'));
-    await symlink('/', join(sessions, '--project--/root'));
-    await symlink('..', join(codexHome, 'sessions/2026/up'));
-    for (const path of [
-      '/api/agents/cheap/transcript?conversation=common',
-      '/api/agents/coder/transcript?conversation=common',
-    ]) {
-      const page = await get(path);
-      assert.equal(page.status, 200, JSON.stringify(page.body));
-    }
-  },
-);
+test('links that loop or leave a pi or Codex sessions directory neither hang the service nor widen the search', async (t) => {
+  const { dataDir, codexHome, get } = await workspace(t);
+  const sessions = join(dataDir, 'pi/cheap/sessions');
+  await symlink('.', join(sessions, 'loop'));
+  await symlink('..', join(sessions, 'up'));
+  await symlink('/', join(sessions, '--project--/root'));
+  await symlink('..', join(codexHome, 'sessions/2026/up'));
+  for (const path of [
+    '/api/agents/cheap/transcript?conversation=common',
+    '/api/agents/coder/transcript?conversation=common',
+  ]) {
+    const page = await get(path);
+    assert.equal(page.status, 200, JSON.stringify(page.body));
+  }
+});
 
 // Runs action once, right after readContained resolves the transcript's real path and before it opens the file.
 function afterRealpath(t, path, action) {

@@ -18,6 +18,7 @@ import {
 import { checkConditions } from '../src/visual-answers.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { team } from './visuals-fixture.mjs';
+import { cheapestCpuMillis, cpuMillisOf } from './cpu.mjs';
 
 const PLAN = `# Storage plan
 
@@ -118,10 +119,14 @@ test('a long heading line is read in time proportional to its length', () => {
     `## a ${'{#'.repeat(30_000)} }`,
     `## a${' '.repeat(60_000)}{#b}x`,
   ];
-  const start = performance.now();
-  for (const source of sources) parseDocument(source);
-  const took = performance.now() - start;
-  assert.ok(took < 1000, `parsing took ${Math.round(took)} ms`);
+  const cheapest = cheapestCpuMillis(
+    () =>
+      cpuMillisOf(() => {
+        for (const source of sources) parseDocument(source);
+      }),
+    1000,
+  );
+  assert.ok(cheapest < 1000, `parsing took ${Math.round(cheapest)} ms of CPU time at best`);
 });
 
 test('an unclosed fence is refused, because it would swallow the sections after it', () => {

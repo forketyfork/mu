@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { shortTempDir } from './isolation.mjs';
 
 // Two overlapping `npm test` runs share the machine's ports, so a test that binds a number of its own fails whenever another run holds it.
 test('no test binds a fixed TCP port', async () => {
@@ -41,4 +45,34 @@ test('no integration test reaches the live IRC broker', async () => {
     if (/new Chat\(\{(?![^)]*\bport\b)/.test(text)) offenders.push(`${name} creates a Chat without a port`);
   }
   assert.deepEqual(offenders, []);
+});
+
+// A server that a test starts after its directory writes into it until the server stops, and the runner runs the
+// hooks of a test in the order they were registered, so the directory must outlive the hooks of the test.
+test('a temporary directory still exists when the cleanup that the test registered after it runs', async (t) => {
+  let directory;
+  let existedInCleanup;
+  await t.test('registers a cleanup after creating the directory', async (inner) => {
+    directory = await shortTempDir(inner, 'order');
+    inner.after(() => {
+      existedInCleanup = existsSync(directory);
+    });
+  });
+  assert.equal(existedInCleanup, true);
+  assert.equal(existsSync(directory), true);
+});
+
+test('a temporary directory is gone once the process that made it has exited', async () => {
+  const script = `
+    import { writeFile } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { shortTempDir } from ${JSON.stringify(new URL('isolation.mjs', import.meta.url).href)};
+    const directory = await shortTempDir(null, 'exit');
+    await writeFile(join(directory, 'file'), 'x');
+    console.log(directory);
+  `;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script]);
+  const directory = stdout.trim();
+  assert.match(directory, /mu-exit-/);
+  assert.equal(existsSync(directory), false);
 });

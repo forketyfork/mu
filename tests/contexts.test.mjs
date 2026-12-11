@@ -11,6 +11,7 @@ import { MAX_CONTEXT_CHARS } from '../src/runner.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
   constructor(options) {
@@ -24,14 +25,6 @@ class FakeChat extends EventEmitter {
   async syncConversation() {}
   async send(from, text, conversationId, meta) {
     return this.options.onMessage(crypto.randomUUID(), from, text, conversationId, meta);
-  }
-}
-
-async function until(check, what = 'the condition') {
-  const end = Date.now() + 10_000;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
 
