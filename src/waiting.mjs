@@ -64,18 +64,22 @@ export function createWaiting({ store, tasks, notify }) {
   const dismissing = new Set();
   // The user may remove any card. The lead is told before the card goes: when the notice fails, the card stays
   // and the user sees the error, instead of the lead never learning that the decision no longer waits.
+  // The notice has a transport ID of its own per card, so a click that repeats after a restart, with the notice stored
+  // and the card still listed, posts nothing again and only removes the card.
   const dismiss = async (id) => {
     const card = list().find((item) => item.id === id);
     if (!card || dismissing.has(id)) throw bad(`Unknown waiting card ${id}`, 404);
     dismissing.add(id);
     try {
       const linked = card.taskId && tasks.list().some((task) => task.id === card.taskId);
-      await notify(
-        `@lead The user dismissed a "Waiting for you" card, so this no longer waits for them: ${card.text}${linked ? ` (task \`${card.taskId}\`)` : ''}`,
-      );
-      if (!store.db.prepare('DELETE FROM waiting WHERE id=?').run(id).changes)
-        throw bad(`Waiting card ${id} was removed meanwhile`, 409);
-      store.changed(['waiting', id]);
+      const transportId = `waiting-dismissed:${id}`;
+      if (!store.db.prepare('SELECT 1 FROM messages WHERE transport_id=?').get(transportId))
+        await notify(
+          `@lead The user dismissed a "Waiting for you" card, so this no longer waits for them: ${card.text}${linked ? ` (task \`${card.taskId}\`)` : ''}`,
+          transportId,
+        );
+      // The lead may have removed the card while the notice was on its way; it is gone, as the user wanted.
+      if (store.db.prepare('DELETE FROM waiting WHERE id=?').run(id).changes) store.changed(['waiting', id]);
       return { ok: true };
     } finally {
       dismissing.delete(id);

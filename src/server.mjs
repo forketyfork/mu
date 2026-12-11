@@ -241,7 +241,11 @@ export async function createApp({
     ...transcriptHomes,
     credentials: () => [identity.token, ...identity.agentTokens.keys()],
   });
-  const waiting = createWaiting({ store, tasks, notify: (text) => chat.send('system', text, 'dm-lead') });
+  const waiting = createWaiting({
+    store,
+    tasks,
+    notify: (text, transportId) => chat.send('system', text, 'dm-lead', { transportId }),
+  });
   leadPromptState.waiting = waiting;
   const activities = createActivities({ store, tasks });
   const reminders = createReminders({ store, chat, clock });

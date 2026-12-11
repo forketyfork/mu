@@ -187,6 +187,40 @@ test('a card stays when the lead cannot be told, and the user sees why', async (
   assert.equal((await user('DELETE', `/api/waiting/${card.body.id}`, {})).status, 200, 'it can be dismissed later');
 });
 
+test('a card the lead removes while the notice is on its way counts as dismissed', async (t) => {
+  const { app, lead } = await team(t, await freePort());
+  const card = await lead('POST', '/api/waiting', { text: 'Release waiting for your go-ahead' });
+  const { createWaiting } = await import('../src/waiting.mjs');
+  const { promise: paused, resolve: release } = Promise.withResolvers();
+  const { promise: started, resolve: reached } = Promise.withResolvers();
+  const service = createWaiting({
+    store: app.store,
+    tasks: app.tasks,
+    notify: async () => {
+      reached();
+      await paused;
+    },
+  });
+  const dismissal = service.dismiss(card.body.id);
+  await started;
+  assert.deepEqual(service.remove(card.body.id, 'lead'), { ok: true });
+  release();
+  assert.deepEqual(await dismissal, { ok: true });
+  assert.deepEqual(service.list(), []);
+});
+
+test('a dismissal that repeats after a restart, with its notice stored, tells the lead only once', async (t) => {
+  const { app, user, lead } = await team(t, await freePort());
+  const card = await lead('POST', '/api/waiting', { text: 'Release waiting for your go-ahead' });
+  // The service stopped after storing the notice and before deleting the card, as the state below is.
+  app.store.addMessage(`waiting-dismissed:${card.body.id}`, 'system', '@lead The user dismissed a card', 'dm-lead');
+  assert.equal(app.waiting.list().length, 1);
+  const before = app.store.messages(50, 'dm-lead').length;
+  assert.equal((await user('DELETE', `/api/waiting/${card.body.id}`, {})).status, 200);
+  assert.deepEqual(app.waiting.list(), []);
+  assert.equal(app.store.messages(50, 'dm-lead').length, before, 'the stored notice is not posted again');
+});
+
 test('a card may link a task, which must exist and not be verified, and shows its task in the state', async (t) => {
   const { app, user, lead, task } = await team(t, await freePort());
   const text = 'Release waiting for your go-ahead';
