@@ -28,3 +28,33 @@ test('the dashboard takes the keyboard from the frame of a page when the user mo
   assert.equal(windowFocus, 1, 'the dashboard focuses its own window, so the page keeps no keys');
   window.close();
 });
+
+// Chrome can leave the dashboard's window focused, with the frame still its active element, while it sends the keys to
+// the page: the frame changed process after the dashboard focused it. Only focusing the page again makes the next click
+// in the dashboard take the keyboard back.
+test('the dashboard focuses the page again when its own window gets the focus while the page has the keyboard', async (t) => {
+  const dom = new JSDOM('<!doctype html><input id="composer"><div id="chat"></div>', { pretendToBeVisual: true });
+  const { window } = dom;
+  // The dashboard's focus poll would keep the test running.
+  t.after(() => window.close());
+  const { document } = window;
+  const attachments = createAttachments({ document, window, request: async () => ({ html: '<p>page</p>' }) });
+  const figure = attachments.element({ id: 1, from: 'worker', attachment: { title: 'Game', bytes: 10 } });
+  document.getElementById('chat').append(figure);
+  figure.querySelector('.message-attachment-run').click();
+  const frame = figure.querySelector('iframe');
+  let pageFocus = 0;
+  frame.contentWindow.focus = () => (pageFocus += 1);
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  window.dispatchEvent(new window.FocusEvent('focus'));
+  await tick();
+  assert.equal(pageFocus, 1, 'the page that the user gave the keyboard gets it again');
+  assert.equal(figure.querySelector('.message-attachment-shield').hidden, true);
+
+  document.getElementById('composer').focus();
+  await tick();
+  window.dispatchEvent(new window.FocusEvent('focus'));
+  await tick();
+  assert.equal(pageFocus, 1, 'a page the user left gets nothing');
+});
