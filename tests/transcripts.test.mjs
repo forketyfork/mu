@@ -431,12 +431,21 @@ test('every masking pattern has a sample secret, and masks it', () => {
     assert.match(maskSecrets(`x ${sample} y`).text, new RegExp(`\\[masked: ${label}\\]`), label);
 });
 
-// CPU time of one replace over `text`, which a busy machine does not inflate the way it inflates wall-clock time.
-const cpuMillis = (pattern, text) => {
+// CPU time of `work`, which a busy machine does not inflate the way it inflates wall-clock time.
+const cpuMillisOf = (work) => {
   const before = process.cpuUsage();
-  text.replace(new RegExp(pattern.source, pattern.flags), '');
+  work();
   const used = process.cpuUsage(before);
   return (used.user + used.system) / 1000;
+};
+const cpuMillis = (pattern, text) => cpuMillisOf(() => text.replace(new RegExp(pattern.source, pattern.flags), ''));
+// What a measurement costs at best. A pause that the process did not cause (a garbage collection, a descheduled CI
+// vCPU) only adds to a sample, so one sample under `limit` shows that the work fits it, while a super-linear pattern
+// costs far more than `limit` in every sample. The samples stop at the first one that fits.
+const cheapestCpuMillis = (measure, limit, samples = 3) => {
+  let cheapest = Infinity;
+  for (let sample = 0; sample < samples && cheapest > limit; sample++) cheapest = Math.min(cheapest, measure());
+  return cheapest;
 };
 const GROWTH_STEP = 4;
 const LINEAR_TOLERANCE = 2; // linear growth costs GROWTH_STEP times as much, quadratic growth GROWTH_STEP squared
@@ -465,9 +474,10 @@ test('every masking pattern stays linear on long runs built from its sample secr
           NOISE_FLOOR_MS,
           Math.min(cpuMillis(pattern, short), cpuMillis(pattern, short), cpuMillis(pattern, short)),
         );
-        const longMs = cpuMillis(pattern, long);
+        const limitMs = shortMs * GROWTH_STEP * LINEAR_TOLERANCE + NOISE_FLOOR_MS;
+        const longMs = cheapestCpuMillis(() => cpuMillis(pattern, long), limitMs);
         assert.ok(
-          longMs <= shortMs * GROWTH_STEP * LINEAR_TOLERANCE + NOISE_FLOOR_MS,
+          longMs <= limitMs,
           `${label}: ${JSON.stringify(unit)} repeated took ${Math.round(longMs)} ms for ${long.length} characters, ${shortMs.toFixed(1)} ms for ${short.length}`,
         );
       }
@@ -476,12 +486,7 @@ test('every masking pattern stays linear on long runs built from its sample secr
 });
 
 test('masking stays linear on long identifier and key runs', () => {
-  const cpuOf = (text) => {
-    const before = process.cpuUsage();
-    maskSecrets(text);
-    const used = process.cpuUsage(before);
-    return (used.user + used.system) / 1000;
-  };
+  const cpuOf = (text) => cpuMillisOf(() => maskSecrets(text));
   /** @type {[string, number][]} */
   const runs = [
     ['TOKEN', 20_000],
@@ -493,9 +498,10 @@ test('masking stays linear on long identifier and key runs', () => {
     const short = unit.repeat(repeats);
     const long = unit.repeat(repeats * GROWTH_STEP);
     const shortMs = Math.max(NOISE_FLOOR_MS, Math.min(cpuOf(short), cpuOf(short), cpuOf(short)));
-    const longMs = cpuOf(long);
+    const limitMs = shortMs * GROWTH_STEP * LINEAR_TOLERANCE + NOISE_FLOOR_MS;
+    const longMs = cheapestCpuMillis(() => cpuOf(long), limitMs);
     assert.ok(
-      longMs <= shortMs * GROWTH_STEP * LINEAR_TOLERANCE + NOISE_FLOOR_MS,
+      longMs <= limitMs,
       `masking ${JSON.stringify(unit)} repeated took ${Math.round(longMs)} ms for ${long.length} characters, ${shortMs.toFixed(1)} ms for ${short.length}`,
     );
   }
