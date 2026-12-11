@@ -1233,6 +1233,15 @@ function markConversationRead() {
   if (JSON.stringify(advanced) !== JSON.stringify(viewed)) localStorage.setItem(viewedKey, JSON.stringify(advanced));
 }
 
+// Touching a message, or a control in it, reads it: the visit's boundary, which the tint follows, moves up to that
+// message, so it and the new messages above it lose the tint. The stored position already covers them.
+function readMessage(id) {
+  const boundary = newBoundaries.get(conversationId);
+  if (boundary === undefined || id <= boundary) return;
+  newBoundaries.set(conversationId, id);
+  for (const [messageId, row] of messageRows) if (messageId <= id) row.classList.remove('new');
+}
+
 function selectConversation(id) {
   if (!state.conversations.some((conversation) => conversation.id === id)) {
     showError('chat-error', 'This conversation is unavailable.');
@@ -3021,6 +3030,15 @@ window.addEventListener('storage', (event) => {
 });
 window.addEventListener('hashchange', () => showView(viewFromHash(location.hash)));
 $('new-messages').addEventListener('click', scrollChat);
+// In the capture phase, because a choice replaces its buttons while the click is handled.
+elements.messages.addEventListener(
+  'click',
+  (event) => {
+    const row = event.target instanceof Element ? event.target.closest('.message[data-message]') : null;
+    if (row) readMessage(Number(row.dataset.message));
+  },
+  true,
+);
 elements.messages.addEventListener('scroll', () => {
   if (elements.messages.scrollHeight - elements.messages.scrollTop - elements.messages.clientHeight < 70)
     $('new-messages').hidden = true;
