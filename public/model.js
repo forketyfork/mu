@@ -563,6 +563,15 @@ export function transcriptConversations(agent) {
   return TRANSCRIPT_ADAPTERS.includes(agent.adapter) ? Object.keys(agent.sessionIds ?? {}) : [];
 }
 
+// How long ago a time was, in the largest whole unit: "just now", "5 min", "3 h", "2 d".
+export function formatAge(time, now) {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(time)) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h`;
+  return `${Math.floor(minutes / (24 * 60))} d`;
+}
+
 export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;

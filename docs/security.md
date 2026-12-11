@@ -21,7 +21,8 @@ The service identifies every caller by its credential, never by a `--from` optio
 | Create tasks, edit them, assign workers, mark them ready | yes | yes, in its conversations | no |
 | Verify a task | yes | no | no |
 | Retire a verified task's workers | no | yes | no |
-| Add and remove "Waiting for you" cards | no | yes | no |
+| Add "Waiting for you" cards | no | yes | no |
+| Remove "Waiting for you" cards | yes (dismiss) | yes | no |
 | Set reminders | no | yes | no |
 | Change and cancel reminders | yes | yes | no |
 | Change focus-list cards | yes | yes | no |

@@ -1574,6 +1574,41 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+.waiting-age {
+  flex: none;
+  align-self: center;
+  padding: 0 var(--space-8px);
+  font-size: var(--font-size-13px);
+  color: var(--empty-state-p-ink);
+  white-space: nowrap;
+}
+
+.waiting-done {
+  flex: none;
+  align-self: center;
+  margin-right: var(--space-8px);
+  padding: var(--space-4px) var(--space-10px);
+  font: inherit;
+  font-size: var(--font-size-13px);
+  color: var(--empty-state-p-ink);
+  background: none;
+  border: 1px solid var(--waiting-task-edge);
+  border-radius: var(--border-radius-10px);
+  cursor: pointer;
+}
+
+.waiting-done:hover,
+.waiting-done:focus-visible {
+  color: var(--accent);
+  background: var(--waiting-task-hover-surface);
+  outline: none;
+}
+
+.waiting-done:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .waiting-task {
   flex: none;
   display: grid;
