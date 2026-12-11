@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createApp, loadConfig, pricingEnabledFromConfig, ROOT } from '../src/server.mjs';
-import { listenLocal, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { listenLocal, removeAtExit, shortTempDir, temporaryMuHome } from './isolation.mjs';
 
 async function unusedPort() {
   const server = createServer();
@@ -15,11 +15,11 @@ async function unusedPort() {
   return port;
 }
 
-test('loadConfig accepts and validates the pricing fetch setting', async (t) => {
+test('loadConfig accepts and validates the pricing fetch setting', async (_t) => {
   const temporary = join(ROOT, '.tmp');
   await mkdir(temporary, { recursive: true });
   const directory = await mkdtemp(join(temporary, 'config-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const filename = join(directory, 'config.json');
 
   await writeFile(filename, JSON.stringify({ pricing: { enabled: false } }));

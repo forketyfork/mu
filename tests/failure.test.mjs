@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { temporaryMuHome } from './isolation.mjs';
+import { removeAtExit, temporaryMuHome } from './isolation.mjs';
 import { Store } from '../src/store.mjs';
 import { Runner } from '../src/runner.mjs';
 import { readTurn } from '../src/adapters.mjs';
@@ -20,7 +20,7 @@ async function fixture(t, output) {
     script,
     `import {appendFileSync} from 'node:fs';\nfor await (const chunk of process.stdin) {}\nappendFileSync(${JSON.stringify(executions)}, 'run\\n');\nconsole.log(${JSON.stringify(output)});\n`,
   );
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return { directory, executions, custom: { fixture: { command: process.execPath, args: [script] } } };
 }
 

@@ -95,9 +95,31 @@ export default tseslint.config(
             'Do not wait against a deadline: use until from tests/wait.mjs, which has none. The per-test timeout of the test scripts ends a wait that never finishes.',
         },
         {
+          selector:
+            "CallExpression[callee.object.name='t'][callee.property.name='after'] > ArrowFunctionExpression[body.type='CallExpression'][body.callee.name=/^rm(Sync)?$/]",
+          message:
+            'Do not remove a directory in a t.after hook: it runs before a hook registered later, so a server that still writes into the directory makes the removal fail with ENOTEMPTY. Register the directory with removeAtExit or shortTempDir from tests/isolation.mjs.',
+        },
+        {
           selector: "CallExpression[callee.name='test'] > ObjectExpression > Property[key.name='timeout']",
           message:
             'Do not give a test a timeout of its own: the per-test timeout of the test scripts ends a test that hangs, and a shorter one fails it on a busy machine.',
+        },
+      ],
+    },
+  },
+  {
+    // The fixtures that tests share register their directories the same way.
+    files: ['tests/*.mjs'],
+    ignores: ['tests/*.test.mjs'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.object.name='t'][callee.property.name='after'] > ArrowFunctionExpression[body.type='CallExpression'][body.callee.name=/^rm(Sync)?$/]",
+          message:
+            'Do not remove a directory in a t.after hook: it runs before a hook registered later, so a server that still writes into the directory makes the removal fail with ENOTEMPTY. Register the directory with removeAtExit or shortTempDir from tests/isolation.mjs.',
         },
       ],
     },

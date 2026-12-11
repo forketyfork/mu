@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PricingCatalog, parsePrices, priceCalls } from '../src/pricing.mjs';
 import { ROOT } from '../src/server.mjs';
 import { until } from './wait.mjs';
+import { removeAtExit } from './isolation.mjs';
 
 // Rates copied from LiteLLM's model_prices_and_context_window.json on 2026-11-04.
 const astra = {
@@ -54,7 +55,7 @@ test('LiteLLM data keeps the numeric cost fields of models with per-token prices
 test('a disabled catalog reads cached prices without making requests', async (t) => {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp', 'disabled-pricing-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const cacheFile = join(directory, 'prices.json');
   await writeFile(
     cacheFile,
@@ -232,7 +233,7 @@ test('a failed fetch leaves the cost unknown and names the failure', async () =>
 test('prices are cached on disk, reused while fresh, and refreshed when stale and periodically', async (t) => {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/pricing-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const cacheFile = join(directory, 'litellm-prices.json');
   let now = Date.parse('2026-11-04T12:00:00Z');
   const first = deferredFetch();

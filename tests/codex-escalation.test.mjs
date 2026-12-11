@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { commandFor } from '../src/adapters.mjs';
 import { ROOT } from '../src/server.mjs';
 import { codexAccess, commandPath } from '../src/sandbox.mjs';
-import { seatbeltSkip, FAKE_MU_HOME } from './isolation.mjs';
+import { FAKE_MU_HOME, removeAtExit, seatbeltSkip } from './isolation.mjs';
 import { codexInstalled, mockModel, mockProvider } from './codex-mock.mjs';
 
 const run = promisify(execFile);
@@ -17,10 +17,10 @@ const skip = seatbeltSkip || (!codexInstalled && 'codex is not installed');
 
 // A repository outside every place the profile makes writable, a stand-in data directory with the
 // agent's credential, a stand-in private path, and a directory outside them all.
-async function lab(t) {
+async function lab(_t) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await realpath(await mkdtemp(join(ROOT, '.tmp/codex-escalation-')));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const [repo, dataDir, privatePath, outside, codexHome] = ['repo', 'data', 'private', 'outside', 'codex-home'].map(
     (name) => join(directory, name),
   );

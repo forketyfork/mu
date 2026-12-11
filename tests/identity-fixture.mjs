@@ -1,13 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { Identity } from '../src/identity.mjs';
 import { ROOT } from '../src/server.mjs';
+import { removeAtExit } from './isolation.mjs';
 
 // An identity service with its own data directory, for runners built without createApp.
-export function testIdentity(t) {
+export function testIdentity(_t) {
   mkdirSync(join(ROOT, '.tmp'), { recursive: true });
   const dataDir = mkdtempSync(join(ROOT, '.tmp/identity-'));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  removeAtExit(dataDir);
   return new Identity({ dataDir });
 }
 

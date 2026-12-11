@@ -24,12 +24,18 @@ process.on('exit', () => {
   }
 });
 
+// Removes the directory when the file's process exits. A test registers it instead of a `t.after` that removes the
+// directory, which the lint rule on `t.after` refuses.
+export function removeAtExit(directory) {
+  temporaryDirectories.add(directory);
+  return directory;
+}
+
 // Agent sockets live in the data directory and a Unix socket path holds about 100 bytes, so a test
 // data directory must not depend on how deep the checkout is. The system temporary directory is short.
 export async function shortTempDir(_t, prefix) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), `mu-${prefix}-`)));
-  temporaryDirectories.add(directory);
-  return directory;
+  return removeAtExit(directory);
 }
 
 export async function temporaryHome(t, prefix = 'home') {

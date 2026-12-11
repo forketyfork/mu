@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import nodeCrypto from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ROOT } from '../src/server.mjs';
 import { main } from '../src/cli.mjs';
@@ -19,6 +19,7 @@ import { checkConditions } from '../src/visual-answers.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { team } from './visuals-fixture.mjs';
 import { cheapestCpuMillis, cpuMillisOf } from './cpu.mjs';
+import { removeAtExit } from './isolation.mjs';
 
 const PLAN = `# Storage plan
 
@@ -563,7 +564,7 @@ test('the CLI writes, changes and reads back a visual as Markdown', async (t) =>
   const { app, url } = await team(t);
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/visual-cli-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const file = async (name, text) => {
     await writeFile(join(directory, name), text);
     return join(directory, name);

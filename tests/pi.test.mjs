@@ -16,13 +16,14 @@ import { offlinePricing } from './offline-pricing.mjs';
 import { AgentSockets } from '../src/identity.mjs';
 import { testIdentity, userHeaders } from './identity-fixture.mjs';
 import {
+  FAKE_MU_HOME,
+  FAKE_PRIVATE_PATHS,
   freePort,
+  macOSOnly,
+  removeAtExit,
   seatbeltSkip,
   shortTempDir,
-  FAKE_PRIVATE_PATHS,
-  FAKE_MU_HOME,
   temporaryMuHome,
-  macOSOnly,
 } from './isolation.mjs';
 
 const lines = (events) => events.map((event) => JSON.stringify(event)).join('\n') + '\n';
@@ -379,7 +380,7 @@ test(
     }
     // The Mu checkout itself is a repository, so a directory outside any repository comes from the system.
     const plain = await mkdtemp(join(tmpdir(), 'mu-plain-'));
-    t.after(() => rm(plain, { recursive: true, force: true }));
+    removeAtExit(plain);
     assert.deepEqual(gitProtectedPaths(plain), []);
     assert.throws(
       () => gitProtectedPaths(join(lab, 'missing')),
