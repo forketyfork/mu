@@ -2341,10 +2341,12 @@ function dateLabel(date) {
 let messageRows = new Map();
 let lastRenderedDay;
 
-// A message that an agent posted from its turn in a room, such as the lead's summary in the private chat, names that room
-// in a quiet label that opens it. A turn in another private chat, or in a room that no longer exists,
-// names nothing: the label is for the streams of work, and it never shows an ID in a room's place.
-function messageStream(message) {
+// A message that the lead posted from its turn in a room, such as its summary in the private chat, names that room in a
+// quiet label that opens it. The lead is the one voice that several streams share in the private chat; a worker's message
+// there belongs to its own task. A turn in another private chat, or in a room that no longer exists, names nothing, and
+// the label never shows an ID in a room's place.
+function messageStream(message, fromLead) {
+  if (!fromLead) return null;
   const origin = state.conversations.find((conversation) => conversation.id === message.turnConversationId);
   if (origin?.kind !== 'room' || currentConversation()?.kind !== 'direct') return null;
   const label = node('button', 'message-stream', conversationName(origin));
@@ -2377,8 +2379,8 @@ function messageRow(message, recipients) {
       ? node('span', 'message-sender', isUser ? 'You' : sender)
       : agentName('span', 'message-sender', sender),
   );
-  if (state.agents.some((agent) => agent.id === sender && agent.role === 'lead'))
-    header.append(node('span', 'message-role', 'LEAD'));
+  const fromLead = state.agents.some((agent) => agent.id === sender && agent.role === 'lead');
+  if (fromLead) header.append(node('span', 'message-role', 'LEAD'));
   const time = node(
     'time',
     'message-time',
@@ -2387,7 +2389,7 @@ function messageRow(message, recipients) {
   time.dateTime = message.createdAt;
   time.title = date.toLocaleString();
   header.append(time, node('span', 'message-id', `#${message.id}`));
-  const stream = messageStream(message);
+  const stream = messageStream(message, fromLead);
   if (stream) header.append(stream);
   main.append(header, markdown('message-text', message.text, recipients, { archivable: true }));
   if (message.images?.length) main.append(messageImages.element(message));

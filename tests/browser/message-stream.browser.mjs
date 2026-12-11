@@ -46,8 +46,8 @@ async function startMu(t) {
     ['long', LONG],
   ])
     await post('/api/conversations', { kind: 'room', id, name, from: 'lead', members: ['worker'] });
-  const say = (conversationId, text, turnConversationId) =>
-    app.store.addMessage(crypto.randomUUID(), 'lead', text, conversationId, { turnConversationId });
+  const say = (conversationId, text, turnConversationId, from = 'lead') =>
+    app.store.addMessage(crypto.randomUUID(), from, text, conversationId, { turnConversationId });
   return { url: `http://127.0.0.1:${port}/?token=${app.identity.token}`, say };
 }
 
@@ -115,5 +115,17 @@ test('a lead message in the private chat shows its room as a small label that op
   await until('the room to open', () =>
     tab.evaluate(`document.getElementById('chat-title').textContent === 'Soc2 history' || undefined`),
   );
+  mu.say('soc2', 'A message in the opened room', 'long');
+  await until('the message in the room', () =>
+    tab.evaluate(`document.querySelectorAll('#messages .message').length === 1 || undefined`),
+  );
   assert.equal(await tab.evaluate(`document.querySelectorAll('#messages .message-stream').length`), 0);
+
+  mu.say('dm-worker', 'A worker reports from its turn in a room', 'soc2', 'worker');
+  await tab.evaluate(`document.querySelector('#conversation-list [data-conversation="dm-worker"]').click()`);
+  await until('the private chat of the worker', () =>
+    tab.evaluate(`document.querySelectorAll('#messages .message').length === 1 || undefined`),
+  );
+  assert.equal(await tab.evaluate(`document.querySelectorAll('#messages .message-stream').length`), 0);
+  await tab.shot('worker');
 });

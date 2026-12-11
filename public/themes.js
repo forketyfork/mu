@@ -265,7 +265,7 @@
     'message-role-edge': ['#625488', 'edge'],
     'message-role-ink': ['#c4b5ef', 'text'],
     'message-role-surface': ['#312843', 'surface'],
-    'message-stream-edge': ['#32435c', 'edge'],
+    'message-stream-edge': ['#4b6180', 'edge'],
     'message-stream-ink': ['#8da3c4', 'text'],
     'message-stream-surface': ['#16213a', 'surface'],
     'message-day-ink': ['#8499b9', 'text'],
