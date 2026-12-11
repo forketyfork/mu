@@ -10,15 +10,15 @@ import { ROOT } from '../src/server.mjs';
 import { MAX_MESSAGE_BYTES } from '../src/chat.mjs';
 import { attachmentPlaceholder, choicesPlaceholder } from '../src/attachments.mjs';
 import { testIdentity } from './identity-fixture.mjs';
-import { macOSOnly } from './isolation.mjs';
+import { macOSOnly, removeAtExit } from './isolation.mjs';
 import { until } from './wait.mjs';
 
 // The fixture adapter records each turn's newest message and prompt. A turn whose prompt contains HOLD-GATE waits
 // until the file `release` exists; any turn fails while the file `fail` exists. Its reply mentions nobody.
-async function fixture(t) {
+async function fixture(_t) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/batch-delivery-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const script = join(directory, 'adapter.mjs');
   const runsFile = join(directory, 'runs.jsonl');
   await writeFile(

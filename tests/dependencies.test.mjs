@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dependencyError } from '../src/dependencies.mjs';
 import { ROOT } from '../src/server.mjs';
-import { freePort, shortTempDir } from './isolation.mjs';
+import { freePort, removeAtExit, shortTempDir } from './isolation.mjs';
 
-const scratch = async (t) => {
+const scratch = async (_t) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'mu-deps-')));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return directory;
 };
 // A checkout with a lockfile, and the record that npm keeps of what it installed.

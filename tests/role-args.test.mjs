@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { temporaryMuHome } from './isolation.mjs';
+import { removeAtExit, temporaryMuHome } from './isolation.mjs';
 import { Runner } from '../src/runner.mjs';
 import { readTurn } from '../src/adapters.mjs';
 import { CodexRollouts } from '../src/codex-rollout.mjs';
@@ -93,9 +93,9 @@ test('turn prompts point to task list instead of carrying task records', async (
   assert.match(prompt, /task list/);
 });
 
-test('roleCliArgs is validated', async (t) => {
+test('roleCliArgs is validated', async (_t) => {
   const dir = await mkdtemp(join(tmpdir(), 'mu-role-args-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  removeAtExit(dir);
   const file = join(dir, 'config.json');
   const load = async (config) => {
     await writeFile(file, JSON.stringify(config));

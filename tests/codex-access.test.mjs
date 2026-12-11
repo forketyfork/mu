@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { codexPermissions } from '../src/adapters.mjs';
@@ -12,7 +12,14 @@ import { Store } from '../src/store.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { GIT_COMMON_WRITABLE, codexAccess, commandPath, executableAccess } from '../src/sandbox.mjs';
-import { seatbeltSkip, shortTempDir, FAKE_PRIVATE_PATHS, FAKE_MU_HOME, temporaryMuHome } from './isolation.mjs';
+import {
+  FAKE_MU_HOME,
+  FAKE_PRIVATE_PATHS,
+  removeAtExit,
+  seatbeltSkip,
+  shortTempDir,
+  temporaryMuHome,
+} from './isolation.mjs';
 import { until } from './wait.mjs';
 
 const run = promisify(execFile);
@@ -31,10 +38,10 @@ const git = (cwd, ...args) =>
 // and nested repositories in the root.
 // The lab lies outside the temporary directories, which Codex opens to writes anyway, so a write that
 // succeeds in a sandboxed step shows that the profile grants it.
-async function lab(t) {
+async function lab(_t) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/codex-access-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const [origin, repo, root, dataDir] = ['origin.git', 'repo', 'worktrees', 'data'].map((name) =>
     join(directory, name),
   );
@@ -283,7 +290,7 @@ test(
     // Outside every writable place of the profile, including the temporary directories that Codex opens.
     await mkdir(join(ROOT, '.tmp'), { recursive: true });
     const outside = await mkdtemp(join(ROOT, '.tmp/codex-outside-'));
-    t.after(() => rm(outside, { recursive: true, force: true }));
+    removeAtExit(outside);
     await writeFile(join(outside, 'profile'), 'original');
     assert.deepEqual(
       {
@@ -431,10 +438,10 @@ test('a Codex turn gets the configured writable roots and the git grants of its 
 
 // Codex's standalone layout: ~/.local/bin/codex links to ~/.codex/packages/standalone/current/bin/codex, and current
 // links to a release. Here both ends are stand-ins, and the executable is a script.
-async function standaloneLayout(t) {
+async function standaloneLayout(_t) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await realpath(await mkdtemp(join(ROOT, '.tmp/codex-install-')));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const privatePath = join(directory, '.codex');
   const release = join(privatePath, 'packages/standalone/releases/1.0.0');
   await mkdir(join(release, 'bin'), { recursive: true });

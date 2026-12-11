@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseUsage, readTurn } from '../src/adapters.mjs';
 import { Runner } from '../src/runner.mjs';
@@ -9,7 +9,7 @@ import { PricingCatalog } from '../src/pricing.mjs';
 import { Store } from '../src/store.mjs';
 import { ROOT } from '../src/server.mjs';
 import { testIdentity } from './identity-fixture.mjs';
-import { FAKE_PRIVATE_PATHS, temporaryMuHome } from './isolation.mjs';
+import { FAKE_PRIVATE_PATHS, removeAtExit, temporaryMuHome } from './isolation.mjs';
 import { until } from './wait.mjs';
 
 const astraPrices = {
@@ -292,7 +292,7 @@ test('the Codex rollout parser reads the latest model, context and window, one e
 async function codexHomeWith(t, text) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const home = await mkdtemp(join(ROOT, '.tmp/codex-home-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  removeAtExit(home);
   await mkdir(join(home, 'sessions/2026/11/04'), { recursive: true });
   await writeFile(
     join(home, 'sessions/2026/11/04/rollout-2026-11-04T14-44-40-other-thread.jsonl'),
@@ -463,7 +463,7 @@ test('a missing Codex rollout is recorded as a usage error without failing the t
 test('Claude context occupation is recorded while the turn is still running', async (t) => {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/usage-live-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const release = join(directory, 'release');
   const events = claudeTurn().trim().split('\n');
   await writeFile(
@@ -499,7 +499,7 @@ console.log(${JSON.stringify(events[2])});
 async function failingClaude(t) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/usage-failed-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const output = join(directory, 'output.jsonl');
   const hang = join(directory, 'hang');
   await writeFile(

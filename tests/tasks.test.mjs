@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Store } from '../src/store.mjs';
 import { createTasks } from '../src/tasks.mjs';
 import { ROOT } from '../src/server.mjs';
+import { removeAtExit } from './isolation.mjs';
 
 function fixture(filename) {
   const store = new Store(filename);
@@ -90,7 +91,7 @@ test('only explicit user verification can authorize retirement of a completed ta
 test('verification survives IRC failure and restart and a retry notifies lead without changing approval time', async (t) => {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = await mkdtemp(join(ROOT, '.tmp/task-persistence-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   const filename = join(directory, 'state.sqlite');
   let state = fixture(filename);
   state.tasks.create(input(), 'lead');

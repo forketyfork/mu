@@ -9,7 +9,7 @@ import { Store } from '../src/store.mjs';
 import { ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
-import { temporaryMuHome } from './isolation.mjs';
+import { removeAtExit, temporaryMuHome } from './isolation.mjs';
 import { until } from './wait.mjs';
 
 const lines = (events) => events.map((event) => JSON.stringify(event)).join('\n') + '\n';
@@ -46,7 +46,7 @@ const SKILL_MARKER = '# Worker';
 async function setup(t, adapter = 'claude') {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const root = await mkdtemp(join(ROOT, '.tmp/skill-delivery-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  removeAtExit(root);
   await cp(join(ROOT, 'skills'), join(root, 'skills'), { recursive: true });
   const home = await temporaryMuHome(t, root);
   const store = new Store();
