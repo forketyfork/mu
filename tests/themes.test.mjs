@@ -332,6 +332,7 @@ test('new themes keep text, controls, statuses and transcript colors at AA contr
     ['conversation-option-selected-ink', 'conversation-option-selected-surface'],
     ['message-id-ink', 'chat-pane-surface'],
     ['message-time-ink', 'chat-pane-surface'],
+    ['message-stream-ink', 'message-stream-surface'],
     ['metric-list-task-ref-ink', 'markdown-body-code-surface'],
     ['transcript-pre-ink', 'transcript-pre-surface'],
     ['amber', 'transcript-pre-surface'],

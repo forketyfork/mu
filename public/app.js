@@ -2341,6 +2341,20 @@ function dateLabel(date) {
 let messageRows = new Map();
 let lastRenderedDay;
 
+// A message that an agent posted from its turn in a room, such as the lead's summary in the private chat, names that room
+// in a quiet label that opens it. A turn in another private chat, or in a room that no longer exists,
+// names nothing: the label is for the streams of work, and it never shows an ID in a room's place.
+function messageStream(message) {
+  const origin = state.conversations.find((conversation) => conversation.id === message.turnConversationId);
+  if (origin?.kind !== 'room' || currentConversation()?.kind !== 'direct') return null;
+  const label = node('button', 'message-stream', conversationName(origin));
+  label.type = 'button';
+  label.title = `Sent from the turn in ${conversationName(origin)}; click to open the room`;
+  label.dataset.stream = origin.id;
+  label.addEventListener('click', () => openConversation(origin.id));
+  return label;
+}
+
 function messageRow(message, recipients) {
   const date = new Date(message.createdAt);
   const row = node(
@@ -2373,6 +2387,8 @@ function messageRow(message, recipients) {
   time.dateTime = message.createdAt;
   time.title = date.toLocaleString();
   header.append(time, node('span', 'message-id', `#${message.id}`));
+  const stream = messageStream(message);
+  if (stream) header.append(stream);
   main.append(header, markdown('message-text', message.text, recipients, { archivable: true }));
   if (message.images?.length) main.append(messageImages.element(message));
   if (message.attachment) main.append(attachments.element(message));

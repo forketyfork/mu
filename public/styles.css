@@ -3197,6 +3197,31 @@ button.task-result {
   padding: 0 var(--space-4px);
 }
 
+/* The room that a lead message in the private chat came from. It is quiet: small, dim, and a hairline under it only
+   while it is pointed at, so that it tells the stream apart without competing with the text. */
+.message-stream {
+  min-width: 0;
+  max-width: 24ch;
+  padding: 0 var(--space-6px);
+  border: 1px solid var(--message-stream-edge);
+  border-radius: var(--border-radius-4px);
+  background: var(--message-stream-surface);
+  color: var(--message-stream-ink);
+  font: inherit;
+  font-size: var(--font-size-13px);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-stream:hover,
+.message-stream:focus-visible {
+  color: var(--accent);
+  border-color: var(--message-ref-edge);
+  outline: none;
+}
+
 .message-text {
   font-size: var(--font-size-18px);
   line-height: var(--line-height-1-7);
