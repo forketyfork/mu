@@ -87,7 +87,7 @@ The actions are pinned to commits, and Dependabot (`.github/dependabot.yml`) pro
 
 Every change, an agent's included, reaches `main` through a pull request whose **Merge gate** check passed; the steps are in "Branches and merging" of `AGENTS.md`. A local merge and a push of `main` would ship code that the integration tests and the browser check never saw: the pre-commit hook does not run them, and a run on `main` reports a failure only after the change has landed.
 
-The gate holds on GitHub only with branch protection on `main`, which an administrator of the repository sets:
+Branch protection on `main` enforces the gate on GitHub: a push of `main`, an administrator's included, is refused unless the Merge gate passed on its commit. It was set by an administrator of the repository with this command, which also restores it:
 
 ```sh
 gh api -X PUT repos/forketyfork/mu/branches/main/protection --input - <<'EOF'
