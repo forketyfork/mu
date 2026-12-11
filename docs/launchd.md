@@ -80,7 +80,7 @@ When the check fails, `main` holds code that does not start. Fix or revert it so
 
 ### Merges by the lead
 
-When you have given the lead a standing permission to merge (it records that in its memory), a reviewed change to Mu is merged into `main`, pushed, and, under launchd, followed by a restart, without asking you, unless the task or you say otherwise. You still verify the task.
+When you have given the lead a standing permission to merge (it records that in its memory), a reviewed change to Mu is merged into `main` through its pull request once continuous integration passed and, under launchd, followed by a restart, without asking you, unless the task or you say otherwise. You still verify the task.
 
 ## Stop
 
