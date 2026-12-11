@@ -83,6 +83,21 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { arguments: false } }] },
   },
   {
+    // A wait that races a deadline fails when the machine is slow: what a test waits for takes as long as the machine needs.
+    files: ['tests/*.test.mjs'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "VariableDeclarator[id.name=/^(end|deadline)$/] > BinaryExpression[operator='+'][left.callee.object.name='Date'][left.callee.property.name='now']",
+          message:
+            'Do not wait against a deadline: use until from tests/wait.mjs, which has none. The per-test timeout of the test scripts ends a wait that never finishes.',
+        },
+      ],
+    },
+  },
+  {
     // These tests feed shell syntax such as ${y//;/,} to the command parser.
     files: ['tests/tools.test.mjs'],
     rules: { 'no-template-curly-in-string': 'off' },

@@ -36,6 +36,7 @@ import {
   temporaryMuHome,
 } from './isolation.mjs';
 import { codexInstalled, mockProvider } from './codex-mock.mjs';
+import { until } from './wait.mjs';
 
 const RED = pngImage(3, 2);
 const BLUE = pngImage(5, 4, { color: [20, 40, 220] });
@@ -336,14 +337,6 @@ test('the CLI sends pictures with a message and saves a picture of a message to 
   await assert.rejects(main(['image', '--message', String(sent.id), '--out', `${out}.4`], outsider), /Unknown message/);
   assert.equal(existsSync(`${out}.4`), false);
 });
-
-async function until(check, timeout = 5000) {
-  const end = Date.now() + timeout;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 // A runner whose turns record the command and its input, and the picture files that exist while the turn runs.
 async function runnerFor(t, adapter, extra = {}) {
@@ -653,8 +646,7 @@ test(
       images: [checkImage(RED, 'Image 1')],
     });
     runner.kick();
-    // A whole Codex process starts here, which takes far longer on a busy machine than the in-process turns above.
-    await until(() => model.inputs.length > 0 && !runner.active.size, 60_000);
+    await until(() => model.inputs.length > 0 && !runner.active.size);
     assert.equal(store.agent('worker').lastError, null);
     const parts = model.inputs[0].flatMap((item) => (Array.isArray(item.content) ? item.content : []));
     const images = parts.filter((part) => part.type === 'input_image');

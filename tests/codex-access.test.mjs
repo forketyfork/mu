@@ -13,6 +13,7 @@ import { testIdentity } from './identity-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { GIT_COMMON_WRITABLE, codexAccess, commandPath, executableAccess } from '../src/sandbox.mjs';
 import { seatbeltSkip, shortTempDir, FAKE_PRIVATE_PATHS, FAKE_MU_HOME, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const run = promisify(execFile);
 // A test may run inside a git hook, whose GIT_DIR and GIT_INDEX_FILE would point git at Mu's own repository.
@@ -411,8 +412,7 @@ test('a Codex turn gets the configured writable roots and the git grants of its 
   };
   store.addMessage('implement', 'user', 'Implement the change', 'dm-worker');
   runner.kick();
-  const end = Date.now() + 10000;
-  while (!captured && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => captured);
   runner.close();
   const profile = captured.args.find((arg) => arg.startsWith('permissions.mu-agent='));
   for (const entry of [
@@ -518,8 +518,7 @@ test("a Codex turn may read the part of a private path that holds the executable
   };
   store.addMessage('implement', 'user', 'Implement the change', 'dm-worker');
   runner.kick();
-  const end = Date.now() + 10000;
-  while (!captured && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
+  await until(() => captured);
   runner.close();
   const profile = captured.args.find((arg) => arg.startsWith('permissions.mu-agent='));
   assert.ok(profile.includes(`"${join(privatePath, 'packages')}"="read"`), profile);

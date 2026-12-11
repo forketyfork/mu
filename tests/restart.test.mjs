@@ -26,6 +26,7 @@ import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, listenLocal, shortTempDir, macOSOnly } from './isolation.mjs';
 import { initializeHome } from '../src/home.mjs';
+import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
   constructor(options) {
@@ -42,13 +43,6 @@ class FakeChat extends EventEmitter {
   }
 }
 
-async function until(check, timeout = 20000) {
-  const end = Date.now() + timeout;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
 const exists = (file) =>
   access(file).then(
     () => true,
@@ -915,7 +909,7 @@ test(
     await new Promise((resolve) => child.once('spawn', resolve));
     // Probing synchronously keeps the event loop from reaping the child, so its group stays in the state that refuses signals.
     let refusal = null;
-    for (const end = Date.now() + 10000; Date.now() < end && !refusal;) {
+    while (!refusal) {
       try {
         process.kill(-child.pid, 0);
       } catch (error) {

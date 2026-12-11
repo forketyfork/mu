@@ -301,7 +301,9 @@ export async function send(url, path, { method = 'GET', body, signal, token, bin
   try {
     ({ status, bytes } = await new Promise((resolveResponse, reject) => {
       const outgoing = httpRequest(
-        { ...target, method, headers, signal: signal ?? AbortSignal.timeout(35_000) },
+        // One request per connection: the service closes a connection that stays idle for five seconds, and a stalled
+        // service does so before it reads a request that arrived meanwhile on such a connection, which shows as ECONNRESET.
+        { ...target, agent: false, method, headers, signal: signal ?? AbortSignal.timeout(35_000) },
         (response) => {
           /** @type {Buffer[]} */
           const chunks = [];

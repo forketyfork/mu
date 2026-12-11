@@ -7,6 +7,7 @@ import { createApp, ROOT } from '../src/server.mjs';
 import { main } from '../src/cli.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
   constructor(options) {
@@ -20,14 +21,6 @@ class FakeChat extends EventEmitter {
   async syncConversation() {}
   async send(from, text, conversationId) {
     return this.options.onMessage(randomUUID(), from, text, conversationId);
-  }
-}
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
 

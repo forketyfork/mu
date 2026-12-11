@@ -11,14 +11,7 @@ import { MAX_MESSAGE_BYTES } from '../src/chat.mjs';
 import { attachmentPlaceholder, choicesPlaceholder } from '../src/attachments.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { macOSOnly } from './isolation.mjs';
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+import { until } from './wait.mjs';
 
 // The fixture adapter records each turn's newest message and prompt. A turn whose prompt contains HOLD-GATE waits
 // until the file `release` exists; any turn fails while the file `fail` exists. Its reply mentions nobody.

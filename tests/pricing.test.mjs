@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PricingCatalog, parsePrices, priceCalls } from '../src/pricing.mjs';
 import { ROOT } from '../src/server.mjs';
+import { until } from './wait.mjs';
 
 // Rates copied from LiteLLM's model_prices_and_context_window.json on 2026-11-04.
 const astra = {
@@ -279,7 +280,5 @@ test('prices are cached on disk, reused while fresh, and refreshed when stale an
   t.after(() => ticking.close());
   assert.match(errors[0], /Ignoring unreadable LiteLLM price cache/);
   periodic.requests[0].resolve(litellm);
-  const end = Date.now() + 2000;
-  while (periodic.requests.length < 2 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.ok(periodic.requests.length >= 2, 'the refresh timer fetches again');
+  await until(() => periodic.requests.length >= 2, 'the refresh timer fetches again');
 });

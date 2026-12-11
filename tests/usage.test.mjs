@@ -10,6 +10,7 @@ import { Store } from '../src/store.mjs';
 import { ROOT } from '../src/server.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { FAKE_PRIVATE_PATHS, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const astraPrices = {
   'gpt-6-astra': {
@@ -74,14 +75,6 @@ const codexTurn = (inputTokens, outputTokens) =>
       },
     },
   ]);
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 async function setup(
   t,

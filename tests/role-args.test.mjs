@@ -11,14 +11,7 @@ import { Store } from '../src/store.mjs';
 import { ROOT, loadConfig } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity } from './identity-fixture.mjs';
-
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+import { until } from './wait.mjs';
 
 async function runTurns(t, { cliArgs, roleCliArgs }) {
   const store = new Store();

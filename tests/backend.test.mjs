@@ -12,6 +12,7 @@ import { createApp, loadConfig, ROOT } from '../src/server.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { testIdentity, userHeaders } from './identity-fixture.mjs';
 import { freePort, shortTempDir, FAKE_PRIVATE_PATHS, temporaryMuHome } from './isolation.mjs';
+import { until } from './wait.mjs';
 
 const agent = (id, adapter = 'manual') => ({
   id,
@@ -21,14 +22,6 @@ const agent = (id, adapter = 'manual') => ({
   task: '',
 });
 const temp = (t) => shortTempDir(t, 'backend');
-async function until(check) {
-  const end = Date.now() + 5000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error('Condition timed out');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
-
 test('mention routing excludes self, ignores unaddressed messages, and delivers broadcast once', () => {
   const store = new Store();
   for (const id of ['lead', 'worker', 'reviewer']) store.createAgent(agent(id));
