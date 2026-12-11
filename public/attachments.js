@@ -268,7 +268,21 @@ export function createAttachments({ document, window, request }) {
     guard();
   });
   window.addEventListener('blur', guard);
-  window.addEventListener('focus', guard);
+  // When the frame gets its page, Chrome replaces the frame's document with one in another process. If the dashboard
+  // asked to focus the frame before it learned of that, its own window gets the focus back with the frame still its
+  // active element, while the browser keeps sending the keys to the page. A click in the dashboard then changes nothing
+  // the browser hears of, so the page would keep the keyboard behind its shield. Focusing the page again makes the
+  // dashboard's view match the browser's, and the next click in the dashboard takes the keyboard back. It waits for the
+  // focus event to end: a focus change inside it leaves the dashboard's active element on the body instead.
+  window.addEventListener('focus', () => {
+    guard();
+    const figure = engaged;
+    if (!figure || document.activeElement !== parts.get(figure).frame) return;
+    window.setTimeout(() => {
+      const { frame } = parts.get(figure);
+      if (engaged === figure && frame && document.activeElement === frame) frame.contentWindow?.focus();
+    }, 0);
+  });
 
   // Each message is matched to its frame by the window it came from; anything else in it is ignored. A frame gets its
   // page once per load that Mu started, so a page cannot make the dashboard copy it again and again.
