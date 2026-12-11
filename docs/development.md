@@ -64,7 +64,7 @@ A change that adds something to a structure that many parts of Mu read is done o
 
 ## Git hooks
 
-`npm ci` (or `npm install`) sets `core.hooksPath` to the tracked `.githooks` directory. The `pre-commit` hook runs `npm run check` and then `npm run test:unit`, which need nothing but Node.js and `python3`. The integration tests, which need Docker, and [the browser check](#the-visual-frame-in-a-real-browser), which needs Google Chrome, run only in [continuous integration](#continuous-integration); run them yourself with `npm run test:integration` and `npm run test:browser` when a change touches what they cover. The setting is in the repository's shared configuration, so it applies to every worktree. `npm ci` writes it only when it is not already `.githooks`, so it also works where Git configuration is read-only, as in a Codex agent's turn.
+`npm ci` (or `npm install`) sets `core.hooksPath` to the tracked `.githooks` directory. The `pre-commit` hook runs `npm run check` and then `npm run test:unit`, which need nothing but Node.js and `python3`. The `pre-push` hook refuses a push that would update `main` on any remote: a change reaches `main` only [through a pull request](#merging-into-main). The integration tests, which need Docker, and [the browser check](#the-visual-frame-in-a-real-browser), which needs Google Chrome, run only in [continuous integration](#continuous-integration); run them yourself with `npm run test:integration` and `npm run test:browser` when a change touches what they cover. The setting is in the repository's shared configuration, so it applies to every worktree. `npm ci` writes it only when it is not already `.githooks`, so it also works where Git configuration is read-only, as in a Codex agent's turn.
 
 ## Continuous integration
 
@@ -81,7 +81,33 @@ Every pull request into `main` runs the workflow in `.github/workflows/ci.yml`, 
 
 The unit tests and the browser check run on macOS because Mu does: elsewhere the tests of launchd, Seatbelt and process groups are skipped. GitHub's macOS runners have no Docker, so the integration tests run on Linux, where they need nothing from macOS. The pre-commit hook leaves out the integration tests and the browser check, so continuous integration is the only place where they run. The runners have no Codex, so the tests that need an installed Codex skip there.
 
-Branch protection for `main` should require only the **Merge gate** check, so jobs can be added to the workflow or renamed without changing the protection rules. A new job counts only once it is in the gate's `needs` list. The actions are pinned to commits, and Dependabot (`.github/dependabot.yml`) proposes new pins every week.
+The actions are pinned to commits, and Dependabot (`.github/dependabot.yml`) proposes new pins every week.
+
+### Merging into main
+
+Every change, an agent's included, reaches `main` through a pull request whose **Merge gate** check passed; the steps are in "Branches and merging" of `AGENTS.md`. A local merge and a push of `main` would ship code that the integration tests and the browser check never saw: the pre-commit hook does not run them, and a run on `main` reports a failure only after the change has landed.
+
+The gate holds on GitHub only with branch protection on `main`, which an administrator of the repository sets:
+
+```sh
+gh api -X PUT repos/forketyfork/mu/branches/main/protection --input - <<'EOF'
+{
+  "required_status_checks": { "strict": true, "contexts": ["Merge gate"] },
+  "enforce_admins": true,
+  "required_pull_request_reviews": null,
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+EOF
+```
+
+- **Only the Merge gate** is required, so jobs can be added to the workflow or renamed without changing the protection rules. A new job counts only once it is in the gate's `needs` list.
+- **`strict`** refuses to merge a pull request whose branch is behind `main`, so what merges is what CI tested; `gh pr update-branch` brings the branch up to date and starts the checks again. A merge queue would do this by itself, but GitHub offers it only to repositories of organizations.
+- **`enforce_admins`** applies the rules to administrators. Agents act with the owner's credentials, which are an administrator's, so without it the rules would not hold for them.
+- **No required review**: Mu's review happens in its chat, and GitHub does not let the author of a pull request approve it.
+
+A job that no runner picked up (its annotation says it was not acquired; GitHub's macOS runners are sometimes short) fails the gate without a test result: rerun the failed jobs. A failed test that the change did not cause is a flake to fix, not to rerun until it passes.
 
 ## Add a dashboard theme
 

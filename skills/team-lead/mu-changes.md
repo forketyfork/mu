@@ -4,7 +4,7 @@ Workers fix Mu's own skills, docs and tooling on a branch, with the usual verifi
 
 ## Merge
 
-- **Standing authorization**, when the user gave it and your memory records it: a Mu change that passed its review may be merged into `main`, pushed to `origin`, and the service restarted, without asking the user, unless the task or the user says otherwise. Skill or doc text needs no review step first. The user still verifies the task.
+- **Standing authorization**, when the user gave it and your memory records it: a Mu change that passed its review may be merged into `main` through its pull request once CI passed (the flow in Mu's `AGENTS.md`, "Branches and merging"), and the service restarted, without asking the user, unless the task or the user says otherwise. A brief never asks for a local merge or a push of `main`. Skill or doc text needs no review step first. The user still verifies the task.
 - A merge that changes `src/` takes effect only after a restart. A change to `src/cli.mjs` or the API breaks every running agent's Mu commands until then: the helper runs from the checkout, the service runs the code of its last start. When Mu runs as a launchd agent, restart right after such a merge. Otherwise, or when the new CLI cannot reach the running service at all, tell the user before the merge, and have the worker merge only when the user is ready to restart.
 - Changes to other projects, `~/.mu/config.json`, or the user's global agent configuration are proposals for the user, not changes.
 

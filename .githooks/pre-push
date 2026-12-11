@@ -1,0 +1,14 @@
+#!/bin/sh
+# A change reaches main only through a pull request whose CI passed (see "Branches and merging" in AGENTS.md): the
+# local hooks run neither the integration tests nor the browser check, so a push of main ships code that no full run
+# has seen. The branch protection that docs/development.md describes refuses such a push on GitHub; this hook refuses it
+# before anything leaves the machine.
+status=0
+while read -r local_ref _ remote_ref _; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo "pre-push: refusing to update main on $1 directly ($local_ref)." >&2
+    echo "Push a branch, open a pull request, and merge it with gh pr merge once its Merge gate check passed." >&2
+    status=1
+  fi
+done
+exit $status
