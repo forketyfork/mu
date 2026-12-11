@@ -30,6 +30,8 @@ export function createAttachments({ document, window, request }) {
   let engaged = null;
   /** @type {HTMLElement | null} */
   let lastFocus = null;
+  // Whether the dashboard is giving a page the keyboard, so that the guard does not judge the events of that.
+  let focusing = false;
   // The timer of the page it is given, so that closing that window ends it.
   /** @type {number | null} */
   let watch = null;
@@ -127,7 +129,15 @@ export function createAttachments({ document, window, request }) {
     const part = parts.get(figure);
     engaged = figure;
     part.shield.hidden = true;
-    part.frame.focus();
+    // Chrome can answer the focus call with events of its own before it returns: the dashboard's window gets the focus
+    // with the body active, then the frame becomes active. The guard would take the first for the user leaving the
+    // page and the second for the page taking the keyboard, and stop the page that the user just gave it.
+    focusing = true;
+    try {
+      part.frame.focus();
+    } finally {
+      focusing = false;
+    }
   }
 
   function disengage() {
@@ -163,6 +173,7 @@ export function createAttachments({ document, window, request }) {
   // user types into the dashboard. Such a page is stopped, and the focus goes back where it was. The window's blur
   // reports a frame that takes the focus from the dashboard; the poll, one that takes it from another frame.
   function guard() {
+    if (focusing) return;
     const active = document.activeElement;
     const thief = [...running.values()].find((figure) => figure !== engaged && parts.get(figure).frame === active);
     if (thief) {
@@ -275,6 +286,7 @@ export function createAttachments({ document, window, request }) {
   // dashboard's view match the browser's, and the next click in the dashboard takes the keyboard back. It waits for the
   // focus event to end: a focus change inside it leaves the dashboard's active element on the body instead.
   window.addEventListener('focus', () => {
+    if (focusing) return;
     guard();
     const figure = engaged;
     if (!figure || document.activeElement !== parts.get(figure).frame) return;
