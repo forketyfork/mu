@@ -53,6 +53,15 @@ test('Reply in words reads the message too', async (t) => {
   assert.deepEqual(tinted(ui), ['#5']);
 });
 
+test('a click moves no stored reading position', async (t) => {
+  const ui = await open(t);
+  const stored = ui.window.localStorage.getItem(KEY);
+  assert.deepEqual(JSON.parse(stored), { 'dm-lead': 5 }, 'opening the chat read the conversation');
+  ui.$('#messages [data-message="3"] .message-text').click();
+  ui.$('#messages [data-message="4"] .choice-words').click();
+  assert.equal(ui.window.localStorage.getItem(KEY), stored);
+});
+
 test('a message that arrives after the click is tinted', async (t) => {
   const ui = await open(t);
   ui.$('#messages [data-message="5"] .message-text').click();
