@@ -590,6 +590,27 @@
                   </h2>
                   <div class="reminder-rows" id="conversation-reminder-rows"></div>
                 </div>
+                <button
+                  class="chat-count reminder-note"
+                  type="button"
+                  id="conversation-digest"
+                  popovertarget="conversation-digest-list"
+                  aria-haspopup="dialog"
+                  aria-controls="conversation-digest-list"
+                  aria-expanded="false"
+                  hidden
+                ></button>
+                <div
+                  class="reminder-popover"
+                  id="conversation-digest-list"
+                  popover="auto"
+                  role="dialog"
+                  aria-labelledby="conversation-digest-title"
+                >
+                  <h2 class="reminder-popover-title" id="conversation-digest-title">Held for the digest</h2>
+                  <p class="reminder-hint" id="conversation-digest-hint"></p>
+                  <div class="reminder-rows" id="conversation-digest-rows"></div>
+                </div>
                 <span class="chat-count" id="chat-count">0 messages</span
                 ><button class="text-button" type="button" id="invite-members" hidden>Invite agents</button
                 ><button class="button secondary" type="button" id="new-room">＋ Room</button>

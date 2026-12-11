@@ -28,6 +28,8 @@ const READERS = {
     'a message records the chat turn that it was written in',
   "src/server.mjs: if (store.agent(id).status === 'error' && input.status !== 'error' && !runner.active.has(id))":
     "only a chat turn sets the agent's error, so only one can still be writing it",
+  'src/server.mjs: turnConversation: (agentId) => runner.active.get(agentId)?.conversationId ?? null,':
+    'a digest item is grouped by the room of the chat turn that held it',
   'src/server.mjs: while (runner.active.size || runner.explaining.size)': 'close() waits for both kinds',
 };
 

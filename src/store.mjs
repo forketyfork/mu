@@ -25,6 +25,7 @@ export const CHANGE_KINDS = Object.freeze([
   'activities',
   'visuals',
   'reminders',
+  'digest',
   'contexts',
 ]);
 

@@ -22,8 +22,9 @@ class FakeChat extends EventEmitter {
   async connect() {}
   async syncConversation() {}
   close() {}
-  async send(from, text, conversationId) {
-    return this.options.onMessage(crypto.randomUUID(), from, text, conversationId);
+  // A sender that gives its own transport ID, as the digest does, gets one message however often it sends.
+  async send(from, text, conversationId, meta = {}) {
+    return this.options.onMessage(meta.transportId ?? crypto.randomUUID(), from, text, conversationId);
   }
 }
 
@@ -928,6 +929,11 @@ test('the snapshot and every batch after it add up to the current workspace, ste
   await converged('reminder set');
   await call('DELETE', `/api/reminders/${reminder.id}`, {}, lead());
   await converged('reminder cancelled');
+  await call('POST', '/api/digest', { text: 'PR 54 is ready for your merge.' }, lead());
+  await converged('result held for the digest');
+  await call('POST', '/api/messages', { conversationId: 'dm-lead', text: 'Anything new?' });
+  await app.digestWindow.settled();
+  await converged('digest posted');
   const auto = () => ({ ...userHeaders(app), Authorization: `Bearer ${app.identity.issue('auto')}` });
   const visual = await call('POST', '/api/visuals', { source: '# Plan\n\nWhy.\n', conversationId: 'room-a' }, auto());
   await converged('visual written');

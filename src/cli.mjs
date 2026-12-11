@@ -26,6 +26,10 @@ Usage: node src/cli.mjs COMMAND [options]
                    frame under the message, without network access; --title names it, default: the file name)
                   (--choices: 2–6 answers, separated by |, that the dashboard offers the user as buttons; a click
                    sends the label back to the sender as the user's message, quoting the last line of TEXT)
+  say --digest    TEXT  (or --file FILE)  (lead; holds a routine result for your direct chat with the user. Mu posts the
+                   held results there as one message, grouped by room, at the end of each window, on the hour by
+                   default, or at once when the user writes there. Decisions, questions and failures never go this way)
+  digest list     (the results held for the digest)
   attachment      --message MESSAGE_ID  (prints the HTML page attached to a message)
   image           --message MESSAGE_ID [--index N] --out FILE  (saves picture N, default 1, of a message to a new FILE)
   init            [--dry-run] [--accept ROLE_FILE] [--adopt]
@@ -126,7 +130,8 @@ const commandOptions = {
     'task-id',
     'task-title',
   ],
-  say: ['from', 'file', 'conversation', 'room', 'html', 'title', 'choices', 'image'],
+  say: ['from', 'file', 'conversation', 'room', 'html', 'title', 'choices', 'image', 'digest'],
+  'digest:list': [],
   attachment: ['message'],
   image: ['message', 'index', 'out'],
   'room:create': ['id', 'name', 'members', 'from', 'source-conversation'],
@@ -455,7 +460,7 @@ export async function main(
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     return help;
   }
-  if (['room', 'task', 'waiting', 'reminder', 'activity', 'visual'].includes(command)) {
+  if (['room', 'task', 'waiting', 'reminder', 'digest', 'activity', 'visual'].includes(command)) {
     const [action, ...rest] = args;
     if (!action || action === '--help' || action === '-h') return help;
     command = `${command}:${action}`;
@@ -478,6 +483,7 @@ export async function main(
     'amend',
     'source',
     'all',
+    'digest',
   ])
     if (options[flag]) options[flag] = { type: 'boolean' };
   // The options are chosen per command, so parseArgs cannot type the values; every option is a string except the boolean flags.
@@ -564,6 +570,19 @@ export async function main(
           'The text ends with a "Choices:" line, which say posts as plain text: only a final reply turns that line into buttons. Remove the line, end the text with the question, and pass the answers with --choices "A|B".',
         );
       const from = values.from ?? env.MU_AGENT_ID ?? 'user';
+      if (values.digest) {
+        for (const [flag, value] of [
+          ['--conversation', selectedConversation],
+          ['--choices', values.choices],
+          ['--image', values.image],
+          ['--html', values.html],
+        ])
+          if (value !== undefined)
+            throw new Error(
+              `say --digest takes no ${flag}: it holds a routine result for your direct chat with the user. Send a question, a decision, a failure or an attachment with say alone.`,
+            );
+        return request(url, '/api/digest', { method: 'POST', body: { from, text: required(text, 'message text') } });
+      }
       const conversationId = selectedConversation ?? env.MU_CONVERSATION_ID ?? 'common';
       const attachment = values.html === undefined ? undefined : await htmlAttachment(values.html, values.title);
       const images = values.image === undefined ? undefined : await imageUploads(values.image);
@@ -726,6 +745,8 @@ export async function main(
       });
     case 'reminder:list':
       return request(url, '/api/reminders');
+    case 'digest:list':
+      return request(url, '/api/digest');
     case 'reminder:update': {
       const body = { from: values.from ?? env.MU_AGENT_ID ?? 'user' };
       if (values.at !== undefined) body.at = values.at;

@@ -120,6 +120,21 @@ node src/cli.mjs activity unlink --id act-1a2b3c4d --task-id task-44
 
 A waiting card is one plain sentence: Mu rejects message references, links and task IDs in its text. The user removes a card from the dashboard instead of the CLI; the lead is told in its direct chat.
 
+## Digest
+
+The lead holds a routine result for its direct chat with the user instead of posting it at once:
+
+```bash
+node src/cli.mjs say --digest "PR 54 is ready for your merge."
+node src/cli.mjs digest list
+```
+
+- Mu posts the held results in the direct chat as one message, grouped by the room whose session held them, at the end of each window (on the hour by default; see [`digest.everyMinutes`](configuration.md#the-configuration-file)), or at once when the user writes in that chat. The message comes from `system` and wakes nobody.
+- Only the lead holds results. `--digest` takes no `--conversation`, `--choices`, `--image` or `--html`: a question, a decision, a failure or an attachment does not wait, so send it with `say` alone. The text names nobody: Mu refuses a mention in it.
+- Held results survive a restart; one whose window ended while Mu was not running is posted at the next start.
+- `digest list` shows what is held. A posted result leaves the list. The user sees the held results in the dashboard; see [Chat](dashboard.md#chat).
+- A service started before this feature refuses `say --digest`: restart Mu.
+
 ## Reminders
 
 The lead sets a reminder when an agent must act at a time, such as a package that may be published once it is seven days old:

@@ -63,9 +63,10 @@ The seeded file:
 | `piSandbox.writableRoots` | Array of absolute paths | Directories that pi agents may write in addition to their working directory. |
 | `piSandbox.localPorts` | Array of port numbers | Loopback ports that pi agents may connect to, such as a local model proxy. Must not contain Mu's port or the chat server's port. See [pi](harnesses.md#pi). |
 | `adapters.<name>` | `{"command": "...", "args": [...]}` | A custom adapter: a wrapper program that runs another CLI. See [Other CLIs](harnesses.md#other-clis). |
+| `digest.everyMinutes` | Whole number of minutes that divides 1440 | The length of a [digest](cli.md#digest) window. The windows start at UTC midnight; the default, 60, posts held results on the hour. |
 | `pricing.enabled` | `true` or `false` | Whether Mu downloads a model price list to show Codex spend. See [Spend](dashboard.md#spend). |
 
-Mu refuses to start when the file has an unknown key in `pricing`, `piSandbox` or `codexSandbox`, an argument that is not a string, or a role other than `lead` and `worker`. The default configuration does not turn off any sandbox or permission check.
+Mu refuses to start when the file has an unknown key in `pricing`, `digest`, `piSandbox` or `codexSandbox`, an argument that is not a string, or a role other than `lead` and `worker`. The default configuration does not turn off any sandbox or permission check.
 
 ## Environment variables
 
