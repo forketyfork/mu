@@ -80,7 +80,7 @@ You can stop any agent from its card at any time. A stopped agent, or one in `er
 
 At the top of the workspace, the lead lists each decision that blocks a task, in one sentence, for example "Release 1.2 waiting for your approval to push". Tasks that only wait for verification are not listed; they have their cards.
 
-The icon on a card opens its task. Click the card's text to answer: it opens your private chat with the lead, with `> Re: <card text>` already in the message box. The lead removes the card once you have decided; you cannot add or remove cards yourself.
+The icon on a card opens its task. Click the card's text to answer: it opens your private chat with the lead, with `> Re: <card text>` already in the message box. Each card shows how long it has waited ("3 h", "8 d"). The lead removes the card once you have decided. You can also remove a card yourself with **Done**, for example when a decision was settled elsewhere or no longer matters: the card goes, and Mu tells the lead in your private chat which card you dismissed, so it can act on it. You cannot add cards yourself.
 
 ## Focus list
 

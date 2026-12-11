@@ -13,6 +13,7 @@ import {
   contextsAfterSnapshot,
   defaultConversationId,
   filterAgents,
+  formatAge,
   formatBytes,
   initials,
   agentLifecycleActions,
@@ -1623,7 +1624,14 @@ function renderWaiting() {
       reply.type = 'button';
       reply.title = 'Reply to the lead about this';
       reply.addEventListener('click', () => replyToWaiting(card));
-      item.append(reply);
+      const age = node('span', 'waiting-age', formatAge(card.createdAt, Date.now()));
+      age.dataset.since = card.createdAt;
+      age.title = `Waiting since ${new Date(card.createdAt).toLocaleString()}`;
+      const done = node('button', 'waiting-done', 'Done');
+      done.type = 'button';
+      done.title = 'Remove this card: it no longer waits for you';
+      done.addEventListener('click', () => void dismissWaiting(card, done));
+      item.append(reply, age, done);
       const task = state.tasks?.find((candidate) => candidate.id === card.taskId);
       if (task) {
         const open = node('button', 'waiting-task');
@@ -1639,6 +1647,24 @@ function renderWaiting() {
     }),
   );
 }
+
+// The lead is told in its direct chat; the stream then removes the card.
+async function dismissWaiting(card, button) {
+  button.disabled = true;
+  showError('page-error', '');
+  try {
+    await request(`/api/waiting/${encodeURIComponent(card.id)}`, { method: 'DELETE', body: '{}' });
+  } catch (error) {
+    showError('page-error', `Could not dismiss the card: ${error.message}`);
+    button.disabled = false;
+  }
+}
+
+// A card's age moves on while the state stays the same.
+setInterval(() => {
+  for (const age of document.querySelectorAll('.waiting-age'))
+    age.textContent = formatAge(/** @type {HTMLElement} */ (age).dataset.since, Date.now());
+}, 60_000);
 
 const svgIcon = (paths) =>
   `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;

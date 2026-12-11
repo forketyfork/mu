@@ -118,7 +118,7 @@ node src/cli.mjs activity link --id act-1a2b3c4d --task-id task-44
 node src/cli.mjs activity unlink --id act-1a2b3c4d --task-id task-44
 ```
 
-A waiting card is one plain sentence: Mu rejects message references, links and task IDs in its text.
+A waiting card is one plain sentence: Mu rejects message references, links and task IDs in its text. The user removes a card from the dashboard instead of the CLI; the lead is told in its direct chat.
 
 ## Reminders
 

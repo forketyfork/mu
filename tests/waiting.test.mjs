@@ -11,7 +11,8 @@ import { main } from '../src/cli.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, shortTempDir, listenLocal, temporaryMuHome } from './isolation.mjs';
-import { createdAt, fixture, initialState } from './ui-fixture.mjs';
+import { formatAge } from '../public/model.js';
+import { createdAt, fixture, initialState, settle } from './ui-fixture.mjs';
 
 class FakeChat extends EventEmitter {
   constructor(options) {
@@ -103,7 +104,6 @@ test('only the lead changes the waiting list; the user and workers can read it',
   assert.equal((await worker('POST', '/api/waiting', { text: 'Worker adds a card', taskId: task.id })).status, 403);
   assert.equal((await worker('DELETE', `/api/waiting/${card.body.id}`, {})).status, 403);
   assert.equal((await user('POST', '/api/waiting', { text: 'User adds a card', taskId: task.id })).status, 403);
-  assert.equal((await user('DELETE', `/api/waiting/${card.body.id}`, {})).status, 403);
   assert.equal(
     (await user('POST', '/api/waiting', { text: 'User acts as the managed worker', taskId: task.id, from: 'worker' }))
       .status,
@@ -127,6 +127,64 @@ test('only the lead changes the waiting list; the user and workers can read it',
   assert.equal((await lead('DELETE', `/api/waiting/${card.body.id}`, {})).status, 200);
   assert.equal((await lead('DELETE', `/api/waiting/${card.body.id}`, {})).status, 404);
   assert.deepEqual(app.waiting.list(), []);
+});
+
+test('the user dismisses a card, and the lead is told in the direct chat', async (t) => {
+  const { app, user, lead, worker, task } = await team(t, await freePort());
+  const linked = await lead('POST', '/api/waiting', { text: 'Release 1.2 waiting for your go-ahead', taskId: task.id });
+  const unlinked = await lead('POST', '/api/waiting', { text: 'Naming of the project waiting for your choice' });
+  const before = app.store.messages(50, 'dm-lead').length;
+
+  assert.equal((await worker('DELETE', `/api/waiting/${linked.body.id}`, {})).status, 403);
+  assert.equal(app.store.messages(50, 'dm-lead').length, before, 'a refused request tells nobody');
+  assert.equal((await user('DELETE', '/api/waiting/wait-00000000', {})).status, 404);
+
+  assert.deepEqual((await user('DELETE', `/api/waiting/${linked.body.id}`, {})).body, { ok: true });
+  assert.deepEqual(
+    app.waiting.list().map((card) => card.id),
+    [unlinked.body.id],
+  );
+  const notice = app.store.messages(50, 'dm-lead').at(-1);
+  assert.equal(app.store.messages(50, 'dm-lead').length, before + 1);
+  assert.equal(notice.from, 'system');
+  assert.deepEqual(notice.mentions, ['lead']);
+  assert.match(notice.text, /dismissed a "Waiting for you" card/);
+  assert.ok(notice.text.includes('Release 1.2 waiting for your go-ahead'));
+  assert.ok(notice.text.includes(`\`${task.id}\``), 'the task of the card is named');
+  assert.equal((await user('DELETE', `/api/waiting/${linked.body.id}`, {})).status, 404);
+  assert.equal(app.store.messages(50, 'dm-lead').length, before + 1, 'a card is dismissed once');
+
+  assert.equal((await user('DELETE', `/api/waiting/${unlinked.body.id}`, {})).status, 200);
+  const second = app.store.messages(50, 'dm-lead').at(-1);
+  assert.ok(second.text.includes('Naming of the project waiting for your choice'));
+  assert.equal(second.text.includes('task-'), false, 'a card without a task names none');
+});
+
+test('two dismissals of one card at once tell the lead once', async (t) => {
+  const { app, user, lead } = await team(t, await freePort());
+  const card = await lead('POST', '/api/waiting', { text: 'Release waiting for your go-ahead' });
+  const before = app.store.messages(50, 'dm-lead').length;
+  const statuses = (await Promise.all([1, 2].map(() => user('DELETE', `/api/waiting/${card.body.id}`, {})))).map(
+    (reply) => reply.status,
+  );
+  assert.deepEqual(statuses.sort(), [200, 404]);
+  assert.equal(app.store.messages(50, 'dm-lead').length, before + 1);
+});
+
+test('a card stays when the lead cannot be told, and the user sees why', async (t) => {
+  const { app, user, lead } = await team(t, await freePort());
+  const card = await lead('POST', '/api/waiting', { text: 'Release waiting for your go-ahead' });
+  const { createWaiting } = await import('../src/waiting.mjs');
+  const failing = createWaiting({
+    store: app.store,
+    tasks: app.tasks,
+    notify: async () => {
+      throw new Error('The chat is down');
+    },
+  });
+  await assert.rejects(failing.dismiss(card.body.id), /The chat is down/);
+  assert.equal(app.waiting.list().length, 1);
+  assert.equal((await user('DELETE', `/api/waiting/${card.body.id}`, {})).status, 200, 'it can be dismissed later');
 });
 
 test('a card may link a task, which must exist and not be verified, and shows its task in the state', async (t) => {
@@ -160,7 +218,7 @@ test('a card stored before tasks were linked keeps working after the column is a
   app.store.db.prepare("INSERT INTO waiting VALUES ('wait-00000000', 'Old card', '2026-11-06T10:00:00Z')").run();
   const { createWaiting } = await import('../src/waiting.mjs');
   assert.deepEqual(
-    createWaiting({ store: app.store, tasks: app.tasks })
+    createWaiting({ store: app.store, tasks: app.tasks, notify: async () => {} })
       .list()
       .map((row) => ({ ...row })),
     [{ id: 'wait-00000000', text: 'Old card', taskId: null, createdAt: '2026-11-06T10:00:00Z' }],
@@ -217,10 +275,15 @@ test('the CLI sends waiting commands as the calling agent', async (t) => {
   ]);
 });
 
-const withCards = (cards) => ({
+const withCards = (cards, at = createdAt) => ({
   ...initialState(),
-  waiting: cards.map((text, index) => ({ id: `wait-0000000${index}`, text, taskId: 'task-a', createdAt })),
+  waiting: cards.map((text, index) => ({ id: `wait-0000000${index}`, text, taskId: 'task-a', createdAt: at })),
 });
+
+const sentAsUser = (ui) =>
+  ui.requests
+    .filter((request) => request.options?.method === 'DELETE')
+    .map((request) => ({ path: request.path, body: request.options.body }));
 
 test('the dashboard lists cards above the metrics and hides the section when none are waiting', async (t) => {
   const empty = await fixture(t);
@@ -307,4 +370,66 @@ test('a reply typed after the prefill renders outside the quote, which a single 
     true,
     'one newline folds the reply into the quote',
   );
+});
+
+test('formatAge gives the largest whole unit and never a negative age', () => {
+  const now = Date.parse('2026-11-10T12:00:00Z');
+  const ago = (ms) => formatAge(new Date(now - ms).toISOString(), now);
+  assert.equal(ago(30_000), 'just now');
+  assert.equal(ago(-5 * 60_000), 'just now');
+  assert.equal(ago(5 * 60_000), '5 min');
+  assert.equal(ago(59 * 60_000 + 59_000), '59 min');
+  assert.equal(ago(60 * 60_000), '1 h');
+  assert.equal(ago(23 * 3_600_000 + 59 * 60_000), '23 h');
+  assert.equal(ago(24 * 3_600_000), '1 d');
+  assert.equal(ago(9 * 24 * 3_600_000 + 5_000), '9 d');
+});
+
+test('each card shows how long it has waited', async (t) => {
+  const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const state = withCards(['Release waiting for your go-ahead', 'Naming waiting for your choice']);
+  state.waiting[0].createdAt = hoursAgo(3);
+  state.waiting[1].createdAt = hoursAgo(24 * 8);
+  const ui = await fixture(t, { initial: state });
+  assert.deepEqual(
+    [...ui.window.document.querySelectorAll('.waiting-age')].map((age) => age.textContent),
+    ['3 h', '8 d'],
+  );
+  assert.match(ui.$('.waiting-age').title, /^Waiting since /);
+});
+
+test('Done dismisses a card through the API without opening the chat, and the stream removes it', async (t) => {
+  const ui = await fixture(t, { initial: withCards(['Release waiting for your go-ahead', 'Naming waiting for you']) });
+  ui.click('[data-view="workspace"]');
+  const done = ui.window.document.querySelectorAll('.waiting-done');
+  assert.deepEqual(
+    [...done].map((button) => button.textContent),
+    ['Done', 'Done'],
+  );
+  done[1].click();
+  await settle();
+  assert.deepEqual(sentAsUser(ui), [{ path: '/api/waiting/wait-00000001', body: '{}' }]);
+  assert.equal(done[1].disabled, true, 'a second click is refused while the card is going');
+  assert.equal(ui.$('#message-input').value, '', 'dismissing is not replying');
+  ui.update(withCards(['Release waiting for your go-ahead']));
+  assert.deepEqual(
+    [...ui.window.document.querySelectorAll('.waiting-text')].map((card) => card.textContent),
+    ['Release waiting for your go-ahead'],
+  );
+});
+
+test('a refused dismissal keeps the card and says why', async (t) => {
+  const ui = await fixture(t, {
+    initial: withCards(['Release waiting for your go-ahead']),
+    route: (path, options) =>
+      options?.method === 'DELETE'
+        ? Response.json({ error: 'Waiting card was removed meanwhile' }, { status: 409 })
+        : null,
+  });
+  ui.$('.waiting-done').click();
+  await settle();
+  assert.equal(ui.$('#page-error').hidden, false);
+  assert.match(ui.$('#page-error').textContent, /Could not dismiss the card: Waiting card was removed meanwhile/);
+  assert.equal(ui.$('.waiting-done').disabled, false);
+  assert.ok(ui.$('.waiting-text'));
 });
