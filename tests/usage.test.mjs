@@ -532,6 +532,9 @@ test('a turn whose CLI exits 1 after it reported its spend still counts that spe
   assert.equal(spentIn(store, 'failed-session'), 0.05);
 });
 
+// The deadline is the runner's own timer, which the test fires by hand once the runner has read the CLI's report: a
+// deadline that ran on the clock would race the start of the fake CLI, a Node process that takes longer than any short
+// deadline on a loaded machine.
 test('an explanation past its deadline still counts what its CLI reported it spent', async (t) => {
   const cli = await failingClaude(t);
   const { store, runner } = await setup(t, 'claude');
@@ -540,7 +543,15 @@ test('an explanation past its deadline still counts what its CLI reported it spe
   runner.explainTimeoutMs = 500;
   const message = store.addMessage('explained', 'worker', 'Measured.', 'dm-worker');
   store.requestContext(message.id, 'worker');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   runner.kick();
+  const end = Date.now() + 10_000;
+  while (store.agent('worker').usage?.['dm-worker']?.contextTokens !== 36600) {
+    if (Date.now() > end) throw new Error('The runner did not read what the CLI reported');
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  t.mock.timers.tick(500);
+  t.mock.timers.reset();
   await until(() => store.messageContext(message.id).status === 'failed' && !runner.explaining.size);
   assert.match(store.messageContext(message.id).error, /did not finish the explanation/);
   assert.equal(spentIn(store, 'explaining-session'), 0.08);
