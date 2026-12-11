@@ -12,6 +12,7 @@ import { AgentSockets, Identity, bearer } from './identity.mjs';
 import { createTasks } from './tasks.mjs';
 import { createWaiting } from './waiting.mjs';
 import { createReminders, systemClock } from './reminders.mjs';
+import { createDigest, DEFAULT_EVERY_MINUTES, checkedEveryMinutes } from './digest.mjs';
 import { matchExpression, searchInstant, searchLimit } from './search.mjs';
 import { answerText, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
@@ -142,6 +143,7 @@ export async function createApp({
   restartWaitMs = 15 * 60_000,
   reconnectDelayMs = 5000,
   clock = systemClock,
+  digestEveryMinutes = DEFAULT_EVERY_MINUTES,
 } = {}) {
   if (!home) throw new Error('createApp needs the initialized Mu home');
   const resolvedHome = resolve(home);
@@ -232,6 +234,7 @@ export async function createApp({
       return { tasks: tasks.list(), waiting: waiting.list() };
     },
     serviceCode: async () => codeState(loadedCode, await codeSnapshot(root, { configFile })),
+    heldForDigest: (conversationId, after, limit) => digestWindow.heldAfter(conversationId, after, limit),
   });
   const tasks = createTasks({ store, chat, runner });
   leadPromptState.tasks = tasks;
@@ -249,6 +252,13 @@ export async function createApp({
   leadPromptState.waiting = waiting;
   const activities = createActivities({ store, tasks });
   const reminders = createReminders({ store, chat, clock });
+  const digestWindow = createDigest({
+    store,
+    chat,
+    clock,
+    everyMinutes: digestEveryMinutes,
+    turnConversation: (agentId) => runner.active.get(agentId)?.conversationId ?? null,
+  });
   const contexts = createContexts({ store, runner });
   const visuals = createVisuals({
     store,
@@ -327,6 +337,7 @@ export async function createApp({
     waiting: waiting.list(),
     activities: activities.list(),
     reminders: reminders.list(),
+    digest: digestWindow.list(),
     conversations: store.conversations(),
     messages: store
       .conversations()
@@ -674,6 +685,8 @@ export async function createApp({
       visuals: { list: () => visuals.list(), get: (id) => visuals.find(id) },
       // Only pending reminders; a delivered or cancelled one leaves the list.
       reminders: { list: () => reminders.list(), get: (id) => reminders.find(id) },
+      // Only held items; a posted one leaves the list.
+      digest: { list: () => digestWindow.list(), get: (id) => digestWindow.find(id) },
       // The contexts being written and the failed ones; a written one is sent once as it is written, and a dashboard that
       // connects later reads it with its message, as the history pages carry it.
       contexts: {
@@ -1110,6 +1123,7 @@ export async function createApp({
       if (await waiting.handle({ request, response, pathname, body, send, actor })) return;
       if (await activities.handle({ request, response, pathname, body, send, actor })) return;
       if (await reminders.handle({ request, response, pathname, body, send, actor })) return;
+      if (await digestWindow.handle({ request, response, pathname, body, send, actor })) return;
       if (await contexts.handle({ request, response, pathname, body, send, actor })) return;
       if (await visuals.handle({ request, response, pathname, body, send, actor })) return;
       const match = pathname.match(/^\/api\/agents\/([a-z][a-z0-9-]{0,23})(?:\/(stop|inbox|ack))?$/);
@@ -1306,6 +1320,7 @@ export async function createApp({
     waiting,
     activities,
     reminders,
+    digestWindow,
     contexts,
     visuals,
     pricing,
@@ -1327,6 +1342,7 @@ export async function createApp({
       runner.reprice({ fetchMissing: true });
       // Started before the chat, so that reminders that fell due while Mu was down go out as soon as it connects.
       void reminders.start();
+      void digestWindow.start();
       try {
         await chat.start();
       } catch (error) {
@@ -1394,6 +1410,7 @@ export async function createApp({
         stopEventLoopMonitor?.();
         stopEventLoopMonitor = null;
         const remindersStopped = reminders.stop();
+        const digestStopped = digestWindow.stop();
         // The rest of the shutdown still runs, so turns that were terminated are recorded as interrupted.
         let failure = null;
         try {
@@ -1411,6 +1428,7 @@ export async function createApp({
         await runner.repricing;
         chat.close();
         await remindersStopped;
+        await digestStopped;
         store.close();
         lock.release();
         if (failure) throw failure;
@@ -1440,6 +1458,11 @@ export async function loadConfig(filename, { required = false } = {}) {
       );
     if (pricing.enabled !== undefined && typeof pricing.enabled !== 'boolean')
       throw new Error('Invalid pricing.enabled: expected a boolean');
+  }
+  if (config.digest !== undefined) {
+    const { everyMinutes, ...unknown } = object(config.digest);
+    if (Object.keys(unknown).length) throw new Error(`Invalid digest: unknown keys ${Object.keys(unknown).join(', ')}`);
+    if (everyMinutes !== undefined) checkedEveryMinutes(everyMinutes);
   }
   if (config.adapters !== undefined) {
     object(config.adapters);
@@ -1535,6 +1558,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       roleCliArgs: config.roleCliArgs || {},
       piSandbox: config.piSandbox || {},
       codexSandbox: config.codexSandbox || {},
+      digestEveryMinutes: config.digest?.everyMinutes ?? DEFAULT_EVERY_MINUTES,
     });
     const url = await app.start();
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => app.shutdown(0));

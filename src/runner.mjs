@@ -45,6 +45,9 @@ const LARGE_CONTEXT_TOKENS = 300000;
 const MAX_LEAD_TASK_REMINDERS = 20;
 const MAX_CARRIED_DIRECT_MESSAGES = 20;
 const MAX_CARRIED_DIRECT_MESSAGE_CHARS = 400;
+const MAX_CARRIED_DIGEST_ITEMS = 20;
+// A digest item is one result that the user may answer, so it is carried far longer than a message.
+const MAX_CARRIED_DIGEST_ITEM_CHARS = 1000;
 // An explanation is a short answer from what the session already knows. A turn that runs longer has gone astray, and it
 // keeps the agent from its chat messages, so it is ended.
 export const EXPLAIN_TIMEOUT_MS = 10 * 60_000;
@@ -56,6 +59,7 @@ const MU_COMMAND_RULE = (root) =>
   `Use this literal Mu command for every coordination tool call: ${muCommand(root)}. Append the subcommand and arguments. Use this concrete path instead of shell variables so the native CLI permission rule can match it. Run each Mu command as a standalone shell tool call. Do not combine it with other commands using semicolons, pipes, &&, or ||; the native permission rule applies to the whole tool call.`;
 
 /** @typedef {{tasks: Array<{id: string, title: string, status: string, agentIds: string[]}>, waiting: Array<{id: string, text: string, taskId: string|null}>}} LeadTaskContext */
+/** @typedef {{items: Array<{roomId: string, roomName: string, text: string, postedIn: number|null}>, omitted: boolean, cursor: number}} HeldForDigest */
 
 const describeMessages = (ids) =>
   ids.length === 1 ? `message #${ids[0]}` : `messages ${ids.map((id) => '#' + id).join(', ')}`;
@@ -126,12 +130,10 @@ function staleCodeReminder(code) {
   return `${code.message} Pick the moment as mu-changes.md in your skill says; if you cannot restart Mu yourself, tell the user that it needs a restart.\n`;
 }
 
-function shortenDirectMessage(text) {
+function shortenDirectMessage(text, limit = MAX_CARRIED_DIRECT_MESSAGE_CHARS) {
   const plain = text.replace(/\s+/g, ' ').trim();
   const characters = Array.from(plain);
-  return characters.length > MAX_CARRIED_DIRECT_MESSAGE_CHARS
-    ? `${characters.slice(0, MAX_CARRIED_DIRECT_MESSAGE_CHARS - 1).join('')}…`
-    : plain;
+  return characters.length > limit ? `${characters.slice(0, limit - 1).join('')}…` : plain;
 }
 
 // The explanation is the turn's final text as written: a line of choices or NO_REPLY means nothing here.
@@ -226,6 +228,7 @@ export class Runner {
     privatePaths = null,
     leadTaskContext = () => ({ tasks: [], waiting: [] }),
     serviceCode = async () => ({ state: 'current', message: '' }),
+    heldForDigest = (_conversationId, after) => ({ items: [], omitted: false, cursor: after }),
     explainTimeoutMs = EXPLAIN_TIMEOUT_MS,
   }) {
     if (!identity) throw new Error('The runner needs the identity service that issues turn credentials');
@@ -251,6 +254,8 @@ export class Runner {
     this.leadTaskContext = leadTaskContext;
     /** @type {() => Promise<{state: string, message: string}>} */
     this.serviceCode = serviceCode;
+    /** @type {(conversationId: string, after: number, limit: number) => HeldForDigest} */
+    this.heldForDigest = heldForDigest;
     this.explainTimeoutMs = explainTimeoutMs;
     // The chat turns that run now, by agent. What reads this map takes each entry for a chat turn: the turn that a
     // message, a visual or a restart came from, or the work that keeps a worker from being stopped.
@@ -653,6 +658,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       ...(directChatContext && {
         leadDirectChatCursor: directChatContext.cursor,
         leadDirectChatOwnMessageIds: directChatContext.ownMessageIds,
+        leadDirectChatDigestCursor: directChatContext.digestCursor,
       }),
     };
     this.store.updateAgent(agent.id, { pendingResult });
@@ -813,9 +819,21 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
           )
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';
+    // The digest posts these items as a message from Mu, which the lines above leave out, and the user's message that
+    // posts a digest early starts this turn before that message exists, so the items come from the digest itself.
+    const held = this.heldForDigest('dm-lead', agent.leadDirectChatDigestCursor ?? 0, MAX_CARRIED_DIGEST_ITEMS);
+    const digestText = held.items.length
+      ? `Routine results that your other sessions held for the digest of this chat since your last turn; the user reads them in a digest message from Mu here (shortened):\n${held.items
+          .map(
+            (item) =>
+              `- ${item.roomName} (${item.roomId}), ${item.postedIn === null ? 'not posted yet' : `posted in #${item.postedIn}`}: ${shortenDirectMessage(item.text, MAX_CARRIED_DIGEST_ITEM_CHARS)}`,
+          )
+          .join('\n')}${held.omitted ? '\nSome earlier results may be omitted.' : ''}\n`
+      : '';
     return {
-      text,
+      text: text + digestText,
       cursor: highWater,
+      digestCursor: held.cursor,
       ownMessageIds: (agent.leadDirectChatOwnMessageIds || []).filter((id) => id > highWater),
     };
   }
@@ -868,6 +886,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     };
     if (Object.hasOwn(result, 'leadDirectChatCursor')) {
       patch.leadDirectChatCursor = result.leadDirectChatCursor;
+      patch.leadDirectChatDigestCursor = result.leadDirectChatDigestCursor;
       patch.leadDirectChatOwnMessageIds = [
         ...result.leadDirectChatOwnMessageIds,
         ...(sent?.conversationId === 'dm-lead' && sent.from === 'lead' && Number.isSafeInteger(sent.id)

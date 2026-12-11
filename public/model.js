@@ -671,6 +671,7 @@ export const recordKinds = Object.freeze([
   'conversations',
   'visuals',
   'reminders',
+  'digest',
   'contexts',
 ]);
 

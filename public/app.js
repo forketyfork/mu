@@ -531,6 +531,7 @@ function renderConversations() {
   $('conversation-members').title = members.map((member) => member.textContent).join(' · ');
   $('invite-members').hidden = selected?.kind !== 'room';
   renderReminders(selected);
+  renderDigest(selected);
   const prompt = selected
     ? `Message ${selected.kind === 'direct' ? '@' : '# '}${conversationName(selected)}${selected.kind === 'direct' ? ' privately' : ''}`
     : 'Choose a conversation';
@@ -861,6 +862,60 @@ function renderReminders(conversation = state.conversations.find((item) => item.
       return editing;
     }),
   );
+}
+
+// The lead's routine results that Mu holds for the open direct chat, in a note beside the message count and its
+// dropdown. See "Digest" in docs/architecture.md.
+let digestSignature = '';
+const digestClock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+$('conversation-digest-list').addEventListener('beforetoggle', (event) => {
+  if (event.newState !== 'open') return;
+  const note = $('conversation-digest').getBoundingClientRect();
+  $('conversation-digest-list').style.top = `${note.bottom + 8}px`;
+  $('conversation-digest-list').style.right = `${Math.max(12, window.innerWidth - note.right)}px`;
+});
+$('conversation-digest-list').addEventListener('toggle', (event) =>
+  $('conversation-digest').setAttribute('aria-expanded', String(event.newState === 'open')),
+);
+
+function digestRow(item) {
+  const row = node('article', 'reminder-row');
+  row.dataset.digest = item.id;
+  const meta = node('p', 'reminder-meta');
+  const room = state.conversations.find((conversation) => conversation.id === item.roomId);
+  if (item.roomId === item.conversationId) meta.append('From this chat');
+  else {
+    const where = node('button', 'reminder-where', room ? conversationName(room) : item.roomId);
+    where.type = 'button';
+    where.title = 'Open the conversation';
+    where.addEventListener('click', () => {
+      $('conversation-digest-list').hidePopover();
+      openConversation(item.roomId);
+    });
+    meta.append(where);
+  }
+  row.append(meta, node('p', 'reminder-text', item.text));
+  return row;
+}
+
+function renderDigest(conversation = state.conversations.find((item) => item.id === conversationId)) {
+  const here = (state.digest ?? []).filter((item) => item.conversationId === conversation?.id);
+  const signature = JSON.stringify([here, state.conversations.map((item) => [item.id, item.name])]);
+  if (signature === digestSignature) return;
+  digestSignature = signature;
+  const note = $('conversation-digest');
+  note.hidden = !here.length;
+  if (!here.length) {
+    note.textContent = '';
+    $('conversation-digest-list').hidePopover();
+    $('conversation-digest-rows').replaceChildren();
+    return;
+  }
+  const next = digestClock.format(new Date(here.map((item) => item.dueAt).sort()[0]));
+  note.textContent = `${here.length} ${here.length === 1 ? 'update' : 'updates'} held for ${next}`;
+  $('conversation-digest-hint').textContent =
+    `Mu posts them here as one message at ${next}, or as soon as you write in this chat.`;
+  $('conversation-digest-rows').replaceChildren(...here.map(digestRow));
 }
 
 function renderConversationActivity(conversation) {
@@ -2586,6 +2641,7 @@ const allKinds = new Set([
   'conversations',
   'visuals',
   'reminders',
+  'digest',
   'contexts',
   'messages',
   'transport',
@@ -2610,7 +2666,10 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   if (has('agents', 'tasks')) renderAgents();
   if (has('agents', 'tasks')) renderStatusMotion(changes);
   if (has('agents', 'tasks', 'conversations', 'messages')) renderConversations();
-  else if (has('reminders')) renderReminders();
+  else {
+    if (has('reminders')) renderReminders();
+    if (has('digest')) renderDigest();
+  }
   if (has('agents', 'tasks', 'conversations', 'messages', 'visuals')) renderMessages(changes.messages);
   // A context's popover names its agent's state too: waiting while the agent finishes a turn, or writing.
   if (has('contexts', 'agents')) messageContexts.refresh();
@@ -2650,6 +2709,8 @@ function applySnapshot(snapshot) {
     conversations: snapshot.conversations,
     visuals: snapshot.visuals,
     reminders: snapshot.reminders,
+    // A service started before the digest existed sends none.
+    digest: snapshot.digest ?? [],
     // A service started before full contexts existed sends none.
     contexts: contextsAfterSnapshot(previous?.contexts ?? [], snapshot.contexts ?? []),
     transport: snapshot.transport,
