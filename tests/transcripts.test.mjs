@@ -651,25 +651,21 @@ test('long keys are cut within the display limit, at the top and nested', async 
   }
 });
 
-test(
-  'links that loop or leave a pi or Codex sessions directory neither hang the service nor widen the search',
-  { timeout: 15_000 },
-  async (t) => {
-    const { dataDir, codexHome, get } = await workspace(t);
-    const sessions = join(dataDir, 'pi/cheap/sessions');
-    await symlink('.', join(sessions, 'loop'));
-    await symlink('..', join(sessions, 'up'));
-    await symlink('/', join(sessions, '--project--/root'));
-    await symlink('..', join(codexHome, 'sessions/2026/up'));
-    for (const path of [
-      '/api/agents/cheap/transcript?conversation=common',
-      '/api/agents/coder/transcript?conversation=common',
-    ]) {
-      const page = await get(path);
-      assert.equal(page.status, 200, JSON.stringify(page.body));
-    }
-  },
-);
+test('links that loop or leave a pi or Codex sessions directory neither hang the service nor widen the search', async (t) => {
+  const { dataDir, codexHome, get } = await workspace(t);
+  const sessions = join(dataDir, 'pi/cheap/sessions');
+  await symlink('.', join(sessions, 'loop'));
+  await symlink('..', join(sessions, 'up'));
+  await symlink('/', join(sessions, '--project--/root'));
+  await symlink('..', join(codexHome, 'sessions/2026/up'));
+  for (const path of [
+    '/api/agents/cheap/transcript?conversation=common',
+    '/api/agents/coder/transcript?conversation=common',
+  ]) {
+    const page = await get(path);
+    assert.equal(page.status, 200, JSON.stringify(page.body));
+  }
+});
 
 // Runs action once, right after readContained resolves the transcript's real path and before it opens the file.
 function afterRealpath(t, path, action) {

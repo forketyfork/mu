@@ -198,46 +198,38 @@ const until = async (condition) => {
   assert.ok(condition(), 'condition was not reached');
 };
 
-test(
-  'a send to a conversation that is being evicted waits for the eviction and then rejoins it',
-  { timeout: 5000 },
-  async (t) => {
-    const { broker, chat, delivered } = await fixture(t, { maxChannels: 3, partConfirmDelay: 20 });
-    await chat.send('user', 'one', 'dm-agent-0');
-    await chat.send('user', 'two', 'dm-agent-1');
-    // #mu, agent-0 and agent-1 fill the cap; joining agent-2 evicts the least recently used, agent-0.
-    const joining = chat.send('user', 'three', 'dm-agent-2');
-    await until(() => broker.partLog.some((entry) => entry.channel === '#mu-dm-agent-0'));
-    const racing = chat.send('agent-0', 'while it leaves', 'dm-agent-0');
-    assert.deepEqual([await settled(joining), await settled(racing)], ['delivered', 'delivered']);
-    assert.deepEqual(
-      delivered.map((item) => item.conversationId),
-      ['dm-agent-0', 'dm-agent-1', 'dm-agent-2', 'dm-agent-0'],
-    );
-    assert.ok(chat.joinedChannels.get('mu-observer').size <= 3);
-    assert.deepEqual(
-      broker.partLog.slice(0, 3).map((entry) => entry.nick),
-      ['user', 'agent-0', 'mu-observer'],
-      'members leave before the observer',
-    );
-  },
-);
+test('a send to a conversation that is being evicted waits for the eviction and then rejoins it', async (t) => {
+  const { broker, chat, delivered } = await fixture(t, { maxChannels: 3, partConfirmDelay: 20 });
+  await chat.send('user', 'one', 'dm-agent-0');
+  await chat.send('user', 'two', 'dm-agent-1');
+  // #mu, agent-0 and agent-1 fill the cap; joining agent-2 evicts the least recently used, agent-0.
+  const joining = chat.send('user', 'three', 'dm-agent-2');
+  await until(() => broker.partLog.some((entry) => entry.channel === '#mu-dm-agent-0'));
+  const racing = chat.send('agent-0', 'while it leaves', 'dm-agent-0');
+  assert.deepEqual([await settled(joining), await settled(racing)], ['delivered', 'delivered']);
+  assert.deepEqual(
+    delivered.map((item) => item.conversationId),
+    ['dm-agent-0', 'dm-agent-1', 'dm-agent-2', 'dm-agent-0'],
+  );
+  assert.ok(chat.joinedChannels.get('mu-observer').size <= 3);
+  assert.deepEqual(
+    broker.partLog.slice(0, 3).map((entry) => entry.nick),
+    ['user', 'agent-0', 'mu-observer'],
+    'members leave before the observer',
+  );
+});
 
-test(
-  'concurrent first sends to new conversations never take the observer past the cap',
-  { timeout: 5000 },
-  async (t) => {
-    const { broker, chat, all, delivered } = await fixture(t, { maxChannels: 3, partConfirmDelay: 5 });
-    const results = await Promise.all(
-      all.slice(1, 9).map((conversation) => settled(chat.send('user', 'hello', conversation.id))),
-    );
-    assert.deepEqual(results, Array(8).fill('delivered'));
-    assert.equal(delivered.length, 8);
-    assert.ok(broker.peak <= 3, `peak per-client channels ${broker.peak}`);
-  },
-);
+test('concurrent first sends to new conversations never take the observer past the cap', async (t) => {
+  const { broker, chat, all, delivered } = await fixture(t, { maxChannels: 3, partConfirmDelay: 5 });
+  const results = await Promise.all(
+    all.slice(1, 9).map((conversation) => settled(chat.send('user', 'hello', conversation.id))),
+  );
+  assert.deepEqual(results, Array(8).fill('delivered'));
+  assert.equal(delivered.length, 8);
+  assert.ok(broker.peak <= 3, `peak per-client channels ${broker.peak}`);
+});
 
-test('an eviction that the broker does not carry out fails instead of looping', { timeout: 5000 }, async (t) => {
+test('an eviction that the broker does not carry out fails instead of looping', async (t) => {
   const { chat } = await fixture(t, { maxChannels: 3 });
   await chat.send('user', 'one', 'dm-agent-0');
   await chat.send('user', 'two', 'dm-agent-1');

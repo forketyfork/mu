@@ -94,6 +94,11 @@ export default tseslint.config(
           message:
             'Do not wait against a deadline: use until from tests/wait.mjs, which has none. The per-test timeout of the test scripts ends a wait that never finishes.',
         },
+        {
+          selector: "CallExpression[callee.name='test'] > ObjectExpression > Property[key.name='timeout']",
+          message:
+            'Do not give a test a timeout of its own: the per-test timeout of the test scripts ends a test that hangs, and a shorter one fails it on a busy machine.',
+        },
       ],
     },
   },
