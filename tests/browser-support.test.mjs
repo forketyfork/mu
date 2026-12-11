@@ -7,7 +7,7 @@ import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { startBrowser } from './browser/support.mjs';
+import { sleep, startBrowser } from './browser/support.mjs';
 import { shortTempDir } from './isolation.mjs';
 
 async function standIn(t, script) {
@@ -137,26 +137,52 @@ test('starts a browser that leaves a helper', async (t) => {
 });
 
 test('the profile of a browser is deleted although its helpers write to it until they are stopped', async (t) => {
-  // Chrome's helpers keep writing to the profile while it is deleted, and the deletion fails with ENOTEMPTY unless the
-  // whole group of processes is stopped first. The stand-in leaves such a helper in its group and exits.
+  // Chrome's helpers keep writing to the profile while it is deleted. The deletion fails with ENOTEMPTY unless the whole
+  // group of processes is stopped first, and kill returns before the processes are gone: a deletion right after it can
+  // be undone by a helper that has not died yet. The stand-in leaves helpers in its group that run `mkdir -p` over and
+  // over, and exits. One round of the race lost it in about 4 of 10 runs before the fix, so the test runs several.
+  const ROUNDS = 6;
   const directory = await shortTempDir(t, 'browser');
-  const profileFile = join(directory, 'profile.path');
-  const pidFile = join(directory, 'writer.pid');
+  const profilesFile = join(directory, 'profiles');
+  const groupsFile = join(directory, 'groups');
+  const lines = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean);
   t.after(async () => {
-    const pid = Number(await readFile(pidFile, 'utf8').catch(() => 0));
-    if (pid) process.kill(pid, 'SIGKILL');
+    for (const group of await lines(groupsFile)) {
+      try {
+        process.kill(-Number(group), 'SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+      }
+    }
   });
   const chrome = await standIn(
     t,
     `for argument; do case "$argument" in --user-data-dir=*) profile="\${argument#*=}";; esac; done
-echo "$profile" > '${profileFile}'
-(while :; do mkdir -p "$profile/Default/Cache"; echo x > "$profile/Default/Cache/f$RANDOM"; done) &
-echo $! > '${pidFile}'
+echo "$profile" >> '${profilesFile}'
+echo $$ >> '${groupsFile}'
+for writer in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+  (while :; do mkdir -p "$profile/Default/Cache/$writer"; echo x > "$profile/Default/Cache/$writer/f$RANDOM"; done) &
+done
 exit 3`,
   );
-  await t.test('starts the browser', async (inner) => {
-    await startBrowser(inner, { chrome }).catch(() => {});
-  });
-  const profile = (await readFile(profileFile, 'utf8')).trim();
-  await assert.rejects(stat(profile), { code: 'ENOENT' }, `${profile} is still there`);
+  for (let round = 1; round <= ROUNDS; round++) {
+    await t.test(`starts the browser, round ${round}`, async (inner) => {
+      await startBrowser(inner, { chrome }).catch(() => {});
+    });
+  }
+  // A write that was late would have come by now.
+  await sleep(200);
+  const profiles = await lines(profilesFile);
+  assert.equal(profiles.length, ROUNDS);
+  const left = (
+    await Promise.all(
+      profiles.map((profile) =>
+        stat(profile).then(
+          () => profile,
+          () => null,
+        ),
+      ),
+    )
+  ).filter(Boolean);
+  assert.deepEqual(left, [], 'profiles that came back or were never deleted');
 });
