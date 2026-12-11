@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { shortTempDir } from './isolation.mjs';
 
 // Two overlapping `npm test` runs share the machine's ports, so a test that binds a number of its own fails whenever another run holds it.
@@ -58,4 +60,19 @@ test('a temporary directory still exists when the cleanup that the test register
   });
   assert.equal(existedInCleanup, true);
   assert.equal(existsSync(directory), true);
+});
+
+test('a temporary directory is gone once the process that made it has exited', async () => {
+  const script = `
+    import { writeFile } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { shortTempDir } from ${JSON.stringify(new URL('isolation.mjs', import.meta.url).href)};
+    const directory = await shortTempDir(null, 'exit');
+    await writeFile(join(directory, 'file'), 'x');
+    console.log(directory);
+  `;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script]);
+  const directory = stdout.trim();
+  assert.match(directory, /mu-exit-/);
+  assert.equal(existsSync(directory), false);
 });

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { after } from 'node:test';
 import { createServer } from 'node:net';
-import { chmod, copyFile, lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { chmod, copyFile, lstat, mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initializeHome } from '../src/home.mjs';
@@ -11,8 +11,18 @@ const temporaryDirectories = new Set();
 
 // The runner runs the hooks of a test in the order they were registered, so a directory that a test removes in its own
 // `t.after` goes before the server or child process that the test registered later has stopped. A writer that is still
-// alive makes the removal fail with ENOTEMPTY. The directories go once the file's last test has ended.
-after(() => Promise.all([...temporaryDirectories].map((directory) => rm(directory, { recursive: true, force: true }))));
+// alive makes the removal fail with ENOTEMPTY. The directories go when the file's process exits, after every hook has
+// run. This is not a hook of the runner: a directory with thousands of files takes seconds to remove on a busy machine,
+// and the exit guard counts that time against the file.
+process.on('exit', () => {
+  for (const directory of temporaryDirectories) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      process.stderr.write(`Could not remove the temporary directory ${directory}: ${error.message}\n`);
+    }
+  }
+});
 
 // Agent sockets live in the data directory and a Unix socket path holds about 100 bytes, so a test
 // data directory must not depend on how deep the checkout is. The system temporary directory is short.

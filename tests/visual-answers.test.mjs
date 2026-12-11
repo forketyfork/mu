@@ -13,6 +13,7 @@ import {
   unseen,
 } from '../src/visual-format.mjs';
 import { team } from './visuals-fixture.mjs';
+import { cheapestCpuMillis, cpuMillisOf } from './cpu.mjs';
 
 const fence = (fields) => `\`\`\`form\n${JSON.stringify({ fields }, null, 2)}\n\`\`\``;
 const DATABASE = {
@@ -842,18 +843,21 @@ test('a heading can show its section only for an answer, and the condition is pa
       condition,
     );
   // A long heading is read in one pass.
-  const started = performance.now();
-  for (const heading of [
-    `## a${' '.repeat(200_000)}x when="a=b"}`,
-    `## {#a${' when="'.repeat(40_000)}"}`,
-    `## a ${'{#a '.repeat(40_000)}when="a=b"}`,
-  ])
-    try {
-      parseDocument(heading);
-    } catch {
-      // Refused or read: either way, quickly.
-    }
-  assert.ok(performance.now() - started < 300);
+  const cost = () =>
+    cpuMillisOf(() => {
+      for (const heading of [
+        `## a${' '.repeat(200_000)}x when="a=b"}`,
+        `## {#a${' when="'.repeat(40_000)}"}`,
+        `## a ${'{#a '.repeat(40_000)}when="a=b"}`,
+      ])
+        try {
+          parseDocument(heading);
+        } catch {
+          // Refused or read: either way, quickly.
+        }
+    });
+  const cheapest = cheapestCpuMillis(cost, 300);
+  assert.ok(cheapest < 300, `reading took ${Math.round(cheapest)} ms of CPU time at best`);
 });
 
 test('a condition names a choice, multi or toggle question of an earlier section, and one of its answers', async (t) => {

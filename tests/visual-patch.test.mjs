@@ -13,6 +13,7 @@ import {
 import { lineRow, quoteOf, textIndex } from '../public/visual/anchor.js';
 import { createPatches } from '../public/visual/patch.js';
 import { createRenderer } from '../public/visual/render.js';
+import { cheapestCpuMillis, cpuMillisOf } from './cpu.mjs';
 
 const lines = (...rows) => rows.join('\n');
 
@@ -291,18 +292,21 @@ test('the patch blocks of one version take exactly as many lines together as the
 
 test('a patch is read in time proportional to its length', () => {
   // A hunk header of a long run of digits and spaces, and a long line, must not make the pattern backtrack.
-  const started = performance.now();
-  for (const text of [
-    `--- a\n+++ a\n@@ -${'1'.repeat(100_000)}`,
-    `--- a\n+++ a\n@@ -1 +1 @@${' '.repeat(100_000)}x`,
-    `--- a\n+++ a\n@@ -1 +1 @@\n-${'x'.repeat(100_000)}\n+y`,
-  ])
-    try {
-      parsePatch(text);
-    } catch {
-      // Refused or not, it must be quick.
-    }
-  assert.ok(performance.now() - started < 200);
+  const cost = () =>
+    cpuMillisOf(() => {
+      for (const text of [
+        `--- a\n+++ a\n@@ -${'1'.repeat(100_000)}`,
+        `--- a\n+++ a\n@@ -1 +1 @@${' '.repeat(100_000)}x`,
+        `--- a\n+++ a\n@@ -1 +1 @@\n-${'x'.repeat(100_000)}\n+y`,
+      ])
+        try {
+          parsePatch(text);
+        } catch {
+          // Refused or not, it must be quick.
+        }
+    });
+  const cheapest = cheapestCpuMillis(cost, 200);
+  assert.ok(cheapest < 200, `parsing took ${Math.round(cheapest)} ms of CPU time at best`);
 });
 
 test('a character that a reader does not see is cut out of a line as its code point, and a tab or emoji stays', () => {
