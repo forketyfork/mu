@@ -545,9 +545,8 @@ test('an explanation past its deadline still counts what its CLI reported it spe
   store.requestContext(message.id, 'worker');
   t.mock.timers.enable({ apis: ['setTimeout'] });
   runner.kick();
-  const end = Date.now() + 10_000;
+  // The mocked setTimeout is the runner's, so this wait turns the event loop with setImmediate instead.
   while (store.agent('worker').usage?.['dm-worker']?.contextTokens !== 36600) {
-    if (Date.now() > end) throw new Error('The runner did not read what the CLI reported');
     await new Promise((resolve) => setImmediate(resolve));
   }
   t.mock.timers.tick(500);

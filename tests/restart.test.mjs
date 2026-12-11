@@ -520,6 +520,30 @@ test('a start check that cannot spawn its process fails the check instead of end
   );
 });
 
+// A machine so busy that the new process needs seconds to answer is no reason to refuse the restart: the limit of the
+// check as a whole decides.
+test('a start check waits for a checked process that answers its first request after more than five seconds', async (t) => {
+  const clean = cleanup(t);
+  const root = await clean.dir('slow');
+  await mkdir(join(root, 'src'));
+  await writeFile(
+    join(root, 'src/server.mjs'),
+    `import http from 'node:http';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+writeFileSync(join(process.env.MU_DATA_DIR, 'user-token'), 'checked\\n');
+const server = http.createServer((request, response) => setTimeout(() => response.end(JSON.stringify({pid: process.pid})), 5500));
+server.listen(Number(process.env.MU_PORT), '127.0.0.1', () => console.log('Mu dashboard: checked'));
+process.on('SIGTERM', () => server.closeAllConnections() || server.close(() => process.exit(0)));
+`,
+  );
+  const dataDir = await clean.dir('live'),
+    store = new Store(join(dataDir, 'mu.sqlite'));
+  clean.close(() => store.close());
+  const checked = await startCheck({ root, home: await clean.dir('home'), store, dataDir });
+  assert.ok(checked.checkedAt);
+});
+
 test('a start check after a package-manager upgrade runs the stable path of the node that started the service', async (t) => {
   const clean = cleanup(t);
   const prefix = await clean.dir('prefix'),

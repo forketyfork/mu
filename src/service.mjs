@@ -274,7 +274,7 @@ export async function startCheck({
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/service`, {
         headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(Math.max(Math.min(5000, remaining()), 1)),
+        signal: AbortSignal.timeout(Math.max(remaining(), 1)),
       });
       answer = { status: response.status, body: await response.json() };
     } catch (error) {
