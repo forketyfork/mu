@@ -33,7 +33,7 @@ A Codex agent fails its turn if the path of Mu's data directory contains a comma
 
 ## Uploaded files
 
-The prompt for a message with an uploaded file includes its display name and absolute path under Mu's `uploads/` directory. Claude and manual agents can read it with the service user's permissions. Codex and pi receive the path but their current sandbox denies Mu's whole data directory, including uploads; they can save a member-visible file with `file --message ID --index N --out FILE`, which downloads it through Mu's membership-checked API. A supported image still reaches an image-taking CLI through the image input described above. A direct sandbox exception for `uploads/` would expose files from every conversation to each agent; see [Security](security.md#uploaded-files).
+The prompt for a message with an uploaded file includes its display name and absolute path under Mu's `uploads/` directory. Claude and manual agents can read it with the service user's permissions. Codex and pi receive the path but their current sandbox denies Mu's whole data directory, including uploads; they can save a member-visible file with `file --message ID --index N --out FILE`, which downloads it through Mu's membership-checked API. A forwarded upload follows the same path and file command, with access checked against the new message's conversation. A supported image still reaches an image-taking CLI through the image input described above. A direct sandbox exception for `uploads/` would expose files from every conversation to each agent; see [Security](security.md#uploaded-files).
 
 ## Model and effort per agent
 
