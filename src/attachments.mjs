@@ -3,6 +3,7 @@
 import { unseen } from './visual-spec.mjs';
 import { httpError as bad } from './http-error.mjs';
 import { imagePlaceholder } from './images.mjs';
+import { filePlaceholder } from './uploads.mjs';
 
 export const MAX_HTML_BYTES = 256 * 1024;
 export const MAX_TITLE_LENGTH = 80;
@@ -62,10 +63,10 @@ export const choicesPlaceholder = (choices) =>
   `[Choices for the user: ${choices.join(' | ')}; the user clicks one in the Mu dashboard or writes a reply]`;
 
 /**
- * The text of a message as a reader without the dashboard gets it: its words, then the placeholders of its images,
+ * The text of a message as a reader without the dashboard gets it: its words, placeholders of its images and files,
  * its attachment and its choices. `image` writes the line of one picture; a turn prompt says there whether the
  * picture came with the prompt.
- * @param {{ id?: number, text: string, images?: import('./images.mjs').ImageInfo[], attachment?: { type: string, title: string, bytes: number }, choices?: string[] }} message
+ * @param {{ id?: number, text: string, images?: import('./images.mjs').ImageInfo[], files?: {name: string, bytes: number, path: string}[], attachment?: { type: string, title: string, bytes: number }, choices?: string[] }} message
  * @param {(image: import('./images.mjs').ImageInfo, index: number, count: number) => string} [image]
  */
 export const plainMessageText = (
@@ -75,6 +76,7 @@ export const plainMessageText = (
   [
     message.text,
     ...(message.images ?? []).map((picture, index, all) => image(picture, index + 1, all.length)),
+    ...(message.files ?? []).map((file, index) => filePlaceholder(file, message.id, index + 1)),
     ...(message.attachment ? [attachmentPlaceholder(message.attachment)] : []),
     ...(message.choices ? [choicesPlaceholder(message.choices)] : []),
   ].join('\n');

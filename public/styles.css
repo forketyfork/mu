@@ -3592,6 +3592,18 @@ button.task-result {
   object-fit: contain;
 }
 
+.message-image-name {
+  display: block;
+  max-width: 320px;
+  padding: var(--space-4px) var(--space-8px);
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-12px);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .message-image-error {
   position: absolute;
   inset: 0;
@@ -3602,6 +3614,66 @@ button.task-result {
   color: var(--status-error-ink);
   font-size: var(--font-size-13px);
   text-align: center;
+}
+
+.message-files {
+  display: grid;
+  gap: var(--space-6px);
+  max-width: min(100%, 560px);
+  margin: var(--space-10px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8px);
+  min-width: 0;
+  padding: var(--space-6px) var(--space-8px);
+  border: 1px solid var(--markdown-body-pre-edge);
+  border-radius: var(--border-radius-8px);
+  background: var(--markdown-body-pre-surface);
+}
+
+.message-file-type {
+  display: grid;
+  flex: 0 0 38px;
+  place-items: center;
+  height: 38px;
+  overflow: hidden;
+  border-radius: var(--border-radius-6px);
+  background: var(--markdown-body-pre-edge);
+  color: var(--muted);
+  font-size: var(--font-size-11px);
+  font-weight: var(--font-weight-600);
+}
+
+.message-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: var(--font-size-13px);
+}
+
+.message-file-size {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-12px);
+  white-space: nowrap;
+}
+
+.message-file-download {
+  flex: none;
+  font-size: var(--font-size-13px);
+}
+
+.message-file-error {
+  color: var(--status-error-ink);
+  font-size: var(--font-size-12px);
 }
 
 .image-viewer {
@@ -3895,8 +3967,8 @@ button.task-result {
   border-color: var(--mention-button-hover-edge);
 }
 
-/* The pictures that the next message carries, between the text and the controls. */
-.composer-images {
+/* The files that the next message carries, between the text and the controls. */
+.composer-files {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-8px);
@@ -3905,15 +3977,23 @@ button.task-result {
   list-style: none;
 }
 
-.composer-images[hidden] {
+.composer-files[hidden] {
   display: none;
 }
 
-.composer-image {
+.composer-upload-status {
+  margin: 0;
+  padding: 0 var(--space-12px) var(--space-4px);
+  color: var(--muted);
+  font-size: var(--font-size-12px);
+}
+
+.composer-file {
   display: flex;
   align-items: center;
   gap: var(--space-8px);
   max-width: 100%;
+  min-width: 0;
   padding: var(--space-4px);
   border: 1px solid var(--markdown-body-pre-edge);
   border-radius: var(--border-radius-8px);
@@ -3922,15 +4002,29 @@ button.task-result {
   color: var(--muted);
 }
 
-.composer-image-picture {
+.composer-file-picture,
+.composer-file-icon {
   display: block;
+  flex: 0 0 44px;
   width: 44px;
   height: 44px;
-  object-fit: cover;
   border-radius: var(--border-radius-6px);
 }
 
-.composer-image-name {
+.composer-file-picture {
+  object-fit: cover;
+}
+
+.composer-file-icon {
+  display: grid;
+  place-items: center;
+  background: var(--markdown-body-pre-edge);
+  color: var(--muted);
+  font-size: var(--font-size-11px);
+  font-weight: var(--font-weight-600);
+}
+
+.composer-file-name {
   min-width: 0;
   max-width: 220px;
   overflow: hidden;
@@ -3938,7 +4032,14 @@ button.task-result {
   white-space: nowrap;
 }
 
-.composer-image-remove {
+.composer-file-size {
+  flex: none;
+  font-size: var(--font-size-12px);
+  white-space: nowrap;
+}
+
+.composer-file-remove {
+  flex: none;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -3950,7 +4051,7 @@ button.task-result {
   line-height: var(--line-height-1);
 }
 
-.composer-image-remove:hover {
+.composer-file-remove:hover {
   background: var(--mention-button-hover-surface);
   border-color: var(--mention-button-hover-edge);
 }
