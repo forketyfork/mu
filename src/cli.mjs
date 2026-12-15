@@ -20,9 +20,10 @@ Usage: node src/cli.mjs COMMAND [options]
                   (--model: the native CLI's model name or alias for claude, codex and pi; required for pi; default: the CLI's configured model)
                   (--effort: reasoning effort for every turn; claude: low|medium|high|xhigh|max,
                    codex: none|minimal|low|medium|high|xhigh|max, pi: off|minimal|low|medium|high|xhigh|max; default: the CLI's)
-  say             [--from ID] [--conversation ID] TEXT  (or --file FILE) [--image FILE]... [--html FILE [--title TITLE]] [--choices "Yes|No"]
+  say             [--from ID] [--conversation ID] TEXT  (or --file FILE) [--image FILE]... [--attach-from MESSAGE_ID[:INDEX]]... [--html FILE [--title TITLE]] [--choices "Yes|No"]
                   (--image: attach a PNG, JPEG, GIF or WebP picture, at most 8 MiB and 8000 pixels a side; repeat for
                    up to 4. The dashboard shows it under the message, and an agent that receives it sees it)
+                  (--attach-from: attach a stored file from a member-visible message; omit :INDEX to attach every file)
                   (--html: attach a self-contained HTML page, at most 256 KiB, that the dashboard runs in a sandboxed
                    frame under the message, without network access; --title names it, default: the file name)
                   (--choices: 2–6 answers, separated by |, that the dashboard offers the user as buttons; a click
@@ -137,7 +138,7 @@ const commandOptions = {
     'task-id',
     'task-title',
   ],
-  say: ['from', 'file', 'conversation', 'room', 'html', 'title', 'choices', 'image', 'digest'],
+  say: ['from', 'file', 'conversation', 'room', 'html', 'title', 'choices', 'image', 'attach-from', 'digest'],
   'digest:list': [],
   attachment: ['message'],
   image: ['message', 'index', 'out'],
@@ -494,6 +495,7 @@ export async function main(
   const options = Object.fromEntries([...allowed, 'url'].map((name) => [name, { type: 'string' }]));
   options.help = { type: 'boolean', short: 'h' };
   if (options.image && command === 'say') options.image = { type: 'string', multiple: true };
+  if (options['attach-from'] && command === 'say') options['attach-from'] = { type: 'string', multiple: true };
   for (const flag of [
     'include-verified',
     'include-checked',
@@ -587,6 +589,14 @@ export async function main(
       if (values.file && positionals.length) throw new Error('Use either message text or --file.');
       if (values.title !== undefined && values.html === undefined)
         throw new Error('--title names an --html attachment.');
+      const attachFrom = (values['attach-from'] ?? []).map((reference) => {
+        const match = /^(\d+)(?::(\d+))?$/.exec(reference);
+        if (!match) throw new Error('--attach-from must be MESSAGE_ID or MESSAGE_ID:INDEX.');
+        return {
+          messageId: integer(match[1], '--attach-from message ID', 1),
+          ...(match[2] === undefined ? {} : { index: integer(match[2], '--attach-from index', 1, MAX_MESSAGE_FILES) }),
+        };
+      });
       const text = values.file ? await readFile(values.file, 'utf8') : positionals.join(' ');
       if (endsWithChoicesLine(text))
         throw new Error(
@@ -598,6 +608,7 @@ export async function main(
           [values.room === undefined ? '--conversation' : '--room', selectedConversation],
           ['--choices', values.choices],
           ['--image', values.image],
+          ['--attach-from', values['attach-from']],
           ['--html', values.html],
         ])
           if (value !== undefined)
@@ -618,6 +629,7 @@ export async function main(
           text: required(text, 'message text'),
           ...(attachment && { attachment }),
           ...(images && { images }),
+          ...(attachFrom.length && { attachFrom }),
           ...(choices && { choices }),
         },
       });
@@ -634,6 +646,10 @@ export async function main(
       if (choices && !sent.choices)
         throw new Error(
           `Mu posted message #${sent.id} without its choices: the running service is older than this CLI. Restart Mu, then ask again.`,
+        );
+      if (attachFrom.length && (sent.files?.length ?? 0) < attachFrom.length)
+        throw new Error(
+          `Mu posted message #${sent.id} without the forwarded files: the running service is older than this CLI. Restart Mu, then send the files again.`,
         );
       // A managed turn also posts its final text to its own conversation. The turn prompt says so, but a context
       // compaction in the middle of the turn drops the prompt, and the agent then answers twice: with this message and

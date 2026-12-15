@@ -66,12 +66,16 @@ test('uploads are private, attached to member-visible messages and served as ine
   app.runner.paused = true;
   app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
   app.store.createAgent({ id: 'worker', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
+  app.store.createAgent({ id: 'outsider', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
+  app.store.createConversation({ id: 'worker-room', kind: 'room', name: 'Worker room', members: ['lead', 'worker'] });
   t.after(async () => {
     app.runner.active.clear();
     await app.close();
   });
   const url = `http://127.0.0.1:${port}`;
   const user = userHeaders(app);
+  const workerHeaders = { Authorization: `Bearer ${app.identity.issue('worker')}` };
+  const outsiderHeaders = { Authorization: `Bearer ${app.identity.issue('outsider')}` };
   const call = (path, { method = 'GET', headers = user, body = undefined } = {}) =>
     fetch(`${url}${path}`, { method, headers, body });
   const sendUpload = (name, data, headers = user) =>
@@ -141,12 +145,55 @@ test('uploads are private, attached to member-visible messages and served as ine
   assert.equal(
     (
       await call(`/api/messages/${message.id}/files/1`, {
-        headers: { Authorization: `Bearer ${app.identity.issue('worker')}` },
+        headers: workerHeaders,
       })
     ).status,
     404,
   );
   assert.equal((await call(`/api/messages/${message.id}/files/1`, { headers: agentHeaders })).status, 200);
+  assert.equal((await call(`/api/messages/${message.id}`, { headers: workerHeaders })).status, 404);
+  const unauthorizedForward = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...workerHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@lead This sender cannot see the source',
+      attachFrom: [{ messageId: message.id }],
+    }),
+  });
+  assert.equal(unauthorizedForward.status, 404);
+  const forwardedResponse = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...agentHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@worker Here is the file',
+      attachFrom: [{ messageId: message.id }],
+    }),
+  });
+  assert.equal(forwardedResponse.status, 201);
+  const forwardedMessage = await forwardedResponse.json();
+  assert.deepEqual(forwardedMessage.files, [message.files[0]]);
+  assert.deepEqual(app.store.inbox('worker').at(-1).files, forwardedMessage.files);
+  const forwardedFile = await call(`/api/messages/${forwardedMessage.id}/files/1`, { headers: workerHeaders });
+  assert.equal(forwardedFile.status, 200);
+  assert.equal(Buffer.from(await forwardedFile.arrayBuffer()).toString(), bytes.toString());
+  assert.equal((await call(`/api/messages/${forwardedMessage.id}/files/1`, { headers: outsiderHeaders })).status, 404);
+  const workerHistory = await call('/api/conversations/worker-room/messages?limit=20', { headers: workerHeaders });
+  assert.equal(workerHistory.status, 200);
+  assert.deepEqual((await workerHistory.json()).messages.at(-1).files, forwardedMessage.files);
+  const dashboardMessage = await call(`/api/messages/${forwardedMessage.id}`, { headers: workerHeaders });
+  assert.deepEqual((await dashboardMessage.json()).files, forwardedMessage.files);
+  const downloadedForward = join(dataDir, 'forwarded-worker-file.txt');
+  assert.match(
+    await main(['file', '--message', String(forwardedMessage.id), '--out', downloadedForward], {
+      MU_URL: url,
+      MU_AGENT_ID: 'worker',
+      MU_TOKEN: app.identity.issue('worker'),
+    }),
+    new RegExp(`Saved file 1 of message #${forwardedMessage.id} \\(quarter plan\\.txt, ${bytes.length} B\\)`),
+  );
+  assert.deepEqual(await readFile(downloadedForward), bytes);
   const downloadedFile = join(dataDir, 'downloaded-file.txt');
   assert.match(
     await main(['file', '--message', String(message.id), '--out', downloadedFile], {
@@ -214,6 +261,22 @@ test('uploads are private, attached to member-visible messages and served as ine
   assert.equal(attachedImageMessage.files[0].name, 'chart.png');
   assert.equal(attachedImageMessage.images[0].name, 'chart.png');
   assert.deepEqual(app.store.messageImage(attachedImageMessage.id, 1), image);
+  const forwardedImageResponse = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...agentHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@worker Here is the image',
+      attachFrom: [{ messageId: attachedImageMessage.id, index: 1 }],
+    }),
+  });
+  assert.equal(forwardedImageResponse.status, 201);
+  const forwardedImageMessage = await forwardedImageResponse.json();
+  assert.equal(forwardedImageMessage.files[0].key, attachedImageMessage.files[0].key);
+  assert.equal(forwardedImageMessage.images[0].name, 'chart.png');
+  assert.deepEqual(app.store.messageImage(forwardedImageMessage.id, 1), image);
+  const forwardedImage = await call(`/api/messages/${forwardedImageMessage.id}/images/1`, { headers: workerHeaders });
+  assert.deepEqual(Buffer.from(await forwardedImage.arrayBuffer()), image);
 
   const manyImageUploads = await Promise.all(
     Array.from({ length: MAX_IMAGES + 1 }, (_, index) => sendUpload(`image-${index}.png`, image)),
@@ -230,6 +293,22 @@ test('uploads are private, attached to member-visible messages and served as ine
   assert.equal(manyImageMessage.files.length, MAX_IMAGES + 1);
   assert.equal(manyImageMessage.files.at(-1).name, 'image-4.png');
   assert.equal(manyImageMessage.files.at(-1).image, undefined);
+  const allForwardedResponse = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...agentHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@worker Here are all five files',
+      attachFrom: [{ messageId: manyImageMessage.id }],
+    }),
+  });
+  assert.equal(allForwardedResponse.status, 201);
+  const allForwardedMessage = await allForwardedResponse.json();
+  assert.deepEqual(
+    allForwardedMessage.files.map(({ key }) => key),
+    manyImageMessage.files.map(({ key }) => key),
+  );
+  assert.equal(allForwardedMessage.images.length, MAX_IMAGES);
 
   const storedBeforeRejectedMessage = await readdir(stagedDirectory);
   const rejectedImage = await call('/api/messages', {

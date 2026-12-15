@@ -584,6 +584,80 @@ export async function createApp({
     if (from !== 'user' && !conversation.members.includes(from)) throw bad(`@${from} is not a member of ${id}`, 403);
     return conversation;
   };
+  /**
+   * @param {unknown} references
+   * @param {string} from
+   * @returns {import('./uploads.mjs').StoredUploadReference[]}
+   */
+  const resolveForwardedFiles = (references, from) => {
+    if (!Array.isArray(references) || !references.length || references.length > MAX_MESSAGE_FILES)
+      throw bad(`attachFrom must be a list of 1–${MAX_MESSAGE_FILES} message file references`);
+    /** @type {import('./uploads.mjs').StoredUploadReference[]} */
+    const files = [];
+    const seen = new Set();
+    for (const reference of references) {
+      if (typeof reference !== 'object' || reference === null || Array.isArray(reference))
+        throw bad('Each attachFrom entry must name a message and optional file index');
+      /** @type {Record<string, unknown>} */
+      const selector = reference;
+      const messageId = selector.messageId;
+      const rawIndex = selector.index;
+      if (
+        Object.keys(selector).some((key) => !['messageId', 'index'].includes(key)) ||
+        typeof messageId !== 'number' ||
+        !Number.isSafeInteger(messageId) ||
+        messageId < 1
+      )
+        throw bad('Each attachFrom entry must name a positive message ID and optional file index');
+      /** @type {number | undefined} */
+      let selectedIndex;
+      if (rawIndex !== undefined) {
+        if (
+          typeof rawIndex !== 'number' ||
+          !Number.isSafeInteger(rawIndex) ||
+          rawIndex < 1 ||
+          rawIndex > MAX_MESSAGE_FILES
+        )
+          throw bad('Each attachFrom entry must name a positive message ID and optional file index');
+        selectedIndex = rawIndex;
+      }
+      const source = store.message(messageId);
+      if (!source || !memberOf(from, source.conversationId)) throw bad(`Unknown message ${messageId}`, 404);
+      const sourceFiles = source.files ?? [];
+      if (!sourceFiles.length) throw bad(`Message ${messageId} has no files`, 404);
+      if (selectedIndex !== undefined && selectedIndex > sourceFiles.length)
+        throw bad(
+          `Message ${messageId} has ${sourceFiles.length} files; attachFrom index must be 1–${sourceFiles.length}`,
+          404,
+        );
+      const selected = selectedIndex === undefined ? sourceFiles : [sourceFiles[selectedIndex - 1]];
+      for (const file of selected) {
+        if (
+          !file ||
+          file.unavailable ||
+          typeof file.name !== 'string' ||
+          !Number.isSafeInteger(file.bytes) ||
+          file.bytes < 0 ||
+          typeof file.key !== 'string'
+        )
+          throw bad(`A file on message ${messageId} is not available`, 404);
+        uploads.resolve(file.key);
+        if (seen.has(file.key)) throw bad('A stored file can be attached only once');
+        seen.add(file.key);
+        const image = source.images?.find((candidate) => candidate.key === file.key);
+        files.push({
+          name: file.name,
+          bytes: file.bytes,
+          key: file.key,
+          ...(image && {
+            image: { type: image.type, width: image.width, height: image.height, bytes: image.bytes },
+          }),
+        });
+        if (files.length > MAX_MESSAGE_FILES) throw bad(`A message holds at most ${MAX_MESSAGE_FILES} files`);
+      }
+    }
+    return files;
+  };
   const validateMembers = (members) => {
     if (!Array.isArray(members) || members.length > 50 || !members.every((member) => typeof member === 'string'))
       throw bad('members must be an array of at most 50 agent IDs');
@@ -938,7 +1012,8 @@ export async function createApp({
         if (input.uploads !== undefined) userOnly(request, 'can attach uploaded files');
         const staged = input.uploads === undefined ? [] : uploads.references(input.uploads);
         const images = input.images === undefined ? [] : validateImages(input.images);
-        if (staged.length + images.length > MAX_MESSAGE_FILES)
+        const forwarded = input.attachFrom === undefined ? [] : resolveForwardedFiles(input.attachFrom, from);
+        if (staged.length + images.length + forwarded.length > MAX_MESSAGE_FILES)
           throw bad(`A message holds at most ${MAX_MESSAGE_FILES} files`);
         let attached = [];
         const files = [];
@@ -952,6 +1027,16 @@ export async function createApp({
               imageCount += 1;
               files.push(file);
               messageImages.push({ ...file.image, key: file.key, path: file.path, name: file.name });
+            } else if (file.image) {
+              const { image: _image, ...genericFile } = file;
+              files.push(genericFile);
+            } else files.push(file);
+          }
+          for (const file of forwarded) {
+            if (file.image && imageCount < MAX_IMAGES) {
+              imageCount += 1;
+              files.push(file);
+              messageImages.push({ ...file.image, key: file.key, name: file.name });
             } else if (file.image) {
               const { image: _image, ...genericFile } = file;
               files.push(genericFile);

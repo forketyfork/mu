@@ -73,6 +73,43 @@ test('chat messages preserve identity and mention text', async (t) => {
   );
 });
 
+test('say --attach-from forwards stored file references and detects an older service', async (t) => {
+  const { calls, env } = await fixture(t, { id: 21, files: [{ name: 'one.txt' }, { name: 'two.txt' }] });
+  await main(
+    [
+      'say',
+      '--conversation',
+      'worker-room',
+      '--attach-from',
+      '123',
+      '--attach-from',
+      '124:2',
+      '@worker Please read these files',
+    ],
+    env,
+  );
+  assert.deepEqual(calls[0].body, {
+    from: 'lead',
+    conversationId: 'worker-room',
+    text: '@worker Please read these files',
+    attachFrom: [{ messageId: 123 }, { messageId: 124, index: 2 }],
+  });
+
+  const before = calls.length;
+  await assert.rejects(
+    main(['say', '--attach-from', '123:0', 'Bad index'], env),
+    /attach-from index must be between 1 and 10/,
+  );
+  await assert.rejects(main(['say', '--digest', '--attach-from', '123', 'No digest'], env), /takes no --attach-from/);
+  assert.equal(calls.length, before);
+
+  const old = await fixture(t, { id: 22 });
+  await assert.rejects(
+    main(['say', '--attach-from', '123', 'Forward this file'], old.env),
+    /posted message #22 without the forwarded files: the running service is older than this CLI/,
+  );
+});
+
 test('say --html sends a page file as the attachment of the message, and attachment reads it back', async (t) => {
   const page = '<!doctype html><title>Pong</title><p>é</p>';
   // One answer for both requests: a posted message names its attachment, and the attachment holds its page.
