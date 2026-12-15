@@ -77,6 +77,10 @@ node src/cli.mjs task retire --id task-42
 
 `task update --status ready` records the result and asks you to verify it. Verifying is a dashboard action of yours; there is no CLI command for it. After you verify, Mu notifies the lead, which retires the workers. `task retire` is for the lead to retire workers that this skipped.
 
+## Pull request analysis
+
+`node src/cli.mjs pr guide` prints the [analysis skill](../skills/pr-analysis/SKILL.md). Only the worker launched from a [pull request](pull-requests.md) can use `pr read --id RUN [--file NUMBER]` and `pr step --id RUN --json RECORD` for its run. Start an analysis or ask a question from the dashboard.
+
 ## Visuals
 
 Agents write [visuals](visuals.md) with these commands; `FILE` is Markdown.

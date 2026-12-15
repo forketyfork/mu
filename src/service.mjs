@@ -47,8 +47,9 @@ export function launchdJob(env = process.env, parentPid = process.ppid) {
   return { label, log: env.MU_LAUNCHD_LOG || null };
 }
 
-// What a new start reads: the service source, the dependency manifests and the configuration file. Skills and public
-// files are read on use, so they are not part of it.
+// These dashboard modules are also imported at service startup. All other public files and skills are read on use.
+export const SHARED_MODULES = ['public/pull-link.js', 'public/pull-timeline.js'];
+
 /** @param {string} root @param {{configFile: string}} options */
 export async function codeDigest(root, { configFile }) {
   if (!configFile) throw new Error('The code digest needs the configuration file that the service loads');
@@ -59,6 +60,7 @@ export async function codeDigest(root, { configFile }) {
       .map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1));
   for (const file of [
     ...(await files('src')).sort().map((file) => join(root, file)),
+    ...SHARED_MODULES.map((file) => join(root, file)),
     join(root, 'package.json'),
     join(root, 'package-lock.json'),
     configFile,

@@ -1,3 +1,4 @@
+import { pullKey, pullLabel } from './pull-link.js';
 import { splitMentions, splitTaskIds } from './model.js';
 
 export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
@@ -47,6 +48,15 @@ export function decorateMarkdown(root, { recipients = [], resolveCode = undefine
   for (const link of root.querySelectorAll('a[href]')) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
+    const key = pullKey(link.getAttribute('href'));
+    if (key && !link.closest('pre, code, a a')) {
+      const lens = document.createElement('a');
+      lens.href = '#pulls/' + key;
+      lens.className = 'pull-lens';
+      lens.title = 'Open PR analysis for ' + pullLabel(key);
+      lens.setAttribute('aria-label', lens.title);
+      link.after(lens);
+    }
   }
   const walker = document.createTreeWalker(root, document.defaultView.NodeFilter.SHOW_TEXT);
   const textNodes = [];

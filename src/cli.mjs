@@ -95,6 +95,9 @@ Usage: node src/cli.mjs COMMAND [options]
                   (archived visuals are left out unless asked for)
   visual archive  --id ID  (the user, or a lead on the user's request; the visual leaves the default list and stays readable)
   visual unarchive --id ID  (same; puts an archived visual back)
+  pr guide        (the pull request analysis protocol)
+  pr read         --id RUN [--file NUMBER] (outline and steps, or one changed file)
+  pr step         --id RUN --json RECORD
   visual guide    (prints the visuals skill: when to write a visual, its format and how to revise it)
   inbox           [--id ID] [--wait SECONDS]
   ack             [--id ID] --message MESSAGE_ID
@@ -189,6 +192,9 @@ const commandOptions = {
   'visual:list': ['task-id', 'conversation', 'room', 'include-archived'],
   'visual:archive': ['id', 'from'],
   'visual:unarchive': ['id', 'from'],
+  'pr:guide': [],
+  'pr:read': ['id', 'file'],
+  'pr:step': ['id', 'json'],
   'visual:guide': [],
   inbox: ['id', 'wait'],
   ack: ['id', 'message'],
@@ -484,7 +490,7 @@ export async function main(
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     return help;
   }
-  if (['room', 'task', 'waiting', 'reminder', 'digest', 'activity', 'visual'].includes(command)) {
+  if (['room', 'task', 'waiting', 'reminder', 'digest', 'activity', 'visual', 'pr'].includes(command)) {
     const [action, ...rest] = args;
     if (!action || action === '--help' || action === '-h') return help;
     command = `${command}:${action}`;
@@ -545,6 +551,8 @@ export async function main(
     });
   }
   // The guide describes the commands of this checkout, so it is read from it and needs no running service.
+  if (command === 'pr:guide')
+    return (await readFile(join(ROOT, 'skills/pr-analysis/SKILL.md'), 'utf8')).replace(/^---\n[\s\S]*?\n---\n+/, '');
   if (command === 'visual:guide')
     return (await readFile(join(ROOT, 'skills/visuals/SKILL.md'), 'utf8')).replace(/^---\n[\s\S]*?\n---\n+/, '');
   if (command === 'dashboard') {
@@ -557,6 +565,16 @@ export async function main(
   const token = await credential(env);
   const request = (target, path, options = {}) => send(target, path, { ...options, token });
   switch (command) {
+    case 'pr:read':
+      return request(
+        url,
+        '/api/pulls/runs/' + id() + (values.file === undefined ? '' : '?file=' + encodeURIComponent(values.file)),
+      );
+    case 'pr:step':
+      return request(url, '/api/pulls/runs/' + id() + '/step', {
+        method: 'POST',
+        body: JSON.parse(required(values.json, '--json')),
+      });
     case 'spawn':
     case 'register': {
       const role = values.role ?? 'worker';

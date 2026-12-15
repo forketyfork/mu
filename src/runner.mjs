@@ -75,7 +75,9 @@ const senderName = (from) => (from === 'user' ? 'the user (@user)' : '@' + from)
 async function readRoleFiles(home, skillName) {
   const prefix = `skills/${skillName}/`;
   const files = [];
-  for (const path of DEFAULTS.filter((name) => name.startsWith(prefix))) {
+  const paths =
+    skillName === 'pr-analysis' ? [prefix + 'SKILL.md'] : DEFAULTS.filter((name) => name.startsWith(prefix));
+  for (const path of paths) {
     const text = await readFile(join(home, path), 'utf8');
     const file = path.slice(prefix.length);
     files.push({
@@ -309,7 +311,7 @@ export class Runner {
         home: this.home,
         role: agent.role,
         privatePaths,
-        writableRoots: this.codexSandbox.writableRoots || [],
+        writableRoots: agent.analysis ? [] : this.codexSandbox.writableRoots || [],
         // The executable that the turn's spawn of codex finds, with the service's search path.
         executable: commandPath('codex', process.env.PATH, agent.cwd),
       }),
@@ -597,15 +599,15 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       return this.deliver(agent, agent.pendingResult);
     }
     agent = { ...agent, sessionId: sessionFor(agent, conversationId) };
-    const skillName = agent.role === 'lead' ? 'team-lead' : 'worker';
-    const skillDir = join(this.home, 'skills', skillName);
+    const skillName = agent.analysis ? 'pr-analysis' : agent.role === 'lead' ? 'team-lead' : 'worker';
+    const skillDir = join(agent.analysis ? this.root : this.home, 'skills', skillName);
     const skillPath = join(skillDir, 'SKILL.md');
-    const roleFiles = await readRoleFiles(this.home, skillName);
+    const roleFiles = await readRoleFiles(agent.analysis ? this.root : this.home, skillName);
     const skillText = roleFiles.find((file) => file.path === skillPath).text;
     // One hash covers the skill and its sections: the agent reads a section on demand, so a changed section must
     // count as a changed skill, or a session that read the old section would keep following it.
     const skillHash = roleFilesHash(roleFiles);
-    await this.noticeRoleFileChange(skillName, roleFiles);
+    if (!agent.analysis) await this.noticeRoleFileChange(skillName, roleFiles);
     // A resumed session keeps the skill text from an earlier turn, so repeating it on every turn only grows the context.
     const delivered = agent.skillDelivered?.[conversationId];
     const sameSession = Boolean(agent.sessionId && delivered?.sessionId === agent.sessionId);
@@ -653,7 +655,9 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     const pictures = turnPictures(batch);
     const pictureLine = pictureLines(agent.adapter, pictures, muCommand(this.root));
     const prompt = `${skill}\n${memoryText}${agent.sessionId ? 'Continue your existing session for this conversation.\n' : 'This is a new session for this conversation.\n'}${largeContext}${codeReminder}${taskReminder}${cardReminder}${directChatContext?.text || ''}Mu's projects and local clones are listed in ${join(this.home, 'projects.md')}.\n${resumedAfterShutdown ? `The Mu service shut down while you were handling ${describeMessages(interrupted)} and terminated that turn before it finished. Inspect the state of the work you had started, such as files, branches, processes, and messages already posted, then complete the request without repeating effects that already happened.\n` : ''}\nYour identity: @${agent.id}; role: ${agent.role}. Workspace: ${agent.cwd}. Task: ${assignment}.\nConversation: ${conversationId} (${conversation.kind}, ${conversation.name}). Members: ${conversation.members.map((id) => '@' + id).join(', ')}.${conversation.sourceConversationId ? ` The request originated in ${conversation.sourceConversationId}; the lead should send the user a final summary there using Mu chat.` : ''}\nMu CLI: ${join(this.root, 'src/cli.mjs')}. Service: ${access.url}. Environment MU_CLI, MU_AGENT_ID, MU_LEAD_ID, MU_URL, MU_TOKEN_FILE and MU_CONVERSATION_ID are available; the file named by MU_TOKEN_FILE holds your credential for this turn, and Mu accepts nothing you send as another identity.\nThis managed runner delivers the queued chat messages of this conversation together in one turn, oldest first, and acknowledges them after you finish; answer them in one final reply, and do not call inbox or ack yourself. All communication, assignments and follow-ups must use Mu chat. A harness reminder to tell the user what you are doing is answered with one short line of plain text, never with a chat message. Your final reply is automatically posted to ${conversationId}; do not duplicate it with a say command. Keep it focused, but retain necessary evidence. The transport accepts up to ${MAX_MESSAGE_BYTES} UTF-8 bytes per message. The user has identity @user. In a direct conversation, reply to the user; do not move private content to a task room or common chat. Do not reply merely to acknowledge another agent's acknowledgement: return exactly NO_REPLY when no response is needed.\n${batch.length > 1 ? `${batch.length} chat messages are queued for you in this conversation, oldest first.\n\n` : ''}${batch.map((item) => incomingMessage(item, pictureLine(item))).join('\n\n')}`;
-    const input = `${prompt}\n${MU_COMMAND_RULE(this.root)}`;
+    const input = agent.analysis
+      ? `${skillText}\nYour run is ${agent.id}. Only your final response reaches the user, in this private chat.\n${MU_COMMAND_RULE(this.root)}\n${batch.map((item) => incomingMessage(item, pictureLine(item))).join('\n\n')}`
+      : `${prompt}\n${MU_COMMAND_RULE(this.root)}`;
     let result, command;
     /** @type {string[]} */
     let pictureFiles = [];
@@ -687,10 +691,10 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       contextBefore,
       contextAfter: usage?.contextTokens ?? null,
     });
-    let reply = parsed.text;
+    let reply = agent.analysis ? parsed.text.replaceAll('@', '＠') : parsed.text;
     // An unaddressed reply reaches every recipient that a reply to each of the turn's messages alone would reach.
     const routed =
-      reply === NO_REPLY
+      agent.analysis || reply === NO_REPLY
         ? []
         : [...new Set(batch.map((item) => this.routeReply(agent, item, conversation, reply)).filter(Boolean))];
     if (routed.length) reply = `${routed.map((id) => '@' + id).join(' ')}\n\n${reply}`;
@@ -700,7 +704,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       conversationId,
       text: reply,
       autoRouted: routed.length > 0,
-      ...(parsed.choices && { choices: parsed.choices }),
+      ...(!agent.analysis && parsed.choices && { choices: parsed.choices }),
       sessionId: parsed.sessionId,
       status: taskStatus === 'working' ? 'idle' : taskStatus,
       completedAt: new Date().toISOString(),
@@ -767,7 +771,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
               dataDir: this.dataDir,
               home: this.home,
               localPorts: this.piSandbox.localPorts || [],
-              writableRoots: this.piSandbox.writableRoots || [],
+              writableRoots: agent.analysis ? [] : this.piSandbox.writableRoots || [],
               socket,
               credentialFile: access.file,
               privatePaths: this.privatePaths,

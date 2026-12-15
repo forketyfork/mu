@@ -1,3 +1,4 @@
+import { createPullsView } from './pulls-view.js';
 import {
   activityOfTask,
   moveActivity,
@@ -1093,8 +1094,23 @@ function renderMentionList(mentions) {
   );
 }
 
-const viewLabels = { workspace: 'Overview', chat: 'Chat', brag: 'Brag doc', visuals: 'Visuals', evals: 'Model evals' };
-const viewPanes = { workspace: 'workspace', chat: 'team-chat', brag: 'brag-doc', visuals: 'visuals', evals: 'evals' };
+const viewLabels = {
+  workspace: 'Overview',
+  chat: 'Chat',
+  brag: 'Brag doc',
+  visuals: 'Visuals',
+  evals: 'Model evals',
+  pulls: 'Pull requests',
+};
+const viewPanes = {
+  workspace: 'workspace',
+  chat: 'team-chat',
+  brag: 'brag-doc',
+  visuals: 'visuals',
+  evals: 'evals',
+  pulls: 'pulls',
+};
+const pullsView = createPullsView({ document, node, request, openConversation });
 const evalsView = createEvalsView(document, request);
 
 function showView(next) {
@@ -1121,6 +1137,10 @@ function showView(next) {
     scrollChat();
   }
   if (view === 'brag') void loadBrag();
+  if (view === 'pulls') {
+    closeDialogs();
+    pullsView.show(location.hash);
+  } else pullsView.hide();
   if (view === 'evals') evalsView.show();
   else evalsView.hide();
   if (view === 'visuals' && state) visualsView.show(visualFromHash(location.hash));
@@ -3006,7 +3026,7 @@ function openRoomDialog(mode) {
   $('room-name').disabled = inviting;
   $('save-room').textContent = inviting ? 'Invite agents' : 'Create room';
   const available = state.agents.filter(
-    (agent) => visible('agents', agent) && (!inviting || !conversation.members.includes(agent.id)),
+    (agent) => !agent.analysis && visible('agents', agent) && (!inviting || !conversation.members.includes(agent.id)),
   );
   $('room-member-options').replaceChildren(
     ...available.map((agent) => {
@@ -3095,6 +3115,7 @@ for (const link of $$('.rail-link[data-view]')) {
     event.preventDefault();
     // The Visuals icon is the way back to the list, also from a visual that is open.
     if (link.dataset.view === 'visuals') openVisual(null);
+    else if (link.dataset.view === 'pulls') location.hash = viewHashes.pulls;
     else navigate(link.dataset.view);
   });
 }

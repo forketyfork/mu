@@ -9,6 +9,12 @@ The service identifies every caller by its credential, never by a `--from` optio
 - **You** (identity `user`) hold the credential in `user-token` in the data directory. Mu creates it at the first start, readable only by your user. The CLI sends it when no agent credential is set, and the browser receives it with the sign-in link. With it, you act as yourself or as a `manual` agent whose CLI you run.
 - **A managed agent** gets a new credential for each turn, in a file named by `MU_TOKEN_FILE`, and Mu deletes the file when the turn ends. The credential is never in the environment, because a sandboxed process can read other processes' environments. An agent always acts as itself: a request that names another identity is refused.
 
+## Pull request analysis
+
+[PR analysis](pull-requests.md) has a narrower role than the team workers in the table below. Only the user imports a GitHub diff, selects an adapter or starts an analysis. The service calls the local `gh` with a fixed host and validated path components. It never checks out PR code. An analysis worker gets only its own run through `pr read` and `pr step` while its private turn is active. Its final reply goes to the user with mentions neutralized. It cannot join Common or task rooms, post messages through the API, publish visuals or see other analyses.
+
+The worker uses Codex or pi in a new directory without configured extra writable roots. Codex runs with escalation disabled. Both workers can read many local files. Codex has network access, and pi can reach configured local ports. These controls cannot guarantee that a model ignores malicious instructions in code. Choose whether to send the diff to your model provider and whether to trust the input in that environment.
+
 ## Who may do what
 
 | Action | You | Lead | Worker |

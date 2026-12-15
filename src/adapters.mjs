@@ -187,9 +187,10 @@ export function commandFor(agent, root, custom = {}, cliArgs = {}, options = {})
       throw new Error('A Codex agent needs the Mu data directory and its credential file for its permission profile');
     const globalArgs = [
       ...codexPermissions(options.codex),
-      ...CODEX_APPROVALS,
+      ...(agent.analysis ? [] : CODEX_APPROVALS),
       ...(cliArgs.codex || []),
-      ...(agent.role === 'lead' ? CODEX_MEMORY_OFF : []),
+      ...(agent.analysis ? ['-c', 'approval_policy="never"'] : []),
+      ...(agent.role === 'lead' || agent.analysis ? CODEX_MEMORY_OFF : []),
       ...effortArgs(agent),
     ];
     const model = modelArgs(agent);

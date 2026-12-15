@@ -1,3 +1,4 @@
+import { pullFromHash } from './pull-link.js';
 export const statusLabels = Object.freeze({
   idle: 'Ready',
   working: 'Working',
@@ -66,15 +67,16 @@ export function filterAgents(agents, filter, query) {
     });
 }
 
-// Archived items belong only to work the user has verified. Anything still tied to unverified work stays visible,
+// Quiet analysis chats and verified work are archived. Anything still tied to unverified work stays visible,
 // and the lead, its private chat, and the common room are never archived.
 export function archivedItems({ agents = [], tasks, conversations = [] }) {
   const taskList = Array.isArray(tasks) ? tasks : [];
   const verified = taskList.filter((task) => task.status === 'verified');
-  // Task records alone decide: a stopped worker's stale queued messages or a skipped retirement do not keep it visible.
+  // A stopped task worker's queued messages or a skipped retirement do not keep it visible.
   const agentIds = new Set(
     agents
       .filter((agent) => {
+        if (agent.analysis) return !agent.pending && ['idle', 'done', 'stopped'].includes(agent.status);
         if (agent.role === 'lead') return false;
         const assigned = taskList.filter(
           (task) => task.agentIds.includes(agent.id) || task.retiredAgentIds.includes(agent.id),
@@ -262,9 +264,11 @@ export const viewHashes = Object.freeze({
   brag: '#brag-doc',
   evals: '#evals',
   visuals: '#visuals',
+  pulls: '#pulls',
 });
 
 export function viewFromHash(hash) {
+  if (pullFromHash(hash)) return 'pulls';
   if (visualFromHash(hash)) return 'visuals';
   return Object.keys(viewHashes).find((view) => viewHashes[view] === hash) ?? 'workspace';
 }
