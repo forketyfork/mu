@@ -92,6 +92,31 @@ test('known inline code identifiers become references while blocks, links, and o
   }
 });
 
+test('a task ID in plain text becomes a reference, and only a whole known ID does', () => {
+  const { window, container } = render(
+    'Task task-1a2b3c4d is ready, (task-1a2b3c4d), task-1a2b3c4d.\n\nNot task-ffffffff, task-1a2b3c4d5, task-1a2b3c4d-worker, @task-1a2b3c4d or xtask-1a2b3c4d.\n\n[task-1a2b3c4d](https://example.com)\n\n```\ntask-1a2b3c4d\n```\n\n`npm run task-1a2b3c4d`',
+  );
+  try {
+    decorateMarkdown(container, { resolveCode: referenceResolver(window.document, ['task-1a2b3c4d']) });
+    assert.equal(container.querySelectorAll('.reference').length, 3);
+    assert.equal(
+      container.querySelector('p').textContent,
+      'Task @task-1a2b3c4d is ready, (@task-1a2b3c4d), @task-1a2b3c4d.',
+    );
+    const second = container.querySelectorAll('p')[1];
+    assert.equal(second.querySelector('.reference'), null);
+    assert.match(
+      second.textContent,
+      /Not task-ffffffff, task-1a2b3c4d5, task-1a2b3c4d-worker, @task-1a2b3c4d or xtask-1a2b3c4d\./,
+    );
+    assert.equal(container.querySelector('a .reference'), null);
+    assert.equal(container.querySelector('pre code').textContent.trim(), 'task-1a2b3c4d');
+    assert.equal(container.querySelector('p:last-of-type code').textContent, 'npm run task-1a2b3c4d');
+  } finally {
+    window.close();
+  }
+});
+
 test('reference labels are not highlighted again as mentions', () => {
   const { window, container } = render('@lead see `lead`');
   try {

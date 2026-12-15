@@ -113,6 +113,22 @@ export function splitMentions(text, recipients) {
   return parts;
 }
 
+// A task ID needs no backticks to be recognized: its form is fixed (`task-` and eight hex digits) and no other text takes it.
+// The `@` and `-` in the lookbehind keep it out of a mention or a longer name such as `task-1a2b3c4d-worker`.
+const TASK_ID_IN_TEXT = /(?<![A-Za-z0-9_@-])task-[0-9a-f]{8}(?![A-Za-z0-9_-])/g;
+
+export function splitTaskIds(text) {
+  const parts = [];
+  let cursor = 0;
+  for (const match of text.matchAll(TASK_ID_IN_TEXT)) {
+    if (match.index > cursor) parts.push({ text: text.slice(cursor, match.index), taskId: false });
+    parts.push({ text: match[0], taskId: true });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor), taskId: false });
+  return parts;
+}
+
 // Only an exact identifier, or a message ID written as `#123`, becomes a reference; any other inline code, including near misses, stays literal.
 // The dashboard holds only the messages of the chats it opened, so a message it does not hold is a reference when Mu has
 // issued its ID: message IDs count up from 1 without gaps, and no message is deleted. Its conversation is then unknown.
