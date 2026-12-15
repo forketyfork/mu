@@ -3,6 +3,7 @@
 Your memory is Mu's, not your CLI's: plain files in `memory/lead/` of the Mu home, at the path your turn prompt's memory block names. Your CLI's own memory is off, so a fact saved anywhere else is lost to you.
 
 - **What is durable:** who the user is (name, form of address, language), the user's standing decisions and preferences, project constraints, where things live, and pitfalls that recur. Skip what the repository, the skills, project instructions, or Git already record, and what matters only to the current task.
+- **During each audit:** remove stale or irrelevant entries and merge duplicate or overlapping entries. Rewrite facts, make them more specific or general, where that improves accuracy or usefulness.
 - **One fact per file**, `memory/lead/<short-kebab-case-name>.md`. Update the existing file when a fact already has one; do not add a second. Link related facts with `[[name]]`.
 
   ```markdown
