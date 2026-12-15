@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { startSleepNotices } from './sleep-notices.mjs';
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, isAbsolute, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -53,7 +53,8 @@ import {
 } from './service.mjs';
 import { httpError as bad } from './http-error.mjs';
 import { MAX_MESSAGE_BODY_BYTES, validateAttachment } from './attachments.mjs';
-import { IMAGE_TYPES, MAX_IMAGES_BODY_BYTES, validateImages } from './images.mjs';
+import { IMAGE_TYPES, MAX_IMAGES, MAX_IMAGES_BODY_BYTES, validateImages } from './images.mjs';
+import { MAX_MESSAGE_FILES, MAX_UPLOAD_BYTES, UploadStore, uploadName } from './uploads.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // NUL and the CTCP marker would corrupt the IRC line that carries a message.
@@ -85,6 +86,21 @@ async function body(request, limit = 512 * 1024) {
     throw bad('Invalid JSON body');
   }
 }
+async function binaryBody(request, limit) {
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += chunk.length;
+    if (bytes > limit)
+      throw bad(
+        `Request exceeds ${limit < 1024 * 1024 ? `${limit / 1024} KiB` : `${(limit / 1024 / 1024).toFixed(1)} MiB`}`,
+        413,
+      );
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 // A picture goes out as the type that the service read from its bytes when it was posted, which is one of
 // IMAGE_TYPES, never a type that a sender declared. nosniff keeps the browser to that type, and the sandbox policy
 // gives anything opened as a document an opaque origin without script. The response needs the credential, so no cache
@@ -99,6 +115,22 @@ function sendImage(response, messageId, position, type, data) {
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Content-Disposition': `inline; filename="mu-message-${messageId}-image-${position}.${IMAGE_TYPES[type].extension}"`,
+    'Cache-Control': 'no-store',
+  });
+  response.end(data);
+}
+function sendFile(response, file, data) {
+  const encodedName = encodeURIComponent(file.name).replace(
+    /[!'()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  response.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': data.length,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Disposition': `attachment; filename="download"; filename*=UTF-8''${encodedName}`,
     'Cache-Control': 'no-store',
   });
   response.end(data);
@@ -186,9 +218,13 @@ export async function createApp({
   let store;
   /** @type {Identity} */
   let identity;
+  /** @type {UploadStore} */
+  let uploads;
   // The database and the user credential are what a damaged data directory breaks; the lock must not outlive them.
   try {
-    store = new Store(database || join(dataDir, 'mu.sqlite'), { commonChannel: channel });
+    uploads = new UploadStore(dataDir);
+    await uploads.initialize();
+    store = new Store(database || join(dataDir, 'mu.sqlite'), { commonChannel: channel, uploads });
     identity = new Identity({ dataDir });
   } catch (error) {
     store?.close();
@@ -840,6 +876,20 @@ export async function createApp({
         dashboard.connect(response, Array.isArray(lastEventId) ? lastEventId[0] : lastEventId);
         return;
       }
+      if (request.method === 'POST' && pathname === '/api/uploads') {
+        userOnly(request, 'can upload files');
+        const header = request.headers['x-file-name'];
+        if (typeof header !== 'string') throw bad('X-File-Name must contain the URL-encoded file name');
+        const name = uploadName(header);
+        const file = await uploads.stage(await binaryBody(request, MAX_UPLOAD_BYTES), name);
+        return send(response, 201, { id: file.id });
+      }
+      const uploadMatch = pathname.match(/^\/api\/uploads\/([0-9a-f-]{36})$/i);
+      if (request.method === 'DELETE' && uploadMatch) {
+        userOnly(request, 'can remove staged uploads');
+        await uploads.discard(uploadMatch[1]);
+        return send(response, 200, { deleted: true });
+      }
       const messageMatch = pathname.match(/^\/api\/messages\/([1-9]\d{0,15})$/);
       if (request.method === 'GET' && messageMatch) {
         const message = store.message(Number(messageMatch[1]));
@@ -863,7 +913,20 @@ export async function createApp({
         const position = Number(imageMatch[2]);
         const image = message.images?.[position - 1];
         if (!image) throw bad(`Message ${message.id} has no image ${position}`, 404);
-        return sendImage(response, message.id, position, image.type, store.messageImage(message.id, position));
+        const data = store.messageImage(message.id, position);
+        if (!data) throw bad(`Message ${message.id} has no image data at position ${position}`, 404);
+        return sendImage(response, message.id, position, image.type, data);
+      }
+      const fileMatch = pathname.match(/^\/api\/messages\/([1-9]\d{0,15})\/files\/([1-9]\d{0,2})$/);
+      if (request.method === 'GET' && fileMatch) {
+        const message = store.message(Number(fileMatch[1]));
+        if (!message || !memberOf(request.caller, message.conversationId))
+          throw bad(`Unknown message ${fileMatch[1]}`, 404);
+        const file = message.files?.[Number(fileMatch[2]) - 1];
+        if (!file) throw bad(`Message ${message.id} has no file ${fileMatch[2]}`, 404);
+        const data = file.key ? await uploads.read(file.key) : file.path ? await uploads.readPath(file.path) : null;
+        if (!data) throw bad(`Message ${message.id} has no stored file ${fileMatch[2]}`, 404);
+        return sendFile(response, file, data);
       }
       if (request.method === 'POST' && pathname === '/api/messages') {
         const input = await body(request, MAX_MESSAGE_BODY_BYTES + MAX_IMAGES_BODY_BYTES);
@@ -872,14 +935,62 @@ export async function createApp({
           throw bad('Select a conversation before sending. Refresh the dashboard if it is out of date.');
         const conversation = conversationFor(input.conversationId ?? 'common', from);
         const attachment = input.attachment === undefined ? undefined : validateAttachment(input.attachment);
-        /** @type {Record<string, any>} */
-        let meta = input.images === undefined ? {} : { images: validateImages(input.images) };
-        if (input.choices !== undefined) {
-          // The user answers by a click, and only an agent asks; the user's own message is already the answer.
-          if (from === 'user') throw bad('Only an agent offers choices; they ask the user');
-          meta = { ...meta, choices: validChoices(input.choices) };
+        if (input.uploads !== undefined) userOnly(request, 'can attach uploaded files');
+        const staged = input.uploads === undefined ? [] : uploads.references(input.uploads);
+        const images = input.images === undefined ? [] : validateImages(input.images);
+        if (staged.length + images.length > MAX_MESSAGE_FILES)
+          throw bad(`A message holds at most ${MAX_MESSAGE_FILES} files`);
+        let attached = [];
+        const files = [];
+        const messageImages = [];
+        const generatedImageFiles = [];
+        try {
+          attached = await uploads.attach(staged);
+          let imageCount = 0;
+          for (const file of attached) {
+            if (file.image && imageCount < MAX_IMAGES) {
+              imageCount += 1;
+              files.push(file);
+              messageImages.push({ ...file.image, key: file.key, path: file.path, name: file.name });
+            } else if (file.image) {
+              const { image: _image, ...genericFile } = file;
+              files.push(genericFile);
+            } else files.push(file);
+          }
+          for (const [index, image] of images.entries()) {
+            const file = await uploads.write(image.data, `Image ${index + 1}.${IMAGE_TYPES[image.type].extension}`);
+            generatedImageFiles.push(file);
+            if (imageCount < MAX_IMAGES) {
+              imageCount += 1;
+              files.push(file);
+              messageImages.push({ ...image, key: file.key, path: file.path, name: file.name });
+            } else {
+              const { image: _image, ...genericFile } = file;
+              files.push(genericFile);
+            }
+          }
+          /** @type {Record<string, any>} */
+          let meta = {
+            ...(messageImages.length && { images: messageImages }),
+            ...(files.length && { files }),
+          };
+          if (input.choices !== undefined) {
+            // The user answers by a click, and only an agent asks; the user's own message is already the answer.
+            if (from === 'user') throw bad('Only an agent offers choices; they ask the user');
+            meta = { ...meta, choices: validChoices(input.choices) };
+          }
+          const posted = await postMessage(from, input.text, conversation, { attachment, meta });
+          uploads.consume(staged.map((file) => file.id));
+          return send(response, 201, posted.message);
+        } catch (error) {
+          if (error.saved) {
+            uploads.consume(staged.map((file) => file.id));
+            if (files.length) return send(response, 201, { ...error.saved, deliveryNoticeError: error.message });
+          }
+          await uploads.restore(attached);
+          await Promise.all(generatedImageFiles.map((file) => rm(file.path)));
+          throw error;
         }
-        return send(response, 201, (await postMessage(from, input.text, conversation, { attachment, meta })).message);
       }
       const choiceMatch = pathname.match(/^\/api\/messages\/([1-9]\d{0,15})\/choice$/);
       if (request.method === 'POST' && choiceMatch) {

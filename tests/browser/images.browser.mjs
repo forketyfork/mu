@@ -4,7 +4,7 @@
 // with a fake chat and drives headless Chrome over the DevTools protocol; `npm run test:browser` runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, ROOT } from '../../src/server.mjs';
 import { offlinePricing } from '../offline-pricing.mjs';
@@ -51,6 +51,8 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
   );
 
   const browser = await startBrowser(t);
+  const downloads = await shortTempDir(t, 'uploads-downloads');
+  await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
   await browser.send('Page.enable', {}, sessionId);
@@ -135,11 +137,22 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
   );
   assert.equal(
     await evaluate(`document.querySelector('.image-viewer-caption').textContent`),
-    `Image 1 of 1 from lead · PNG, 400×300, ${(WIDE.length / 1024).toFixed(1)} KiB`,
+    `Image 1 of 1 from lead · Image 1.png · PNG, 400×300, ${(WIDE.length / 1024).toFixed(1)} KiB`,
   );
   assert.equal(
     await evaluate(`Math.round(document.querySelector('.image-viewer-image').getBoundingClientRect().width)`),
     400,
+  );
+  await click('.image-viewer-download');
+  assert.equal(
+    await until('the downloaded original image', async () => {
+      try {
+        return (await readFile(join(downloads, 'Image 1.png'))).equals(WIDE);
+      } catch {
+        return false;
+      }
+    }),
+    true,
   );
   await shot('viewer');
   await key('Escape', 'Escape', 27);
@@ -148,18 +161,22 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
   // The file picker: the browser hands the page the files the user chose.
   const files = await shortTempDir(t, 'images-browser-files');
   const picked = join(files, 'green.png'),
-    dropped = join(files, 'yellow.png');
+    pickedText = join(files, 'notes.md'),
+    dropped = join(files, 'yellow.png'),
+    droppedText = join(files, 'readme.txt');
   await writeFile(picked, GREEN);
+  await writeFile(pickedText, '# picked file\n');
   await writeFile(dropped, YELLOW);
+  await writeFile(droppedText, 'dropped file\n');
   const { root } = await browser.send('DOM.getDocument', {}, sessionId);
   const { nodeId } = await browser.send(
     'DOM.querySelector',
-    { nodeId: root.nodeId, selector: '#image-input' },
+    { nodeId: root.nodeId, selector: '#file-input' },
     sessionId,
   );
-  await browser.send('DOM.setFileInputFiles', { nodeId, files: [picked] }, sessionId);
-  await until('the picked picture in the composer', () =>
-    evaluate(`document.querySelectorAll('#composer-images .composer-image').length === 1`),
+  await browser.send('DOM.setFileInputFiles', { nodeId, files: [picked, pickedText] }, sessionId);
+  await until('the picked files in the composer', () =>
+    evaluate(`document.querySelectorAll('#composer-files .composer-file').length === 2`),
   );
 
   // A paste of a copied picture, as a screenshot to the clipboard gives one.
@@ -167,30 +184,27 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     const bytes = Uint8Array.from(atob(${JSON.stringify(BLUE.toString('base64'))}), (c) => c.charCodeAt(0));
     const data = new DataTransfer();
     data.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+    data.items.add(new File([bytes], '', { type: 'image/png' }));
     const input = document.querySelector('#message-input');
     input.focus();
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   })()`);
   // A drop of a file from the system onto the messages.
   const target = await center('#messages');
-  const drag = { items: [], files: [dropped], dragOperationsMask: 1 };
+  const drag = { items: [], files: [dropped, droppedText], dragOperationsMask: 1 };
   for (const type of ['dragEnter', 'dragOver', 'drop'])
     await browser.send('Input.dispatchDragEvent', { type, ...target, data: drag }, sessionId);
-  await until('three pictures in the composer, each drawn', () =>
+  await until('six files in the composer, with each picture drawn', () =>
     evaluate(`(() => {
-      const pictures = [...document.querySelectorAll('#composer-images .composer-image-picture')];
-      return pictures.length === 3 && pictures.every((img) => img.complete && img.naturalWidth > 0);
+      const pictures = [...document.querySelectorAll('#composer-files .composer-file-picture')];
+      return document.querySelectorAll('#composer-files .composer-file').length === 6 && pictures.length === 4 && pictures.every((img) => img.complete && img.naturalWidth > 0);
     })()`),
   );
   assert.deepEqual(
     await evaluate(
-      `[...document.querySelectorAll('#composer-images .composer-image-name')].map((item) => item.textContent)`,
+      `[...document.querySelectorAll('#composer-files .composer-file-name')].map((item) => item.textContent)`,
     ),
-    [
-      `green.png · PNG · ${GREEN.length} B`,
-      `image.png · PNG · ${BLUE.length} B`,
-      `yellow.png · PNG · ${YELLOW.length} B`,
-    ],
+    ['green.png', 'notes.md', 'image.png', 'pasted-file-4', 'yellow.png', 'readme.txt'],
   );
   assert.equal(await evaluate(`document.querySelector('#team-chat').classList.contains('dropping')`), false);
   // A file dropped outside the chat leaves the dashboard and its pictures in place instead of being opened.
@@ -204,12 +218,12 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     await browser.send('Input.dispatchDragEvent', { type, ...rail, data: drag }, sessionId);
   await sleep(1000);
   assert.deepEqual(navigations, []);
-  assert.equal(await evaluate(`document.querySelectorAll('#composer-images .composer-image').length`), 3);
+  assert.equal(await evaluate(`document.querySelectorAll('#composer-files .composer-file').length`), 6);
   // The strip sits in the composer box, inside its width.
   assert.equal(
     await evaluate(`(() => {
       const box = document.querySelector('.composer-box').getBoundingClientRect();
-      const strip = document.querySelector('#composer-images').getBoundingClientRect();
+      const strip = document.querySelector('#composer-files').getBoundingClientRect();
       return strip.left >= box.left && strip.right <= box.right && strip.top >= box.top && strip.bottom <= box.bottom;
     })()`),
     true,
@@ -226,17 +240,39 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     app.store.messages(10).find((message) => message.from === 'user' && message.text === 'Three more.'),
   );
   assert.deepEqual(
-    [1, 2, 3].map((position) => app.store.messageImage(sent.id, position)),
-    [GREEN, BLUE, YELLOW],
+    [1, 2, 3, 4].map((position) => app.store.messageImage(sent.id, position)),
+    [GREEN, BLUE, BLUE, YELLOW],
   );
+  assert.deepEqual(
+    sent.files.map(({ name }) => name),
+    ['green.png', 'notes.md', 'image.png', 'pasted-file-4', 'yellow.png', 'readme.txt'],
+  );
+  assert.ok(sent.files.every(({ path }) => path.startsWith(join(dataDir, 'uploads'))));
+  assert.match(sent.text, /^Three more\./);
   await until('the empty composer', () =>
-    evaluate(`document.querySelector('#composer-images').hidden && !document.querySelector('#message-input').value`),
+    evaluate(`document.querySelector('#composer-files').hidden && !document.querySelector('#message-input').value`),
   );
   await until('the sent pictures drawn under the message', () =>
     evaluate(`(() => {
       const pictures = [...document.querySelectorAll('#messages [data-message="${sent.id}"] .message-image img')];
-      return pictures.length === 3 && pictures.every((img) => img.complete && img.naturalWidth > 0);
+      return pictures.length === 4 && pictures.every((img) => img.complete && img.naturalWidth > 0);
     })()`),
+  );
+  await until('the generic files under their message', () =>
+    evaluate(
+      `document.querySelectorAll('#messages [data-message="${sent.id}"] .message-files .message-file').length === 2`,
+    ),
+  );
+  await click(`#messages [data-message="${sent.id}"] .message-file-download`);
+  assert.equal(
+    await until('the downloaded original file', async () => {
+      try {
+        return (await readFile(join(downloads, 'notes.md'), 'utf8')) === '# picked file\n';
+      } catch {
+        return false;
+      }
+    }),
+    true,
   );
   await shot('sent');
   assert.deepEqual(await evaluate(`window.violations`), []);

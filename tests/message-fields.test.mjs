@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { incomingMessage } from '../src/runner.mjs';
 import { checkImage } from '../src/images.mjs';
+import { filePlaceholder } from '../src/uploads.mjs';
 import { pngImage } from './image-fixture.mjs';
 
 // Agents receive a message in two ways: the API returns its record, and a managed agent's turn gets it in its prompt,
@@ -14,6 +15,14 @@ const META = {
   autoRouted: true,
   attachment: { type: 'html', title: 'Import chart', html: '<p>The chart.</p>' },
   images: [checkImage(pngImage(3, 2), 'Image 1')],
+  files: [
+    {
+      id: '00000000-0000-4000-8000-000000000001',
+      name: 'review.pdf',
+      bytes: 42,
+      path: '/mu/data/uploads/2026-12-15/00000000-0000-4000-8000-000000000001',
+    },
+  ],
   choices: ['Ship it', 'Wait'],
   answers: 1,
   choice: 'Ship it',
@@ -27,6 +36,7 @@ const SHOWN = {
   text: (message) => message.text,
   attachment: (message) => message.attachment.title,
   images: (message) => `Image 1 of 1: PNG, ${message.images[0].width}×${message.images[0].height}`,
+  files: (message) => filePlaceholder(message.files[0], message.id, 1),
   choices: (message) => message.choices.join(' | '),
   fullContext: (message) => `@${message.fullContext.agentId} wrote for the user:\n${message.fullContext.text}`,
 };

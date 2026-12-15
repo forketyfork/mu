@@ -11,7 +11,8 @@ import * as picker from '../public/picker.js';
 import { createMentionAutocomplete } from '../public/mention-autocomplete.js';
 import { createVisualsView } from '../public/visuals-view.js';
 import { createAttachments } from '../public/attachments.js';
-import { createComposerImages, createMessageImages } from '../public/images.js';
+import { createComposerFiles, createMessageImages } from '../public/images.js';
+import { createMessageFiles } from '../public/files.js';
 import { createMessageContexts } from '../public/message-context.js';
 import { createEvalsView } from '../public/evals-view.js';
 
@@ -228,7 +229,8 @@ export async function fixture(
     createVisualsView,
     createAttachments,
     createMessageImages,
-    createComposerImages,
+    createMessageFiles,
+    createComposerFiles,
     createMessageContexts,
     createEvalsView,
     markdownElement(className, source, options) {

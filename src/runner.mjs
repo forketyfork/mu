@@ -25,6 +25,7 @@ import { explainerError } from './contexts.mjs';
 import { CodexRollouts } from './codex-rollout.mjs';
 import { codexAccess, commandPath, piHome, privateUserPaths } from './sandbox.mjs';
 import { LAUNCHD_VARIABLES, withoutVariables } from './service.mjs';
+import { filePlaceholder } from './uploads.mjs';
 
 const LIVE_USAGE_INTERVAL_MS = 5000;
 // A text adapter's whole stdout is its reply, which chat caps at 64 KiB anyway.
@@ -149,10 +150,10 @@ export function explanationText(format, turn) {
   return characters.length > MAX_CONTEXT_CHARS ? `${characters.slice(0, MAX_CONTEXT_CHARS - 1).join('')}…` : text;
 }
 
-// A queued message as the prompt of a turn gives it: its words, a line per picture, the placeholders of its attachment
-// and its choices, and the full context that an agent wrote for the user, which agents read with the message wherever
-// they read it. `image` writes a picture's line, which says whether the picture came with the prompt. Every field of a
-// message is either here or named as left out in tests/message-fields.test.mjs.
+// A queued message as the prompt of a turn gives it: its words, a line per picture, placeholders of files, its
+// attachment and its choices, and the full context that an agent wrote for the user, which agents read with the
+// message wherever they read it. `image` writes a picture's line, which says whether the picture came with the prompt.
+// Every field of a message is either here or named as left out in tests/message-fields.test.mjs.
 export function incomingMessage(message, image = undefined) {
   const context = message.fullContext
     ? `\nIts full context, which @${message.fullContext.agentId} wrote for the user:\n${message.fullContext.text}`
@@ -522,7 +523,7 @@ export class Runner {
     const excerpt = this.store.messages(EXPLAIN_EXCERPT_MESSAGES, message.conversationId, message.id);
     const before = excerpt.map(
       (item) =>
-        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${imagesNote(item)}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
+        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${imagesNote(item)}${(item.files ?? []).map((file, index) => ` ${filePlaceholder(file, item.id, index + 1)}`).join('')}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
     );
     // The history that the excerpt leaves out ends just before its oldest message; a short excerpt is all there is.
     const history =
@@ -740,7 +741,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     try {
       for (const { message, position, info } of pictures) {
         const data = this.store.messageImage(message.id, position);
-        if (!data) throw new Error(`Image ${position} of message #${message.id} is missing from the Mu database`);
+        if (!data) throw new Error(`Image ${position} of message #${message.id} is missing from Mu storage`);
         if (!directory) {
           images.push({ type: info.type, data });
           continue;
@@ -864,7 +865,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       ? `Messages from your other sessions posted in this direct chat since your last turn (shortened):\n${messages
           .map(
             (message) =>
-              `#${message.id}: ${shortenDirectMessage(message.text)}${imagesNote(message)}${message.attachment ? ` ${attachmentPlaceholder(message.attachment)}` : ''}${message.choices ? ` ${choicesPlaceholder(message.choices)}` : ''}`,
+              `#${message.id}: ${shortenDirectMessage(message.text)}${imagesNote(message)}${(message.files ?? []).map((file, index) => ` ${filePlaceholder(file, message.id, index + 1)}`).join('')}${message.attachment ? ` ${attachmentPlaceholder(message.attachment)}` : ''}${message.choices ? ` ${choicesPlaceholder(message.choices)}` : ''}`,
           )
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';
