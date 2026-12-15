@@ -707,7 +707,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         leadDirectChatCursor: directChatContext.cursor,
         leadDirectChatOwnMessageIds: directChatContext.ownMessageIds,
         leadDirectChatDigestCursor: directChatContext.digestCursor,
-        leadDirectChatDigestItemIds: directChatContext.digestItemIds,
+        leadDirectChatDigestItems: directChatContext.digestItems,
       }),
     };
     this.store.updateAgent(agent.id, { pendingResult });
@@ -869,10 +869,10 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';
     // Digest messages are from Mu, not a session, so the direct-chat session carries items posted or held since its last
-    // turn. Held items can be folded into this reply; if the lead does not reply, the window-end post remains due.
+    // turn. Items not included in the reply stay due for the window-end post.
     const held = this.heldForDigest('dm-lead', agent.leadDirectChatDigestCursor ?? 0, MAX_CARRIED_DIGEST_ITEMS);
     const digestText = held.items.length
-      ? `Routine results from your other sessions for this chat since your last turn (shortened). Include the unposted results that matter in your reply. If you say NO_REPLY, fail, or do not finish before their window ends, Mu still posts unposted results then.\n${held.items
+      ? `Routine results from your other sessions for this chat since your last turn (shortened). Include the unposted results that matter in your reply. Mu keeps results that your reply does not include for the window-end digest. If you say NO_REPLY, fail, or do not finish before their window ends, Mu still posts unposted results then.\n${held.items
           .map(
             (item) =>
               `- ${item.roomName} (${item.roomId}), ${item.foldedIn !== null ? `included in your reply #${item.foldedIn}` : item.postedIn === null ? 'not posted yet' : `posted in #${item.postedIn}`}: ${shortenDirectMessage(item.text, MAX_CARRIED_DIGEST_ITEM_CHARS)}`,
@@ -883,7 +883,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       text: text + digestText,
       cursor: highWater,
       digestCursor: held.cursor,
-      digestItemIds: held.items.map((item) => item.id),
+      digestItems: held.items.map(({ id, text }) => ({ id, text })),
       ownMessageIds: (agent.leadDirectChatOwnMessageIds || []).filter((id) => id > highWater),
     };
   }
@@ -925,14 +925,17 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
             ...(result.choices && { choices: result.choices }),
           })
         : null;
+    const includedDigestItemIds = result.leadDirectChatDigestItems
+      ?.filter((item) => item.text.length > 0 && sent?.text.includes(item.text))
+      .map((item) => item.id);
     if (
       sent?.from === 'lead' &&
       sent.conversationId === 'dm-lead' &&
       Number.isSafeInteger(sent.id) &&
-      result.leadDirectChatDigestItemIds?.length
+      includedDigestItemIds?.length
     ) {
       try {
-        this.foldDigestItems('dm-lead', result.leadDirectChatDigestItemIds, sent.id);
+        this.foldDigestItems('dm-lead', includedDigestItemIds, sent.id);
       } catch (error) {
         console.error(
           `Could not fold digest items into lead reply #${sent.id}; they remain eligible for window-end delivery: ${error.message}`,

@@ -289,11 +289,13 @@ test('lead direct chat carries the results held for the digest once, whether or 
   );
 });
 
-test('a direct reply folds only the held results carried into its prompt', async (t) => {
+test('a direct reply folds only the results it includes and leaves others for the window-end digest', async (t) => {
   const store = new Store();
   store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
   store.createConversation({ id: 'soc2', kind: 'room', name: 'SOC2 export', members: ['lead'] });
   let room = 'soc2';
+  let now = Date.parse('2026-12-11T13:20:00Z');
+  const clock = { now: () => now, setTimeout: () => null, clearTimeout: () => {} };
   const digest = createDigest({
     store,
     chat: {
@@ -303,6 +305,7 @@ test('a direct reply folds only the held results carried into its prompt', async
       send: async (from, text, conversationId, meta) =>
         store.addMessage(meta.transportId, from, text, conversationId, meta),
     },
+    clock,
     turnConversation: () => room,
     log: () => {},
   });
@@ -316,10 +319,11 @@ test('a direct reply folds only the held results carried into its prompt', async
   runner.execute = async (command, _agent, _message, prompt) => {
     prompts.push(prompt);
     digest.add({ text: 'Arrived while the reply was running.' }, 'lead');
-    return leadOutput(command.format, 'PR 54 is ready, and the date fix passed.');
+    return leadOutput(command.format, 'PR 54 is ready for your merge. The date fix passed.');
   };
 
   digest.add({ text: 'PR 54 is ready for your merge.' }, 'lead');
+  digest.add({ text: 'The SOC2 export is waiting on approval.' }, 'lead');
   room = 'dm-lead';
   await turn(runner, store, 'fold-digest', 'Anything for me?');
 
@@ -327,11 +331,21 @@ test('a direct reply folds only the held results carried into its prompt', async
   const reply = store.messages(1, 'dm-lead').at(-1);
   assert.equal(reply.from, 'lead');
   assert.match(reply.text, /PR 54 is ready/);
-  assert.equal(digest.heldAfter('dm-lead', 0, 20).items[0].foldedIn, reply.id);
+  const delivered = digest.heldAfter('dm-lead', 0, 20).items;
+  assert.equal(delivered.find((item) => item.text === 'PR 54 is ready for your merge.').foldedIn, reply.id);
+  assert.equal(delivered.find((item) => item.text === 'The SOC2 export is waiting on approval.').foldedIn, null);
   assert.deepEqual(
     digest.list().map((item) => item.text),
-    ['Arrived while the reply was running.'],
+    ['The SOC2 export is waiting on approval.', 'Arrived while the reply was running.'],
   );
+
+  now = Date.parse(digest.list()[0].dueAt);
+  await digest.deliverDue();
+  assert.deepEqual(digest.list(), []);
+  const fallback = store.messages(20, 'dm-lead').find((message) => message.text.startsWith('Digest:'));
+  assert.ok(fallback);
+  assert.match(fallback.text, /The SOC2 export is waiting on approval\./);
+  assert.match(fallback.text, /Arrived while the reply was running\./);
 });
 
 test('a failed direct turn leaves its results for the window-end digest', async (t) => {
