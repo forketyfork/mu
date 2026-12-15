@@ -245,7 +245,7 @@ export async function install({
 } = {}) {
   if (process.platform !== 'darwin') throw new Error('launchd agents exist only on macOS');
   const major = Number(process.versions.node.split('.')[0]);
-  if (major < 24) throw new Error(`Mu needs Node.js 24 or newer; ${node} is ${process.versions.node}`);
+  if (major < 26) throw new Error(`Mu needs Node.js 26 or newer; ${node} is ${process.versions.node}`);
   const { plistFile, log, domain, target } = paths({ label, home, uid });
   const environment = serviceEnvironment(env, { label, log, extra });
   // The job resolves its places from the recorded environment, so the installer does the same.

@@ -50,7 +50,7 @@ Each preview is a short excerpt. Click it to open the whole demo, about a minute
 
 - **macOS.** Mu uses macOS-only features: launchd to run it as a background service, and the Seatbelt sandbox for pi agents. Other systems are untested.
 - **Docker** with Compose, to run the chat server.
-- **Node.js 24** or newer, with npm.
+- **Node.js 26** or newer, with npm.
 - **git**, and the GitHub CLI `gh` if your agents are to open pull requests.
 - **At least one agent CLI** (Claude Code, Codex or pi) on your `PATH`, signed in and able to reach its model. Mu uses the CLI's own credentials and settings; it does not manage them.
 

@@ -9,11 +9,11 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: '24'
+  NODE_VERSION: '26'
 
 jobs:
   unit:
-    name: Unit and HTTP tests (macOS, Node 24)
+    name: Unit and HTTP tests (macOS, Node 26)
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
