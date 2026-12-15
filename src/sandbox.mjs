@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
-import { pathIsWithin } from './paths.mjs';
+import { pathIsWithin, usualSpelling } from './paths.mjs';
 
 // Entries that hold code other programs run outside the sandbox: git metadata and hooks, and the
 // project settings of agent CLIs, which can define hooks and extensions. They are protected at any
@@ -150,13 +150,21 @@ ${unixSockets.map((path) => `(allow network-outbound (remote unix-socket (path-l
 `;
 }
 
-// Seatbelt matches real paths, and a protected path must stay protected before anything creates it.
+// Seatbelt matches real paths in their usual spelling (see usualSpelling), and so do the paths of the Codex profile,
+// which Codex turns into Seatbelt rules. A protected path must stay protected before anything creates it.
+export const realPath = (path) => usualSpelling(realpathSync(path));
 const realTarget = (path) => resolution(path).target;
 
 // Resolves an absolute path the way the kernel does, also through missing entries, and lists the real
 // location of every directory entry on the way: each component and, for a symbolic link, the entries
-// of its target. Replacing any of these entries redirects the path.
-function resolution(path, entries = [], depth = 0) {
+// of its target. Replacing any of these entries redirects the path. All of them are in their usual spelling, the
+// path too, so its other spelling lists no entries of its own.
+function resolution(path) {
+  const { target, entries } = walk(usualSpelling(path), [], 0);
+  return { target: usualSpelling(target), entries: entries.map(usualSpelling) };
+}
+
+function walk(path, entries, depth) {
   if (depth > 32) throw new Error(`Too many symbolic links in ${path}`);
   let target = '/';
   for (const part of path.split('/')) {
@@ -173,7 +181,7 @@ function resolution(path, entries = [], depth = 0) {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    target = link === null ? entry : resolution(resolve(target, link), entries, depth + 1).target;
+    target = link === null ? entry : walk(resolve(target, link), entries, depth + 1).target;
   }
   return { target, entries };
 }
@@ -269,7 +277,7 @@ function gitLayout(directory) {
   const [common, gitDir, toplevel] = location
     .trimEnd()
     .split('\n')
-    .map((path) => realpathSync(path));
+    .map((path) => realPath(path));
   let linked = [];
   try {
     linked = readdirSync(join(common, 'worktrees'), { withFileTypes: true })
@@ -292,7 +300,7 @@ function linkedWorkTree(admin) {
     throw error;
   }
   const tree = dirname(resolve(admin, pointer));
-  return existsSync(tree) ? realpathSync(tree) : tree;
+  return existsSync(tree) ? realPath(tree) : tree;
 }
 
 const isWithin = (path, parent) => path === parent || path.startsWith(parent.endsWith('/') ? parent : `${parent}/`);
@@ -433,8 +441,8 @@ export function codexAccess({
   executable = null,
 }) {
   if (!home) throw new Error('The Codex sandbox needs the Mu home');
-  const roots = writableRoots.map((path) => realpathSync(path));
-  const directory = realpathSync(cwd);
+  const roots = writableRoots.map((path) => realPath(path));
+  const directory = realPath(cwd);
   const misplaced = [
     homeWorkspaceError(directory, home, 'The Codex working directory'),
     ...roots.map((root) => homeRootError(root, home, 'The Codex writable root')),
@@ -496,7 +504,7 @@ function plainDirectory(path) {
   }
   if (!lstatSync(path).isDirectory())
     throw new Error(`The pi sandbox directory ${path} is not a plain directory; inspect and remove it`);
-  return realpathSync(path);
+  return realPath(path);
 }
 
 /**
@@ -554,7 +562,7 @@ export function sandboxPi({
   if (!socket || !credentialFile) throw new Error('The pi sandbox needs the agent socket and its credential file');
   const home = piHome(dataDir, agent.id);
   const tmp = plainDirectory(join(home, 'tmp'));
-  const roots = [realpathSync(agent.cwd), ...writableRoots.map((path) => realpathSync(path))];
+  const roots = [realPath(agent.cwd), ...writableRoots.map((path) => realPath(path))];
   const misplaced = [
     homeWorkspaceError(roots[0], muHome, 'The pi working directory'),
     ...roots.slice(1).map((path) => homeRootError(path, muHome, 'The pi writable root')),
@@ -579,16 +587,16 @@ export function sandboxPi({
     ...protectedPaths,
     ...privatePaths,
   ];
-  const unreadableRoots = [realpathSync(dataDir), ...homeRules.unreadable, ...privatePaths];
+  const unreadableRoots = [realPath(dataDir), ...homeRules.unreadable, ...privatePaths];
   const profile = seatbeltProfile({
     writableRoots: roots,
-    readOnlyRoots: [realpathSync(root), ...homeRules.readOnly, realpathSync(dataDir)],
+    readOnlyRoots: [realPath(root), ...homeRules.readOnly, realPath(dataDir)],
     reopenedRoots: [home, ...homeRules.writable],
     protectedPaths,
     localPorts,
-    unixSockets: [realpathSync(socket)],
+    unixSockets: [realPath(socket)],
     unreadableRoots,
-    readableRoots: [home, ...homeRules.writable, realpathSync(socket), realpathSync(credentialFile)],
+    readableRoots: [home, ...homeRules.writable, realPath(socket), realPath(credentialFile)],
     // pi locks its auth.json by the file's real path, and a pi lead's edit and write tools resolve the files they
     // change in its memory. Resolving a path reads the metadata of each directory on the way, which the unreadable
     // roots refuse: without these entries pi cannot read its credentials ("EPERM ... lstat '<data dir>'").

@@ -71,3 +71,22 @@ export function pathIsWithin(parentPath, targetPath) {
 }
 
 export const pathsOverlap = (first, second) => pathIsWithin(first, second) || pathIsWithin(second, first);
+
+const DATA_VOLUME = '/System/Volumes/Data';
+
+// A path under the Data volume's mount point without that prefix, where the firmlinks make both names the same file
+// (/System/Volumes/Data/Users/me is /Users/me), judged at the deepest entry that exists; otherwise the path itself.
+// Seatbelt matches reads and writes against the spelling without the prefix, so a rule spelled with it governs only
+// the lookup of names: its deny leaves reading open under the usual spelling, and its grant grants nothing.
+/** @param {string} path */
+export function usualSpelling(path) {
+  if (!path.toLowerCase().startsWith(`${DATA_VOLUME.toLowerCase()}/`)) return path;
+  const usual = path.slice(DATA_VOLUME.length);
+  for (let aliased = path, plain = usual; plain !== sep; aliased = dirname(aliased), plain = dirname(plain)) {
+    const info = statSync(aliased, { throwIfNoEntry: false });
+    if (!info) continue;
+    const twin = statSync(plain, { throwIfNoEntry: false });
+    return twin?.dev === info.dev && twin?.ino === info.ino ? usual : path;
+  }
+  return path;
+}
