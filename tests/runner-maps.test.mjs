@@ -14,6 +14,8 @@ const READERS = {
   'src/runner.mjs: return this.active.get(id) ?? this.explaining.get(id) ?? null;': 'running() reads both maps',
   'src/runner.mjs: this.active.set(agent.id, entry);': 'a chat turn starts',
   'src/runner.mjs: this.active.delete(agent.id);': 'a chat turn ends',
+  'src/runner.mjs: return [...this.active.values(), ...this.recentTurns];':
+    'the long-gap check matches only chat turns and needs their room, messages and outcome',
   'src/runner.mjs: for (const [id, entry] of [...this.active, ...this.explaining]) {': 'close() ends both kinds',
   "src/tasks.mjs: if (runner.active.has(id) || agent.activeMessageId) return 'Agent is processing a message';":
     'a worker that explains is retired like an idle one; its explanation fails and is asked of the lead',
