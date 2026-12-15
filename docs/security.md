@@ -63,6 +63,8 @@ pi and Codex agents can read most of the file system, but not:
 - the state of Claude Code and Codex (`~/.claude`, `~/.claude.json`, `/tmp/claude-<uid>`, `~/.codex`) and pi's sessions, which hold transcripts and prompts. A Codex agent can read, but not write, the part of these that holds the Codex program, such as `~/.codex/packages` for Codex's standalone installer, because Codex runs its own executable again inside the sandbox; a command that the reviewer lets out of the sandbox cannot read it;
 - the profile directories of common browsers, where the dashboard keeps its credential.
 
+A pi agent can read the metadata, such as the modification time and the number of entries, of the directories on the way to its own pi directory (the data directory and its `pi` directory), and a pi lead that of `memory/`, but not list them: pi resolves the real path of its files, which reads the metadata of each directory on the way.
+
 They can read the home's `skills/`, `projects.md` and `config.json`, but not write them. They can also read other processes' environments and command lines, so Mu never puts a credential or a prompt in an environment. A running `say` or `spawn --task` shows its text on its command line; `say --file` avoids that.
 
 Mu refuses a Codex or pi agent whose working directory is inside the Mu home, and a writable root inside the home or around it.

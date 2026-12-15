@@ -70,7 +70,8 @@ export function privateUserPaths(home = homedir(), uid = process.getuid()) {
 }
 
 // A macOS Seatbelt profile, closed by default like the one Codex uses for workspace-write.
-// Reads are unrestricted except unreadableRoots, which readableRoots reopen in part. Writes are limited to writableRoots, minus readOnlyRoots, plus reopenedRoots, minus
+// Reads are unrestricted except unreadableRoots, which readableRoots reopen in part; of the traversableEntries only
+// their own metadata is readable again, not what they hold. Writes are limited to writableRoots, minus readOnlyRoots, plus reopenedRoots, minus
 // protectedPaths and the protected entries. The fixedEntries cannot be created, removed or renamed,
 // though the directories among them stay writable inside. The last matching rule wins, so the order of the
 // file-write rules matters. Network access is limited to the given loopback ports and Unix sockets:
@@ -84,6 +85,7 @@ export function seatbeltProfile({
   unixSockets = [],
   unreadableRoots = [],
   readableRoots = [],
+  traversableEntries = [],
   fixedEntries = [],
 }) {
   return `(version 1)
@@ -95,6 +97,7 @@ export function seatbeltProfile({
 (allow file-read*)
 ${unreadableRoots.map((path) => `(deny file-read* (subpath ${quote(path)}))`).join('\n')}
 ${readableRoots.map((path) => `(allow file-read* (subpath ${quote(path)}))`).join('\n')}
+${traversableEntries.map((path) => `(allow file-read-metadata (literal ${quote(path)}))`).join('\n')}
 (allow file-ioctl)
 (allow pseudo-tty)
 (allow ipc-posix-sem ipc-posix-shm)
@@ -493,6 +496,18 @@ export function piHome(dataDir, agentId) {
   return plainDirectory(join(plainDirectory(join(dataDir, 'pi')), agentId));
 }
 
+// The directories on the way to each of the paths that lie inside one of the roots, the roots included, outermost
+// first. The paths and the roots are real paths.
+function enclosingDirectories(paths, roots) {
+  const found = new Set();
+  for (const path of paths) {
+    const ancestors = [];
+    for (let entry = dirname(path); entry !== dirname(entry); entry = dirname(entry)) ancestors.unshift(entry);
+    for (const entry of ancestors) if (roots.some((root) => isWithin(entry, root))) found.add(entry);
+  }
+  return [...found];
+}
+
 // Wraps a pi invocation in Seatbelt. pi gets its own configuration directory per agent instead of
 // ~/.pi/agent: pi writes lock files and sessions there, and a writable ~/.pi/agent would let the
 // agent install an extension that a later unsandboxed pi process loads.
@@ -500,7 +515,8 @@ export function piHome(dataDir, agentId) {
 // agent runs the checkout's CLI and the home's instructions, and the data directory holds the database and
 // the other agents' pi homes. pi reaches Mu only through its own socket. It cannot read the data directory,
 // apart from its own pi home, socket and credential, the home's memory, apart from the lead's own memory
-// for the lead, nor the storage in privateUserPaths.
+// for the lead, nor the storage in privateUserPaths. Of the directories on the way to its pi home and the lead's
+// memory, it reads only their own metadata, not what they hold.
 // Mu resolves each path again at the next launch, so the agent may not replace any directory entry
 // that the resolution of a granted or protected path passes through: that would redirect the grant.
 export function sandboxPi({
@@ -549,6 +565,7 @@ export function sandboxPi({
     ...protectedPaths,
     ...privatePaths,
   ];
+  const unreadableRoots = [realpathSync(dataDir), ...homeRules.unreadable, ...privatePaths];
   const profile = seatbeltProfile({
     writableRoots: roots,
     readOnlyRoots: [realpathSync(root), ...homeRules.readOnly, realpathSync(dataDir)],
@@ -556,8 +573,12 @@ export function sandboxPi({
     protectedPaths,
     localPorts,
     unixSockets: [realpathSync(socket)],
-    unreadableRoots: [realpathSync(dataDir), ...homeRules.unreadable, ...privatePaths],
+    unreadableRoots,
     readableRoots: [home, ...homeRules.writable, realpathSync(socket), realpathSync(credentialFile)],
+    // pi locks its auth.json by the file's real path, and a pi lead's edit and write tools resolve the files they
+    // change in its memory. Resolving a path reads the metadata of each directory on the way, which the unreadable
+    // roots refuse: without these entries pi cannot read its credentials ("EPERM ... lstat '<data dir>'").
+    traversableEntries: enclosingDirectories([home, ...homeRules.writable], unreadableRoots),
     fixedEntries: [...new Set(granted.flatMap((path) => resolution(resolve(path)).entries))],
   });
   return {
