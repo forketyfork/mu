@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 import { fixture, initialState, message, settle, createdAt } from './ui-fixture.mjs';
 
 const layout = { 'mu:layout': 'reimagined' };
+
+test('a delayed media query notification leaves a newly opened conversation list usable', async (t) => {
+  const ui = await fixture(t, { hash: '#team-chat' });
+  const width = ui.window.matchMedia('(width >= 1100px)');
+  width.matches = false;
+  ui.click('#layout-switch');
+  ui.click('#conversation-browser summary');
+  assert.equal(ui.$('#conversation-browser').open, true);
+  width.dispatchEvent(new ui.window.Event('change'));
+  assert.equal(ui.$('#conversation-browser').open, true);
+  ui.click('[data-conversation="room-a"]');
+  assert.equal(ui.$('#chat-title').textContent, 'Review changes');
+  assert.equal(ui.$('#conversation-browser').open, false);
+});
 const input = (ui, selector, value) => {
   const field = ui.$(selector);
   field.value = value;

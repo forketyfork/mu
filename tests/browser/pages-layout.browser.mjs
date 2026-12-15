@@ -295,13 +295,16 @@ test('Reimagined remembers the switch and keeps the conversation, index and task
   const visible = (selector) =>
     evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
   const click = async (selector) => {
-    await until(selector, () => visible(selector));
-    const { x, y } = await evaluate(`(() => {
+    const { x, y } = await until(`the centre of ${selector} to take a click`, () =>
+      evaluate(`(() => {
       const control=document.querySelector(${JSON.stringify(selector)});
+      if (!control?.getClientRects().length) return false;
       control.scrollIntoView({block:'nearest'});
       const box=control.getBoundingClientRect();
-      return {x:box.x+box.width/2,y:box.y+box.height/2};
-    })()`);
+      const x=box.x+box.width/2, y=box.y+box.height/2;
+      return control.contains(document.elementFromPoint(x,y)) && {x,y};
+    })()`),
+    );
     for (const type of ['mousePressed', 'mouseReleased'])
       await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   };
@@ -355,8 +358,9 @@ test('Reimagined remembers the switch and keeps the conversation, index and task
   assert.equal(await evaluate("document.getElementById('message-input').value"), 'My first line\nMy second line');
   await viewport(900, 700);
   await click('#layout-switch');
+  await until('the narrow layout', () => visible('.reimagined #conversation-browser > summary'));
   await click('#conversation-browser summary');
-  await click('#conversation-browser [data-conversation="dm-lead"]');
+  await click('#conversation-browser[open] [data-conversation="dm-lead"]');
   await until('the lead chat at a narrow width', () =>
     evaluate("document.getElementById('chat-title').textContent === 'lead'"),
   );

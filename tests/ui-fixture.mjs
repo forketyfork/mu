@@ -166,9 +166,11 @@ export async function fixture(
     animations.push(animation);
     return animation;
   };
+  const widths = new Map();
   window.matchMedia = (query) => {
     if (!query.includes('width')) return preference;
-    return Object.assign(new window.EventTarget(), { matches: true });
+    if (!widths.has(query)) widths.set(query, Object.assign(new window.EventTarget(), { matches: true }));
+    return widths.get(query);
   };
   Object.defineProperty(window.navigator, 'platform', { value: platform });
   // JSDOM has no popover API; hiding one that is not open does nothing, as in a browser. A shown popover is marked, so a

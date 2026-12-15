@@ -43,9 +43,12 @@ export function createWorkspace({
     root.classList.toggle('reimagined', active);
     $('layout-switch').setAttribute('aria-checked', String(active));
     $('layout-switch').title = active ? 'Switch to Classic' : 'Switch to Reimagined';
-    $('conversation-browser').open = false;
     const container = docked() ? $('side-chats') : $('conversation-browser');
-    if (list.parentNode !== container) container.append(list);
+    // A resize notification can arrive after the switch has already applied the new width and the reader opened the list.
+    if (list.parentNode !== container) {
+      $('conversation-browser').open = false;
+      container.append(list);
+    }
     if (!active) {
       if (jump.open) jump.close();
       desk('all');
