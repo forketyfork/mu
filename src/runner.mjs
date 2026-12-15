@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { attachmentPlaceholder, choicesPlaceholder, plainMessageText } from './attachments.mjs';
 import {
@@ -23,7 +23,7 @@ import { memoryPrompt, readLeadMemoryIndex } from './memory.mjs';
 import { mentions } from './store.mjs';
 import { explainerError } from './contexts.mjs';
 import { CodexRollouts } from './codex-rollout.mjs';
-import { codexAccess, commandPath, piHome, privateUserPaths } from './sandbox.mjs';
+import { codexAccess, commandPath, piHome, privateUserPaths, realPath } from './sandbox.mjs';
 import { LAUNCHD_VARIABLES, withoutVariables } from './service.mjs';
 import { filePlaceholder } from './uploads.mjs';
 
@@ -297,11 +297,11 @@ export class Runner {
     return this.privatePathsGiven ?? privateUserPaths();
   }
   codexOptions(agent, credentialFile) {
-    const dataDir = realpathSync(this.identity.dataDir),
+    const dataDir = realPath(this.identity.dataDir),
       privatePaths = this.privatePaths;
     return {
       dataDir,
-      credentialFile: realpathSync(credentialFile),
+      credentialFile: realPath(credentialFile),
       privatePaths,
       ...codexAccess({
         cwd: agent.cwd,

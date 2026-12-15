@@ -363,6 +363,28 @@ test('the data directory and the configuration default to the home, and MU_DATA_
   assert.throws(() => resolveConfigFile({ MU_CONFIG: '' }), /MU_CONFIG must not be empty/);
 });
 
+// macOS firmlinks give each path under /Users, /private and the like a second name under /System/Volumes/Data, and
+// sandbox rules match only the usual one, which is also the one Mu hands agents for their credential and socket.
+test(
+  'a home or data directory configured under /System/Volumes/Data resolves to its usual spelling',
+  { skip: process.platform !== 'darwin' && 'firmlinks exist only on macOS' },
+  async (t) => {
+    const parent = await shortTempDir(t, 'data-volume');
+    const aliased = `/System/Volumes/Data${parent}`;
+    const [usual, alias] = await Promise.all([stat(parent), stat(aliased)]);
+    assert.deepEqual([alias.dev, alias.ino], [usual.dev, usual.ino], `${aliased} is ${parent}`);
+    // Neither directory exists yet: the deepest entry that does decides.
+    assert.equal(resolveHome({ MU_HOME: join(aliased, 'home') }), join(parent, 'home'));
+    assert.equal(resolveHome({ HOME: aliased }), join(parent, '.mu'));
+    assert.equal(resolveDataDir({ MU_HOME: join(aliased, 'home') }), join(parent, 'home/data'));
+    assert.equal(resolveDataDir({ MU_DATA_DIR: join(aliased, 'data') }), join(parent, 'data'));
+    assert.equal(resolveDataDir({ MU_DATA_DIR: `/SYSTEM/VOLUMES/DATA${parent}/data` }), join(parent, 'data'));
+    // The Data volume's own System directory is not the system volume's, so that path has no other spelling.
+    const unique = '/System/Volumes/Data/System/mu-no-such-entry';
+    assert.equal(resolveDataDir({ MU_DATA_DIR: unique }), unique);
+  },
+);
+
 test('MU_HOME cannot overlap the checkout, and the data directory lies beside the entries of the home', async (t) => {
   const root = await sourceRoot(t);
   const homeInsideCheckout = join(root, '.mu');

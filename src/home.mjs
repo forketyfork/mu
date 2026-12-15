@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm } fr
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pathIsWithin, pathsOverlap } from './paths.mjs';
+import { pathIsWithin, pathsOverlap, usualSpelling } from './paths.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -49,10 +49,13 @@ function assertText(bytes, path) {
   return text;
 }
 
+// The home and the data directory are in their usual spelling (see usualSpelling): Mu hands the agents paths inside
+// them, such as their credential file and socket, and the sandbox rules match only that spelling.
+
 /** Resolve the separate Mu home without consulting or changing the runtime data directory. */
 export function resolveHome(env = process.env, userHome = homedir()) {
   if (env.MU_HOME !== undefined && !env.MU_HOME.trim()) throw new Error('MU_HOME must not be empty.');
-  return resolve(env.MU_HOME ?? join(env.HOME || userHome, '.mu'));
+  return usualSpelling(resolve(env.MU_HOME ?? join(env.HOME || userHome, '.mu')));
 }
 
 function overridden(env, name) {
@@ -62,7 +65,7 @@ function overridden(env, name) {
 
 // The service's runtime state: the database, credentials, sockets, pi directories, dreams and brag pages.
 export function resolveDataDir(env = process.env, home = resolveHome(env)) {
-  return resolve(overridden(env, 'MU_DATA_DIR') ? env.MU_DATA_DIR : join(home, 'data'));
+  return usualSpelling(resolve(overridden(env, 'MU_DATA_DIR') ? env.MU_DATA_DIR : join(home, 'data')));
 }
 
 export function resolveConfigFile(env = process.env, home = resolveHome(env)) {

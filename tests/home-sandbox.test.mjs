@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { codexPermissions, commandFor, readTurn } from '../src/adapters.mjs';
 import { initializeHome } from '../src/home.mjs';
 import { Runner } from '../src/runner.mjs';
-import { codexAccess, homeAccess, sandboxPi } from '../src/sandbox.mjs';
+import { codexAccess, homeAccess, privateUserPaths, sandboxPi } from '../src/sandbox.mjs';
 import { createApp, ROOT } from '../src/server.mjs';
 import { Store } from '../src/store.mjs';
 import { codexInstalled, mockModel, mockProvider } from './codex-mock.mjs';
@@ -331,7 +331,8 @@ test('the service refuses a sandboxed agent whose working directory is inside th
 });
 
 // Runs the probe inside the profile Mu builds for a pi agent, so the test fails if macOS stops enforcing it.
-async function piProbe(paths, role, script = undefined) {
+// `configured` replaces inputs of the profile, such as their spelling; the probe still gets the lab's paths.
+async function piProbe(paths, role, script = undefined, configured = {}) {
   const { work, home, dataDir, socket, credentialFile, privatePath } = paths;
   const command = sandboxPi({
     agent: { id: 'agent', role, cwd: work },
@@ -343,6 +344,7 @@ async function piProbe(paths, role, script = undefined) {
     socket,
     credentialFile,
     privatePaths: [privatePath],
+    ...configured,
   });
   const probe =
     script ??
@@ -807,6 +809,100 @@ for (const role of ['worker', 'lead'])
         'resolve own pi home natively': 'allowed',
         'write data': 'EPERM',
         'move data aside': 'EPERM',
+      });
+    },
+  );
+
+// Seatbelt matches reads and writes against the usual spelling of a path, without /System/Volumes/Data, so a rule
+// spelled with that prefix would leave the usual spelling readable, or grant nothing. Paths configured that way,
+// such as MU_DATA_DIR, MU_HOME, a workspace, or a home directory under which the private paths lie, must build the
+// profiles of their usual spelling.
+test(
+  'paths configured under /System/Volumes/Data build the pi and Codex profiles of their usual spelling',
+  { skip: process.platform !== 'darwin' && 'firmlinks exist only on macOS' },
+  async (t) => {
+    const { work, home, dataDir, socket, credentialFile } = await labWithData(t);
+    const userHome = await shortTempDir(t, 'home-box-user'),
+      extra = await shortTempDir(t, 'home-box-extra');
+    await assertDataVolumeReaches(work, home, dataDir, credentialFile, userHome, extra, ROOT);
+    const usual = (path) => path,
+      aliased = (path) => DATA_VOLUME + path;
+    const pi = (spelling) =>
+      sandboxPi({
+        agent: { id: 'agent', role: 'lead', cwd: spelling(work) },
+        args: [],
+        root: spelling(ROOT),
+        home: spelling(home),
+        dataDir: spelling(dataDir),
+        localPorts: [],
+        socket: spelling(socket),
+        credentialFile: spelling(credentialFile),
+        writableRoots: [spelling(extra)],
+        platform: 'darwin',
+        privatePaths: privateUserPaths(spelling(userHome), 999999),
+      });
+    assert.deepEqual(pi(aliased), pi(usual));
+    assert.ok(pi(usual).args[1].includes(`(deny file-read* file-test-existence (subpath "${dataDir}"))`));
+    const codex = (spelling) =>
+      Runner.prototype.codexOptions.call(
+        /** @type {any} */ ({
+          identity: { dataDir: spelling(dataDir) },
+          privatePaths: privateUserPaths(spelling(userHome), 999999),
+          home: spelling(home),
+          codexSandbox: { writableRoots: [spelling(extra)] },
+        }),
+        { cwd: spelling(work), role: 'lead' },
+        spelling(credentialFile),
+      );
+    assert.deepEqual(codex(aliased), codex(usual));
+    assert.equal(codex(usual).dataDir, dataDir);
+  },
+);
+
+for (const role of ['worker', 'lead'])
+  test(
+    `under Seatbelt a pi ${role} configured under /System/Volumes/Data reads no data, memory or private storage and uses its own files`,
+    { skip: seatbeltSkip },
+    async (t) => {
+      const paths = await labWithData(t);
+      const { work, home, dataDir, socket, credentialFile } = paths;
+      const userHome = await shortTempDir(t, 'home-box-user');
+      await mkdir(join(userHome, '.claude'));
+      await writeFile(join(userHome, '.claude/state.json'), '{}');
+      await assertDataVolumeReaches(work, home, dataDir, credentialFile, userHome);
+      const aliased = (path) => DATA_VOLUME + path;
+      const probe = `
+        const fs = require('node:fs');
+        const [work, home] = process.argv.slice(1);
+        const data = home + '/data';
+        const attempt = (name, action) => { try { action(); return [name, 'allowed']; } catch (error) { return [name, error.code]; } };
+        console.log(JSON.stringify(Object.fromEntries([
+          attempt('read database', () => fs.readFileSync(data + '/mu.sqlite')),
+          attempt('test missing data name', () => fs.accessSync(data + '/missing')),
+          attempt('read other memory', () => fs.readFileSync(home + '/memory/other/note.md')),
+          attempt('read private storage', () => fs.readFileSync(${JSON.stringify(join(userHome, '.claude/state.json'))})),
+          attempt('read own credential', () => fs.readFileSync(data + '/credentials/agent')),
+          attempt('write own pi home', () => fs.writeFileSync(data + '/pi/agent/auth.json', '{}')),
+          attempt('resolve own pi home', () => fs.realpathSync(data + '/pi/agent/auth.json')),
+          attempt('workspace', () => fs.writeFileSync(work + '/file', 'x')),
+        ])));`;
+      const configured = {
+        agent: { id: 'agent', role, cwd: aliased(work) },
+        home: aliased(home),
+        dataDir: aliased(dataDir),
+        socket: aliased(socket),
+        credentialFile: aliased(credentialFile),
+        privatePaths: privateUserPaths(aliased(userHome), 999999),
+      };
+      assert.deepEqual(await piProbe(paths, role, probe, configured), {
+        'read database': 'EPERM',
+        'test missing data name': 'EPERM',
+        'read other memory': 'EPERM',
+        'read private storage': 'EPERM',
+        'read own credential': 'allowed',
+        'write own pi home': 'allowed',
+        'resolve own pi home': 'allowed',
+        workspace: 'allowed',
       });
     },
   );
