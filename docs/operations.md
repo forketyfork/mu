@@ -46,6 +46,8 @@ The agents' own transcripts are stored by their CLIs, as usual for each CLI. Mu 
 
 A failure shows on the agent's card and in the conversation where it happened.
 
+A pause of more than five minutes triggers a check of the turns that were in progress across the gap. If one later fails or ends without a final reply, Mu posts a notice to the lead with the agent, messages and gap. It uses the turn's conversation when the lead is a member, or the lead's direct chat when the turn is in a private agent chat. Inspect the agent's partial work before resuming it; Mu does not restart turns automatically. Normal replies, including an intentional `NO_REPLY`, do not create a notice. The five-minute threshold catches sleep-sized pauses while the existing one-second event-loop warning continues to cover shorter stalls.
+
 - **A clean stop** (Ctrl-C, SIGTERM, closing the shell): interrupted turns run again on the next start. Nothing to do.
 - **A crash or a forced kill**: an agent that was in a turn is set to `error`, because its CLI process may still be running. Check that the process has exited and look at the agent's work, then set it idle so that it takes the message again:
 

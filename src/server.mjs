@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { startEventLoopMonitor } from './event-loop-monitor.mjs';
+import { startSleepNotices } from './sleep-notices.mjs';
 import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, isAbsolute, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1426,7 +1426,7 @@ export async function createApp({
         server.once('error', reject);
         server.listen(port, '127.0.0.1', () => resolveListen());
       });
-      stopEventLoopMonitor = startEventLoopMonitor();
+      stopEventLoopMonitor = startSleepNotices({ store, chat, turnRecords: () => runner.turnRecords() });
       await pricing.start();
       // Prices Codex sessions that are still unpriced, including those recorded before Mu priced Codex usage.
       runner.reprice({ fetchMissing: true });

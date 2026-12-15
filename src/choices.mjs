@@ -34,8 +34,11 @@ export function validChoices(value) {
 }
 
 const CHOICES_LINE = /^Choices:[ \t]+(\S.*?)[ \t]*$/;
-// The line above the choices is the question; text that introduces the line, such as "Write it like this:", is not.
-const QUESTION_END = /[?？][*_\s]*$/;
+// The line above the choices ends a sentence: the question, or the recommendation that often follows it. Text that
+// introduces the line as an example ("Write it like this:", "Then use") does not.
+const SENTENCE_END = /[.!?。！？][)"'”’*_\s]*$/;
+// An abbreviation that leads into what follows ends in a full stop without ending the sentence ("Use one, e.g.").
+const LEADS_ON = /(?:^|[\s(*_"'“‘])(?:e\.\s?g|i\.\s?e|cf|viz|vs|incl|esp)\.[)"'”’*_\s]*$/i;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
@@ -58,9 +61,9 @@ function endsInFence(lines) {
 
 /**
  * Splits the choices off the final reply of an agent. The reply offers choices when its last line, from the first
- * column, is `Choices: Yes | No` and reads as the choices of `say --choices`, and when the line above it ends
- * with a question mark. Any other reply is text, as written: a line in a code block, a quote, a list item or a
- * sentence, a list that `validChoices` refuses, and a line that something other than a question introduces.
+ * column, is `Choices: Yes | No` and reads as the choices of `say --choices`, and when the line above it ends a
+ * sentence. Any other reply is text, as written: a line in a code block, a quote, a list item or a sentence, a list
+ * that `validChoices` refuses, and a line that a colon, a code fence or an unfinished sentence introduces.
  * @param {string} text the reply, trimmed, without a final NO_REPLY line
  * @returns {{ text: string, choices?: string[] }}
  */
@@ -70,7 +73,7 @@ export function splitChoices(text) {
   if (!match || endsInFence(lines)) return { text };
   const body = lines.slice(0, -1).join('\n').trimEnd();
   // A reply of NO_REPLY above the line would post as the sentinel, and the service would drop the reply.
-  if (body.trim() === 'NO_REPLY' || !QUESTION_END.test(body)) return { text };
+  if (body.trim() === 'NO_REPLY' || !SENTENCE_END.test(body) || LEADS_ON.test(body)) return { text };
   try {
     return { text: body, choices: validChoices(match[1].split('|').map((label) => label.trim())) };
   } catch (error) {
