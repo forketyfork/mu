@@ -52,12 +52,14 @@ Usage: node src/cli.mjs COMMAND [options]
   waiting add     --text TEXT [--task-id ID]  (lead; one plain sentence about a decision that blocks a task, no PR or task IDs)
   waiting list
   waiting remove  --id CARD_ID  (lead; once the decision is made)
-  reminder create --at TIME --conversation ID --agent ID --text TEXT
+  reminder create --at TIME --conversation ID --agent ID --text TEXT [--repeat daily|weekdays]
                   (lead; at TIME Mu posts TEXT in the conversation, mentioning the agent, which wakes it. TIME has an
                    offset or zone: 2026-12-07T20:40+01:00, 2026-12-07T19:40Z or "2026-12-07 20:40 Europe/Berlin".
-                   A reminder due while Mu was not running is posted at its next start, with how late it is)
+                   Repeat uses the local clock time in TIME's zone. A missed series posts one late occurrence, then
+                   skips other missed times. One-shots due while Mu was not running post at the next start, with how late)
   reminder list   (pending reminders of your conversations)
-  reminder update --id ID [--at TIME] [--agent ID] [--text TEXT]  (lead or user; a pending reminder, checked as at create)
+  reminder update --id ID [--at TIME] [--agent ID] [--text TEXT] [--repeat daily|weekdays|none]
+                  (lead or user; a pending reminder, checked as at create; none clears recurrence)
   reminder cancel --id ID  (lead or user)
   activity add    --text TEXT [--lane focus|control] [--task-ids IDS]  (lead; focus: waits on the user, control: waits on others)
   activity list   [--include-checked]
@@ -147,9 +149,9 @@ const commandOptions = {
   'waiting:add': ['text', 'task-id', 'from'],
   'waiting:list': [],
   'waiting:remove': ['id', 'from'],
-  'reminder:create': ['at', 'conversation', 'room', 'agent', 'text', 'from'],
+  'reminder:create': ['at', 'conversation', 'room', 'agent', 'text', 'repeat', 'from'],
   'reminder:list': [],
-  'reminder:update': ['id', 'at', 'agent', 'text', 'from'],
+  'reminder:update': ['id', 'at', 'agent', 'text', 'repeat', 'from'],
   'reminder:cancel': ['id', 'from'],
   'activity:add': ['text', 'lane', 'task-ids', 'from'],
   'activity:list': ['include-checked'],
@@ -749,6 +751,7 @@ export async function main(
         body: { from: values.from ?? env.MU_AGENT_ID ?? 'user' },
       });
     case 'reminder:create':
+      if (values.repeat === 'none') throw new Error('Use --repeat daily or --repeat weekdays when creating a series.');
       return request(url, '/api/reminders', {
         method: 'POST',
         body: {
@@ -756,6 +759,7 @@ export async function main(
           conversationId: required(selectedConversation, '--conversation'),
           agentId: required(values.agent, '--agent'),
           text: required(values.text, '--text'),
+          ...(values.repeat === undefined ? {} : { recurrence: values.repeat }),
           from: values.from ?? env.MU_AGENT_ID ?? 'user',
         },
       });
@@ -768,7 +772,8 @@ export async function main(
       if (values.at !== undefined) body.at = values.at;
       if (values.agent !== undefined) body.agentId = values.agent;
       if (values.text !== undefined) body.text = values.text;
-      if (Object.keys(body).length === 1) throw new Error('Provide --at, --agent or --text to change.');
+      if (values.repeat !== undefined) body.recurrence = values.repeat === 'none' ? null : values.repeat;
+      if (Object.keys(body).length === 1) throw new Error('Provide --at, --agent, --text or --repeat to change.');
       return request(url, `/api/reminders/${encodeURIComponent(required(values.id, '--id'))}`, {
         method: 'PATCH',
         body,

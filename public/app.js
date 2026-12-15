@@ -557,6 +557,19 @@ const reminderBases = new WeakMap();
 const reminderErrors = new Map();
 
 const reminderPath = (reminder) => `/api/reminders/${encodeURIComponent(reminder.id)}`;
+/** @param {'' | 'daily' | 'weekdays' | null | undefined} recurrence */
+function reminderRepeatDescription(recurrence) {
+  switch (recurrence) {
+    case '':
+    case undefined:
+    case null:
+      return 'once';
+    case 'daily':
+      return 'daily';
+    case 'weekdays':
+      return 'on weekdays';
+  }
+}
 
 // The service answers with the reminder as it is now, or, for a removal, as it was; the stream brings the same.
 function applyReminder(reminder, removed = false) {
@@ -577,6 +590,7 @@ function lostEditNotice(form) {
     ['Time', form.elements.at.value.trim(), base.at],
     ['Agent', form.elements.agentId.value, base.agentId],
     ['Text', form.elements.text.value.trim(), base.text],
+    ['Repeat', reminderRepeatDescription(form.elements.recurrence.value), reminderRepeatDescription(base.recurrence)],
   ].filter(([, value, was]) => value !== was);
   return {
     text: `The reminder for ${base.due} was posted or cancelled before your change was saved.`,
@@ -587,10 +601,12 @@ function lostEditNotice(form) {
 function markReminderStale(form, current) {
   const base = reminderBases.get(form);
   const notice = form.querySelector('.reminder-stale');
-  const changed = ['at', 'agentId', 'text'].some((key) => base[key] !== current[key]);
+  const recurrenceChanged = (base.recurrence ?? null) !== (current.recurrence ?? null);
+  const changed = ['at', 'agentId', 'text'].some((key) => base[key] !== current[key]) || recurrenceChanged;
+  const recurrence = recurrenceChanged ? ` Recurrence is now ${reminderRepeatDescription(current.recurrence)}.` : '';
   notice.hidden = !changed;
   notice.textContent = changed
-    ? `Changed elsewhere while you edit: now ${current.due}, for @${current.agentId}: ${current.text} Fields you change here replace it; the others keep the new value.`
+    ? `Changed elsewhere while you edit: now ${current.due}, for @${current.agentId}: ${current.text}${recurrence} Fields you change here replace it; the others keep the new value.`
     : '';
 }
 
@@ -654,6 +670,19 @@ function reminderEditor(reminder) {
   time.value = reminder.at;
   time.autocomplete = 'off';
   time.spellcheck = false;
+  const recurrenceField = node('div', 'reminder-field');
+  recurrenceField.append(node('span', 'reminder-field-label', 'Repeat'));
+  const recurrence = createPicker(recurrenceField, {
+    id: `reminder-recurrence-${(reminderPickerId += 1)}`,
+    label: 'Repeat',
+    options: [
+      ['', 'Once'],
+      ['daily', 'Every day'],
+      ['weekdays', 'Weekdays'],
+    ],
+    value: reminder.recurrence ?? '',
+  });
+  recurrence.name = 'recurrence';
   const agentField = node('div', 'reminder-field');
   agentField.append(node('span', 'reminder-field-label', 'Agent'));
   const agent = createPicker(agentField, {
@@ -696,6 +725,7 @@ function reminderEditor(reminder) {
     event.preventDefault();
     const changes = {};
     if (time.value.trim() !== reminder.at) changes.at = time.value.trim();
+    if ((recurrence.value || null) !== (reminder.recurrence ?? null)) changes.recurrence = recurrence.value || null;
     if (agent.value !== reminder.agentId) changes.agentId = agent.value;
     if (text.value.trim() !== reminder.text) changes.text = text.value;
     if (!Object.keys(changes).length) return close();
@@ -718,7 +748,7 @@ function reminderEditor(reminder) {
   );
   const actions = node('div', 'reminder-actions');
   actions.append(cancel, save);
-  form.append(field('Time', time), hint, agentField, field('Text', text), stale, error, actions);
+  form.append(field('Time', time), hint, recurrenceField, agentField, field('Text', text), stale, error, actions);
   return form;
 }
 
@@ -746,6 +776,7 @@ function reminderRow(reminder, { editable }) {
     meta.append(where, ' · ');
   }
   meta.append('for ', agentName('span', 'reminder-agent', reminder.agentId, `@${reminder.agentId}`));
+  if (reminder.recurrence) meta.append(' · repeats ', reminderRepeatDescription(reminder.recurrence));
   const actions = node('div', 'reminder-actions');
   if (reminderConfirming === reminder.id) {
     actions.append(reminderConfirmation(reminder));

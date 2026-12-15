@@ -99,12 +99,13 @@ Link the card to its task with `--task-id`, unless the decision concerns no part
 
 ### Reminders
 
-When work must resume at a known time (a package old enough to publish, a window that opens, a check the user asked for at a given hour), set a reminder instead of keeping a turn open or relying on a later message. At that time Mu posts the text in the conversation and mentions the agent, which wakes it; a reminder missed while Mu was down arrives at the next start, marked late. Write the text as the instruction the agent needs then, and give the time with its offset or zone. Only you set reminders; a worker that must wait for a time asks you. The user can change and cancel reminders in the dashboard, so read `reminder list` before relying on one. Change a reminder whose time or text moved with `reminder update`, and cancel one once its reason is gone.
+When work must resume at a known time (a package old enough to publish, a window that opens, a check the user asked for at a given hour), set a reminder instead of keeping a turn open or relying on a later message. At that time Mu posts the text in the conversation and mentions the agent, which wakes it. A reminder missed while Mu was down arrives at the next start, marked late; a series posts its earliest missed occurrence once, then skips other missed occurrences so it never sends a burst. Write the text as the instruction the agent needs then, and give the time with its offset or zone. Use `--repeat daily` or `--repeat weekdays` for a reminder at the same local time in that zone; see the CLI guide for how those schedules handle daylight-saving changes. Only you set reminders; a worker that must wait for a time asks you. The user can change and cancel reminders in the dashboard, so read `reminder list` before relying on one. Change a reminder whose time, text or cadence moved with `reminder update`, and cancel one once its reason is gone.
 
 ```bash
 node "$MU_CLI" reminder create --at 2026-12-07T20:40+01:00 --conversation issue-42 --agent worker-one --text "The package is seven days old now; publish the update."
+node "$MU_CLI" reminder create --at "2026-12-07 17:00 Europe/Berlin" --conversation issue-42 --agent worker-one --text "Check the release." --repeat daily
 node "$MU_CLI" reminder list
-node "$MU_CLI" reminder update --id rem-1a2b3c4d --at 2026-12-08T09:00+01:00
+node "$MU_CLI" reminder update --id rem-1a2b3c4d --at 2026-12-08T09:00+01:00 --repeat weekdays
 node "$MU_CLI" reminder cancel --id rem-1a2b3c4d
 ```
 

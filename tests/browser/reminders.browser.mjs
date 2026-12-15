@@ -45,9 +45,14 @@ test('reminders show in the header dropdown and the overview list, where they ar
     members: ['worker'],
   });
   const lead = { 'Content-Type': 'application/json', Authorization: `Bearer ${app.identity.issue('lead')}` };
-  const remind = (at, text) =>
-    call('POST', '/api/reminders', { at, conversationId: 'work', agentId: 'worker', text }, lead);
-  await remind('2026-12-07 20:40 Europe/Berlin', 'Publish the update.');
+  const remind = (at, text, recurrence) =>
+    call(
+      'POST',
+      '/api/reminders',
+      { at, conversationId: 'work', agentId: 'worker', text, ...(recurrence ? { recurrence } : {}) },
+      lead,
+    );
+  await remind('2026-12-07 20:40 Europe/Berlin', 'Publish the update.', 'daily');
   const second = await remind('2026-12-08T09:00+01:00', 'Check the release notes.\nThen tell the user.');
 
   const browser = await startBrowser(t);
@@ -88,7 +93,8 @@ test('reminders show in the header dropdown and the overview list, where they ar
     await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }, sessionId);
   };
   const type = (text) => browser.send('Input.insertText', { text }, sessionId);
-  const pending = () => app.reminders.list().map((reminder) => [reminder.due, reminder.text]);
+  const pending = () =>
+    app.reminders.list().map((reminder) => [reminder.due, reminder.text, reminder.recurrence ?? null]);
 
   await browser.send('Page.navigate', { url: `http://127.0.0.1:${port}/?token=${app.identity.token}` }, sessionId);
   await until('the dashboard', () => evaluate(`document.querySelectorAll('#agent-grid [data-agent]').length > 0`));
@@ -100,7 +106,10 @@ test('reminders show in the header dropdown and the overview list, where they ar
     );
     return rows.length === 2 && rows;
   });
-  assert.match(listed[0], /^2026-12-07 20:40 Europe\/Berlin \(UTC\+01:00\) Work · for @worker Publish the update\./);
+  assert.match(
+    listed[0],
+    /^2026-12-07 20:40 Europe\/Berlin \(UTC\+01:00\) Work · for @worker · repeats daily Publish the update\./,
+  );
   assert.match(
     listed[1],
     /^2026-12-08 09:00 \+01:00 Work · for @worker Check the release notes\. Then tell the user\./,
@@ -149,7 +158,7 @@ test('reminders show in the header dropdown and the overview list, where they ar
   assert.equal(opened.expanded, 'true');
   assert.ok(opened.belowNote && opened.inside, 'it opens under the note and inside the window');
   assert.deepEqual(opened.rows, [
-    '2026-12-07 20:40 Europe/Berlin (UTC+01:00) for @worker Publish the update. Remove',
+    '2026-12-07 20:40 Europe/Berlin (UTC+01:00) for @worker · repeats daily Publish the update. Remove',
     '2026-12-08 09:00 +01:00 for @worker Check the release notes. Then tell the user. Remove',
   ]);
   await shot('dropdown');
@@ -185,7 +194,7 @@ test('reminders show in the header dropdown and the overview list, where they ar
   await click(secondRemove);
   await click(`#conversation-reminder-rows [data-reminder="${second.id}"] [data-confirm="remove"]`);
   await until('the reminder to be removed', () => pending().length === 1);
-  assert.deepEqual(pending(), [['2026-12-07 20:40 Europe/Berlin (UTC+01:00)', 'Publish the update.']]);
+  assert.deepEqual(pending(), [['2026-12-07 20:40 Europe/Berlin (UTC+01:00)', 'Publish the update.', 'daily']]);
   await until('the dropdown to show one reminder', async () => (await dropdown()).rows.length === 1);
   await press('Escape', 'Escape', 27);
   await until('Escape to close it', async () => !(await dropdown()).open);
@@ -201,7 +210,16 @@ test('reminders show in the header dropdown and the overview list, where they ar
   await until('the edit button', () => evaluate(`Boolean(document.querySelector(${JSON.stringify(edit)}))`));
   await click(edit);
   assert.equal(await evaluate('document.activeElement.name'), 'at', 'the time has the focus');
-  await evaluate(`document.activeElement.select()`);
+  const repeat = '#reminder-list .reminder-form .picker-trigger[aria-label="Repeat"]';
+  await click(repeat);
+  await press('ArrowDown', 'ArrowDown', 40);
+  await press('Enter', 'Enter', 13);
+  assert.equal(
+    await evaluate('document.querySelector(\'#reminder-list select[name="recurrence"]\').value'),
+    'weekdays',
+  );
+  await click('#reminder-list input[name="at"]');
+  await evaluate('document.activeElement.select()');
   await type('2026-12-07 21:15 Europe/Berlin');
   await click('#reminder-list textarea[name="text"]');
   await evaluate(`document.activeElement.select()`);
@@ -210,8 +228,12 @@ test('reminders show in the header dropdown and the overview list, where they ar
   await click('#reminder-list .reminder-save');
   await until('the edit to be saved', () => evaluate(`document.querySelector('#reminder-list form') === null`));
   assert.deepEqual(pending(), [
-    ['2026-12-07 21:15 Europe/Berlin (UTC+01:00)', 'Publish the update, then close the issue.'],
+    ['2026-12-07 21:15 Europe/Berlin (UTC+01:00)', 'Publish the update, then close the issue.', 'weekdays'],
   ]);
+  assert.match(
+    await evaluate(`document.querySelector('#reminder-list .reminder-meta').textContent`),
+    /repeats on weekdays/,
+  );
 
   // A refused edit stays in the form and says why.
   await click(edit);
@@ -229,8 +251,12 @@ test('reminders show in the header dropdown and the overview list, where they ar
 
   now = Date.parse('2026-12-07T20:15:00Z');
   await app.reminders.deliverDue();
-  await until('the note to leave', async () => (await note()).hidden);
-  await until('the list to empty', () => evaluate(`document.getElementById('reminders-section').hidden`));
+  await until('the next weekday occurrence', () => app.reminders.list()[0]?.dueAt === '2026-12-08T20:15:00.000Z');
+  await until(
+    'the note to show the next weekday occurrence',
+    async () => (await note()).text === 'Reminder 2026-12-08 21:15 Europe/Berlin (UTC+01:00)',
+  );
+  assert.equal(await evaluate(`document.getElementById('reminders-section').hidden`), false);
   const posted = await until('the posted reminder', () =>
     evaluate(
       `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.textContent).find((text) => text.includes('close the issue')) ?? ''`,
@@ -238,4 +264,12 @@ test('reminders show in the header dropdown and the overview list, where they ar
   );
   assert.match(posted, /Publish the update, then close the issue\./);
   await shot('posted');
+
+  await click('#reminder-list [data-action="remove"]');
+  await click('#reminder-list [data-confirm="remove"]');
+  await until('the series to be cancelled', () => app.reminders.list().length === 0);
+  await until('the note to leave after cancellation', async () => (await note()).hidden);
+  await until('the list to empty after cancellation', () =>
+    evaluate(`document.getElementById('reminders-section').hidden`),
+  );
 });
