@@ -117,7 +117,8 @@ async function openedDashboard(t, { app, url }) {
     await until(`the ${page} page`, () => evaluate(`!document.getElementById('${pane}').hidden`));
     await sleep(500);
   };
-  return { evaluate, viewport, shot, open };
+  const send = (method, params = {}) => browser.send(method, params, sessionId);
+  return { evaluate, viewport, shot, open, send };
 }
 
 // The box of the page that shows, against the box of the content area, and the elements below it that scroll on
@@ -264,6 +265,7 @@ test('the top bar fits the window at every width, and its controls stay in reach
         return getComputedStyle(label).display === 'none' || label.scrollWidth <= label.clientWidth;
       })(),
       newAgent: box('#new-agent'),
+      layout: box('#layout-switch'),
       archived: box('.archive-toggle'),
       connection: box('#connection-badge'),
       connectionText: document.getElementById('connection-label').textContent,
@@ -279,12 +281,89 @@ test('the top bar fits the window at every width, and its controls stay in reach
       assert.equal(measured.barOverflow, 0, where);
       assert.equal(measured.pageOverflow, 0, where);
       assert.equal(measured.label, true, `the page name is whole or gone, never clipped: ${where}`);
-      for (const control of ['newAgent', 'archived', 'connection'])
+      for (const control of ['newAgent', 'archived', 'connection', 'layout'])
         assert.deepEqual(measured[control], { shown: true, inside: true }, `${control}: ${where}`);
       assert.equal(measured.connectionText, 'Connected locally', where);
       if (page === 'evals' && [700, 390].includes(width)) await shot(`topbar-${width}`);
     }
   assert.equal(await evaluate(`document.getElementById('new-agent').getAttribute('aria-label')`), 'New agent');
+});
+
+test('Reimagined remembers the switch and keeps the conversation, index and task in reach', async (t) => {
+  const seed = await seeded(t);
+  const { evaluate, viewport, shot, send } = await openedDashboard(t, seed);
+  const visible = (selector) =>
+    evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+  const click = async (selector) => {
+    const { x, y } = await until(`the centre of ${selector} to take a click`, () =>
+      evaluate(`(() => {
+      const control=document.querySelector(${JSON.stringify(selector)});
+      if (!control?.getClientRects().length) return false;
+      control.scrollIntoView({block:'nearest'});
+      const box=control.getBoundingClientRect();
+      const x=box.x+box.width/2, y=box.y+box.height/2;
+      return control.contains(document.elementFromPoint(x,y)) && {x,y};
+    })()`),
+    );
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  };
+  const type = (text) => send('Input.insertText', { text });
+  await viewport(1440, 900);
+  await until('a live workspace', () => visible('.task-card'));
+  assert.equal(await visible('.daybreak'), false);
+  await click('#layout-switch');
+  await until('the new layout', () => visible('.daybreak'));
+  await evaluate('window.beforeReload = true');
+  await send('Page.reload');
+  await until('the saved layout after reload', () =>
+    evaluate(`!window.beforeReload && !!document.querySelector('#side-chats [data-conversation="work"]')`),
+  );
+  await click('[data-desk="team"]');
+  assert.equal(await visible('.task-card'), false);
+  assert.equal(await visible('.team-section'), true);
+  await click('[data-desk="all"]');
+  await shot('today');
+  const posted = await fetch(`${seed.url}/api/messages`, {
+    method: 'POST',
+    headers: userHeaders(seed.app),
+    body: JSON.stringify({ from: 'lead', conversationId: 'work', text: 'Check the migration notes.' }),
+  });
+  assert.equal(posted.status, 201);
+  await until('an unread shortcut', () => visible('#day-unread:enabled'));
+  await click('#day-unread');
+  await until('the loaded message', () => visible('#messages .message'));
+  await click('#message-input');
+  await type('My first line\nMy second line');
+  await click('#index-search');
+  await type('migration');
+  await click('.index-entry');
+  await until('the jump highlights the original', () => visible('#messages .revealed'));
+  const box = await evaluate(`(() => {
+    const rect=id=>document.getElementById(id).getBoundingClientRect();
+    return {fit:rect('messages').right <= rect('chat-index').left, bottom:Math.round(rect('message-form').bottom) === innerHeight, scroll: document.documentElement.scrollHeight > innerHeight};
+  })()`);
+  assert.deepEqual(box, { fit: true, bottom: true, scroll: false });
+  await shot('index');
+  await click('#index-toggle');
+  assert.equal(await visible('#chat-index'), false);
+  await click('#jump-trigger');
+  await type('Plan the storage');
+  await click('.jump-option');
+  await until('the task', () => visible('.task-card.revealed'));
+  await click('#side-chats [data-conversation="work"]');
+  await click('#layout-switch');
+  assert.equal(await visible('#conversation-browser'), true);
+  assert.equal(await visible('#jump-trigger'), false);
+  assert.equal(await evaluate("document.getElementById('message-input').value"), 'My first line\nMy second line');
+  await viewport(900, 700);
+  await click('#layout-switch');
+  await until('the narrow layout', () => visible('.reimagined #conversation-browser > summary'));
+  await click('#conversation-browser summary');
+  await click('#conversation-browser[open] [data-conversation="dm-lead"]');
+  await until('the lead chat at a narrow width', () =>
+    evaluate("document.getElementById('chat-title').textContent === 'lead'"),
+  );
 });
 
 test('the work samples of Model evals are framed like the other panels', async (t) => {

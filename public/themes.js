@@ -366,6 +366,9 @@
     'font-size-12px': '12px',
     'line-height-16px': '16px',
     'space-86px': '86px',
+    'workspace-sidebar-width': '230px',
+    'workspace-index-width': '300px',
+    'workspace-reading-width': '880px',
     'space-34px': '34px',
     'space-15px': '15px',
     'font-size-15px': '15px',
@@ -728,6 +731,7 @@
     return theme;
   }
 
+  root.classList.toggle('reimagined', localStorage.getItem('mu:layout') === 'reimagined');
   apply(localStorage.getItem(storageKey), localStorage.getItem(fontSizeStorageKey));
   document.addEventListener(
     'DOMContentLoaded',
