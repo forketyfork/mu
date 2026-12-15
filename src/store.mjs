@@ -297,7 +297,7 @@ export class Store extends EventEmitter {
   // labelled answers an agent offers the user; `answers` and `choice` mark the user's message that picked one of them,
   // by the ID of the question. Messages never change, so whether a question is answered is read from its answer.
   addMessage(transportId, from, text, conversationId = 'common', meta = {}) {
-    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: {type: string, width: number, height: number, bytes?: number, data?: Buffer, key?: string, path?: string, name?: string}[], files?: import('./uploads.mjs').UploadedFile[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
+    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: {type: string, width: number, height: number, bytes?: number, data?: Buffer, key?: string, path?: string, name?: string}[], files?: (import('./uploads.mjs').UploadedFile | import('./uploads.mjs').StoredUploadReference)[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
     const { autoRouted = false, attachment, images, files, choices, answers, choice, turnConversationId } = meta;
     const existing = this.db.prepare('SELECT id,data FROM messages WHERE transport_id=?').get(transportId);
     if (existing) return this.withUploadPaths({ id: existing.id, ...parseData(existing) });
@@ -334,7 +334,7 @@ export class Store extends EventEmitter {
           return {
             name: file.name,
             bytes: file.bytes,
-            ...(key ? { key } : !this.uploads && file.path ? { path: file.path } : {}),
+            ...(key ? { key } : !this.uploads && 'path' in file && file.path ? { path: file.path } : {}),
             ...(file.image && { image: file.image }),
           };
         }),
