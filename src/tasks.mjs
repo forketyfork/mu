@@ -46,7 +46,8 @@ export function createTasks({ store, chat, runner }) {
       throw bad('agentIds must be an array of at most 50 worker IDs');
     for (const id of ids) {
       const agent = store.agent(id);
-      if (!agent || agent.role === 'lead') throw bad(`Task workers must be registered workers; @${id} is not one`);
+      if (!agent || agent.analysis || agent.role === 'lead')
+        throw bad(`Task workers must be registered workers; @${id} is not one`);
       if (!conversation.members.includes(id)) throw bad(`Invite @${id} to the task conversation before assigning it`);
     }
     return [...new Set(ids)];

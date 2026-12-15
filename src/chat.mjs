@@ -29,6 +29,7 @@ export class Chat extends EventEmitter {
     channel = '#mu',
     observerNick = 'mu-observer',
     onMessage = undefined,
+    joinsCommon = (_id) => true,
     getConversation = undefined,
     getConversations = undefined,
     maxChannels = DEFAULT_MAX_CHANNELS,
@@ -52,6 +53,7 @@ export class Chat extends EventEmitter {
     this.releaseWaiters = new Set();
     this.joinQueue = Promise.resolve();
     this.stopping = false;
+    this.joinsCommon = joinsCommon;
     this.getConversation =
       getConversation || ((id) => (id === 'common' ? { id, kind: 'common', channel, members: [] } : null));
     this.getConversations = getConversations || (() => [this.getConversation('common')]);
@@ -111,19 +113,21 @@ export class Chat extends EventEmitter {
           reject(error);
         }
       };
+      const ready = (channels) => {
+        joined = true;
+        clearTimeout(timer);
+        this.clients.set(nick, client);
+        this.joinedChannels.set(nick, new Set(channels));
+        this.connecting.delete(nick);
+        resolve(client);
+      };
       client.on('registered', () => {
         if (client.user.nick !== nick) return fail(new Error(`IRC nickname ${nick} is already in use`), 'registration');
-        client.join(this.state.channel);
+        if (this.joinsCommon(nick)) client.join(this.state.channel);
+        else ready([]);
       });
       client.on('join', (event) => {
-        if (event.nick === nick && event.channel === this.state.channel) {
-          joined = true;
-          clearTimeout(timer);
-          this.clients.set(nick, client);
-          this.joinedChannels.set(nick, new Set([this.state.channel]));
-          this.connecting.delete(nick);
-          resolve(client);
-        }
+        if (event.nick === nick && event.channel === this.state.channel) ready([this.state.channel]);
       });
       client.on('close', () => fail(new Error('Connection closed without a supplied reason'), 'closed'));
       client.on('socket error', (error) =>
@@ -401,7 +405,11 @@ export class Chat extends EventEmitter {
       throw new Error(`Chat messages must contain 1–${MAX_MESSAGE_BYTES} UTF-8 bytes`);
     const conversation = this.getConversation(conversationId);
     if (!conversation) throw new Error(`Unknown conversation ${conversationId}`);
-    if (conversation.kind !== 'common' && from !== 'system' && !conversation.members.includes(from))
+    if (
+      (conversation.kind !== 'common' || !this.joinsCommon(from)) &&
+      from !== 'system' &&
+      !conversation.members.includes(from)
+    )
       throw new Error(`@${from} is not a member of ${conversationId}`);
     this.holdChannel(conversation.channel);
     try {

@@ -206,7 +206,7 @@ export class Store extends EventEmitter {
       conversation.members = [
         'user',
         ...this.db
-          .prepare('SELECT id FROM agents ORDER BY rowid')
+          .prepare("SELECT id FROM agents WHERE json_extract(data,'$.analysis') IS NULL ORDER BY rowid")
           .all()
           .map((agent) => agent.id),
       ];
@@ -278,7 +278,7 @@ export class Store extends EventEmitter {
     };
     this.db.prepare('INSERT INTO agents (id,data) VALUES (?,?)').run(agent.id, JSON.stringify(agent));
     this.ensureDirect(agent.id);
-    // The common room lists every agent.
+    // Analysis workers belong only to their private chat.
     this.changed(['agents', agent.id], ['conversations', 'common']);
     return this.agent(agent.id);
   }
@@ -303,7 +303,11 @@ export class Store extends EventEmitter {
     if (existing) return this.withUploadPaths({ id: existing.id, ...parseData(existing) });
     const conversation = this.conversation(conversationId);
     if (!conversation) throw new Error(`Unknown conversation ${conversationId}`);
-    if (conversation.kind !== 'common' && from !== 'system' && !conversation.members.includes(from))
+    if (
+      (conversation.kind !== 'common' || this.agent(from)?.analysis) &&
+      from !== 'system' &&
+      !conversation.members.includes(from)
+    )
       throw new Error(`@${from} is not a member of ${conversationId}`);
     /** @type {Record<string, any>} */
     const message = {

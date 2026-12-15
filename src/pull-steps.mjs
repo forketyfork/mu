@@ -1,0 +1,152 @@
+import { activeSteps } from '../public/pull-timeline.js';
+import { ID, isObject, onlyKeys, unseen } from './visual-spec.mjs';
+import { httpError as bad } from './http-error.mjs';
+
+function check(condition, message) {
+  if (!condition) throw bad(message);
+}
+
+function shape(value, keys) {
+  check(isObject(value), 'Expected an object');
+  try {
+    onlyKeys(value, keys, 'Record');
+  } catch (error) {
+    throw bad(error.message);
+  }
+}
+
+function label(value, name, max = 80) {
+  check(
+    typeof value === 'string' && value.trim() && value.length <= max && !unseen(value),
+    `${name} needs 1–${max} visible characters on one line`,
+  );
+}
+
+export function checkAnchor(anchor, outline) {
+  shape(anchor, ['file', 'hunk', 'side', 'start', 'end']);
+  const { file, hunk, side, start, end } = anchor;
+  const entry = outline[file - 1];
+  check(Number.isInteger(file) && entry, 'Use a file number from pr read');
+  if (hunk === undefined && side === undefined && start === undefined && end === undefined) return;
+  const block = entry.hunks[hunk - 1];
+  check(Number.isInteger(hunk) && block, `File ${file} has ${entry.hunks.length} hunks, numbered from 1`);
+  if (side === undefined && start === undefined && end === undefined) return;
+  check(side === 'old' || side === 'new', 'Choose side old or new');
+  const first = block[side],
+    last = first + block[side + 'Count'] - 1;
+  check(
+    Number.isInteger(start) && Number.isInteger(end) && first <= start && start <= end && end <= last,
+    last < first
+      ? `Hunk ${hunk} has no ${side} lines`
+      : `Use start and end within ${side} lines ${first}–${last} of hunk ${hunk}`,
+  );
+}
+
+const limits = { overview: 1, claim: 40, route: 8, concern: 15, finish: 1 };
+
+export function checkStep(step, log, outline) {
+  check(log.length < 150, 'An analysis holds at most 150 steps including revisions');
+  const steps = activeSteps(log);
+  if (step.kind === 'revise' || step.kind === 'retract') {
+    check(step.v === 1 && typeof step.id === 'string' && ID.test(step.id), 'Use v: 1 and a new lowercase id');
+    const revise = step.kind === 'revise';
+    shape(step, ['v', 'id', 'kind', revise ? 'step' : 'target']);
+    const target = revise ? step.step?.id : step.target;
+    const previous = steps.find((item) => item.id === target);
+    check(previous && previous.kind !== 'finish', 'Choose an existing item other than finish');
+    if (revise) {
+      check(step.step.kind === previous.kind, 'Keep the original kind');
+      validate(
+        step.step,
+        steps.filter((item) => item !== previous),
+        outline,
+      );
+    } else {
+      check(
+        !steps.some((item) => item.stops?.some((stop) => stop.claim === target)),
+        'Revise or retract routes using this claim first',
+      );
+      check(previous.kind !== 'overview', 'Revise the overview instead of retracting it');
+    }
+    return;
+  }
+  validate(step, steps, outline);
+}
+function validate(step, steps, outline) {
+  const { kind, id } = step;
+  check(step.v === 1, 'Use v: 1');
+  check(typeof id === 'string' && ID.test(id), 'Use a short lowercase id starting with a letter');
+  check(typeof kind === 'string' && Object.hasOwn(limits, kind), 'Expected overview, claim, route, concern or finish');
+  check(
+    steps.filter((item) => item.kind === kind).length < limits[kind],
+    `At most ${limits[kind]} ${kind} records per run`,
+  );
+  const keys = ['v', 'id', 'kind'];
+  if (kind === 'finish') {
+    shape(step, keys);
+    check(
+      steps.some((item) => item.kind === 'overview') && steps.some((item) => item.kind === 'claim'),
+      'Write an overview and a claim before finish',
+    );
+    return;
+  }
+  label(step.title, 'title');
+  keys.push('title');
+  if (kind === 'overview') {
+    shape(step, [...keys, 'before', 'after']);
+    label(step.before, 'before', 150);
+    label(step.after, 'after', 150);
+  } else if (kind === 'route') {
+    shape(step, [...keys, 'stops']);
+    check(Array.isArray(step.stops) && step.stops.length >= 2 && step.stops.length <= 8, 'A route needs 2–8 stops');
+    for (const stop of step.stops) {
+      shape(stop, ['claim', 'verb']);
+      check(
+        steps.some((item) => item.kind === 'claim' && item.id === stop.claim),
+        'Use the id of an existing claim for each stop',
+      );
+      label(stop.verb, 'verb', 36);
+    }
+  } else {
+    keys.push('why', 'anchors', 'risk');
+    if (kind === 'claim') keys.push('layer', 'weight', 'basis');
+    shape(step, keys);
+    label(step.why, 'why', 240);
+    check(['low', 'medium', 'high'].includes(step.risk), 'risk is low, medium or high');
+    if (kind === 'claim') {
+      label(step.layer, 'layer', 32);
+      check(['core', 'support', 'mechanical'].includes(step.weight), 'weight is core, support or mechanical');
+      check(['fact', 'inference'].includes(step.basis), 'basis is fact or inference');
+    }
+    check(Array.isArray(step.anchors) && step.anchors.length >= 1 && step.anchors.length <= 50, 'Give 1–50 anchors');
+    for (const anchor of step.anchors) checkAnchor(anchor, outline);
+    if (step.basis === 'fact')
+      check(
+        step.anchors.some((anchor) => anchor.side),
+        'A fact needs a line range as evidence',
+      );
+  }
+}
+
+export function questionText(run, input, steps, outline) {
+  const { question, target } = input;
+  check(
+    typeof question === 'string' && question.trim() && question.length <= 4000 && !unseen(question, true),
+    'Write a question of up to 4000 characters',
+  );
+  let subject = 'the entire change';
+  if (typeof target === 'string') {
+    const step = activeSteps(steps).find((item) => item.id === target && item.kind !== 'finish');
+    check(step, 'Choose an existing analysis item');
+    subject = step.kind + ' ' + step.id;
+  } else if (target !== null) {
+    checkAnchor(target, outline);
+    subject =
+      'file ' +
+      target.file +
+      (target.hunk ? ' hunk ' + target.hunk : '') +
+      (target.side ? ' ' + target.side + ' lines ' + target.start + '–' + target.end : '');
+  }
+  // Only validated identifiers enter the user's message. The agent reads the code as untrusted data.
+  return `PR analysis ${run} · ${subject}\n\n${question.trim()}`;
+}

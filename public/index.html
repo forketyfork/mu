@@ -9,6 +9,7 @@
     <script src="/themes.js"></script>
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/workspace.css" />
+    <link rel="stylesheet" href="/pulls.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -84,6 +85,14 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
             <path d="M6 3.5h8.5L19 8v12.5H6V3.5Z" />
             <path d="M14 3.5V8.5h5M9 13l2 2 4-4.5M9 18h6" />
+          </svg>
+        </a>
+        <a class="rail-link" href="#pulls" data-view="pulls" title="Pull requests" aria-label="Pull requests">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <circle cx="6" cy="5" r="2.5" />
+            <circle cx="6" cy="19" r="2.5" />
+            <circle cx="18" cy="19" r="2.5" />
+            <path d="M6 7.5v9M18 16.5V9a4 4 0 0 0-4-4h-3m3-3-3 3 3 3" />
           </svg>
         </a>
         <div class="alternate" id="side-chats"></div>
@@ -508,6 +517,7 @@
               <div id="eval-comparison" aria-live="polite"></div>
             </section>
           </section>
+          <section id="pulls" aria-label="Pull requests" hidden></section>
           <section class="visuals-pane" id="visuals" aria-labelledby="visuals-title" hidden>
             <div class="visuals-index" id="visuals-index">
               <div class="section-heading">

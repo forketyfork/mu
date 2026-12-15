@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dependencyError } from '../src/dependencies.mjs';
+import { SHARED_MODULES } from '../src/service.mjs';
 import { ROOT } from '../src/server.mjs';
 import { freePort, removeAtExit, shortTempDir } from './isolation.mjs';
 
@@ -86,6 +87,7 @@ test('the service refuses to start on outdated packages, with one line that says
   // A copy of the checkout whose lockfile names a package that the shared node_modules does not hold.
   const root = await scratch(t);
   await cp(join(ROOT, 'src'), join(root, 'src'), { recursive: true });
+  for (const file of SHARED_MODULES) await cp(join(ROOT, file), join(root, file));
   await symlink(join(ROOT, 'node_modules'), join(root, 'node_modules'));
   await writeFile(
     join(root, 'package-lock.json'),

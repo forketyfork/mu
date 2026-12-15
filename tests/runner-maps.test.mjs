@@ -10,6 +10,8 @@ import { ROOT } from '../src/server.mjs';
 // acknowledge the messages of the agent's next turn. Every line of src/ that reads the chat turns is therefore listed
 // here with the reason it means a chat turn, and a new one fails this test until it is decided.
 const READERS = {
+  'src/pulls.mjs: if (!user && (request.caller !== id || runner.active.get(id)?.conversationId !== direct(id)))':
+    "only chat turns in the assigned worker's direct chat can read a PR or write analysis",
   'src/runner.mjs: this.active = new Map();': 'the map itself',
   'src/runner.mjs: return this.active.get(id) ?? this.explaining.get(id) ?? null;': 'running() reads both maps',
   'src/runner.mjs: this.active.set(agent.id, entry);': 'a chat turn starts',

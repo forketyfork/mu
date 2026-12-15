@@ -72,9 +72,10 @@ function gitPaths(rest) {
 /**
  * The files, hunks and lines of `git diff` output. Throws with the line of the patch that does not fit.
  * @param {string} text
+ * @param {{files:number, lines:number, headingChars:number,pathChars:number}} [limits]
  * @returns {Patch}
  */
-export function parsePatch(text) {
+export function parsePatch(text, limits = PATCH_LIMITS) {
   const rows = text.replace(/\r\n?/g, '\n').split('\n');
   /** @type {PatchFile[]} */
   const files = [];
@@ -111,8 +112,8 @@ export function parsePatch(text) {
       ['old path', oldPath],
     ]) {
       if (value === null) continue;
-      if ([...value].length > PATCH_LIMITS.pathChars)
-        fail(file.line, `the ${name} is longer than ${PATCH_LIMITS.pathChars} characters`);
+      if ([...value].length > limits.pathChars)
+        fail(file.line, `the ${name} is longer than ${limits.pathChars} characters`);
       // A path names the file in the chat message that carries a comment on one of its lines.
       const hidden = unseen(value);
       if (hidden) fail(file.line, `the ${name} holds a character that is not shown (${hidden})`);
@@ -131,7 +132,7 @@ export function parsePatch(text) {
       ...(file.binary ? { binary: true } : {}),
       hunks: file.hunks,
     });
-    if (files.length > PATCH_LIMITS.files) fail(file.line, `a patch block holds at most ${PATCH_LIMITS.files} files`);
+    if (files.length > limits.files) fail(file.line, `a patch block holds at most ${limits.files} files`);
     file = null;
   };
   const start = (at, fields = {}) => {
@@ -155,7 +156,7 @@ export function parsePatch(text) {
           `the hunk of line ${hunk.line + 1} expects ${hunk.old} more old and ${hunk.new} more new lines, and this line is not one of them`,
         );
       lines += 1;
-      if (lines > PATCH_LIMITS.lines) fail(at, `a patch block holds at most ${PATCH_LIMITS.lines} lines of hunks`);
+      if (lines > limits.lines) fail(at, `a patch block holds at most ${limits.lines} lines of hunks`);
       const oldNumber = kind === 'add' ? null : hunk.oldStart + hunk.oldCount - hunk.old;
       const newNumber = kind === 'delete' ? null : hunk.newStart + hunk.newCount - hunk.new;
       if (kind !== 'add') hunk.old -= 1;
@@ -232,8 +233,8 @@ export function parsePatch(text) {
       )
         fail(at, 'the hunk starts before the hunk above it ends');
       const heading = match[5].trim();
-      if ([...heading].length > PATCH_LIMITS.headingChars)
-        fail(at, `the text after \`@@\` is longer than ${PATCH_LIMITS.headingChars} characters`);
+      if ([...heading].length > limits.headingChars)
+        fail(at, `the text after \`@@\` is longer than ${limits.headingChars} characters`);
       hunk = { oldStart, oldCount, newStart, newCount, heading, lines: [], old: oldCount, new: newCount, line: at };
       continue;
     }

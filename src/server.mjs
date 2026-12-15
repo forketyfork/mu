@@ -17,6 +17,7 @@ import { matchExpression, searchInstant, searchLimit } from './search.mjs';
 import { answerText, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createContexts } from './contexts.mjs';
+import { createPulls } from './pulls.mjs';
 import { createVisuals } from './visuals.mjs';
 import { createEvals } from './evals.mjs';
 import { containerRunner } from './eval-runner.mjs';
@@ -36,7 +37,7 @@ import {
   resolveHome,
 } from './home.mjs';
 import { lockDataDir } from './lock.mjs';
-import { homeRootError, homeWorkspaceError } from './sandbox.mjs';
+import { commandPath, homeRootError, homeWorkspaceError } from './sandbox.mjs';
 import {
   RESTART_EXIT_CODE,
   codeDigest,
@@ -166,6 +167,9 @@ export async function createApp({
   }),
   transcriptHomes = {},
   evalRunner = null,
+  github = undefined,
+  installed = (name) => Boolean(commandPath(name)),
+  pullWorkspaces = resolve(home) + '-workspaces',
   launchd = null,
   // The node that launchd and the start check run, and the binary this process started from.
   node = { path: SERVICE_NODE, started: STARTED_NODE },
@@ -237,6 +241,7 @@ export async function createApp({
     channel,
     onMessage: (...args) => store.addMessage(...args),
     getConversation: (id) => store.conversation(id),
+    joinsCommon: (id) => !store.agent(id)?.analysis,
     getConversations: () => store.conversations(),
   };
   const chat = chatFactory ? chatFactory(options) : new Chat(options);
@@ -316,23 +321,26 @@ export async function createApp({
     caller === 'user' || Boolean(store.conversation(conversationId)?.members.includes(caller));
   // An agent sees every identity and status, but assignments, errors and usage only from its own conversations.
   const registryFor = (caller) =>
-    agentRegistry().map((agent) =>
-      caller === 'user'
-        ? agent
-        : {
-            ...agent,
-            task: memberOf(caller, agent.conversationId) ? agent.task : null,
-            lastError: memberOf(caller, agent.conversationId) ? agent.lastError : null,
-            usage: Object.fromEntries(
-              Object.entries(agent.usage).filter(([conversationId]) => memberOf(caller, conversationId)),
-            ),
-          },
-    );
+    agentRegistry()
+      .filter((agent) => caller === 'user' || !agent.analysis)
+      .map((agent) =>
+        caller === 'user'
+          ? agent
+          : {
+              ...agent,
+              task: memberOf(caller, agent.conversationId) ? agent.task : null,
+              lastError: memberOf(caller, agent.conversationId) ? agent.lastError : null,
+              usage: Object.fromEntries(
+                Object.entries(agent.usage).filter(([conversationId]) => memberOf(caller, conversationId)),
+              ),
+            },
+      );
   const agentRegistry = () =>
     agentState().map(
       ({
         id,
         role,
+        analysis,
         adapter,
         model,
         effort,
@@ -351,6 +359,7 @@ export async function createApp({
       }) => ({
         id,
         role,
+        ...(analysis && { analysis }),
         adapter,
         model: model ?? null,
         effort: effort ?? null,
@@ -663,6 +672,8 @@ export async function createApp({
     if (!Array.isArray(members) || members.length > 50 || !members.every((member) => typeof member === 'string'))
       throw bad('members must be an array of at most 50 agent IDs');
     for (const member of members)
+      if (store.agent(member)?.analysis) throw bad('Analysis workers only participate in their private chat', 403);
+    for (const member of members)
       if (member !== 'user' && !store.agent(member)) throw bad(`Unknown member @${member}; register the agent first`);
     return [...new Set(members)];
   };
@@ -776,6 +787,21 @@ export async function createApp({
       );
     }
   };
+  const pulls = createPulls({
+    store,
+    runner,
+    github,
+    workspaces: pullWorkspaces,
+    adapters: SANDBOXED_ADAPTERS.filter((adapter) => installed(adapter) && (adapter !== 'pi' || platform === 'darwin')),
+    register: async (input) => {
+      if (!chat.state.connected) throw bad(chat.state.error || 'IRC unavailable', 503);
+      const misplaced = sandboxedWorkspaceError(input.adapter, input.cwd);
+      if (misplaced) throw bad(misplaced);
+      store.createAgent({ ...input, analysis: true, task: '' });
+      await syncConversation(store.conversation(input.conversationId));
+    },
+    post: (text, id, options = {}) => postMessage('user', text, conversationFor(id), options),
+  });
   const dashboard = createDashboardStream({
     sources: {
       agents: {
@@ -837,12 +863,24 @@ export async function createApp({
       }
       if (pathname.startsWith('/api/')) request.caller = authenticate(request, binding, parsed);
       else if (binding) throw bad('Not found', 404);
+      if (
+        request.caller &&
+        request.caller !== 'user' &&
+        store.agent(request.caller)?.analysis &&
+        !pathname.startsWith('/api/pulls/runs/')
+      )
+        throw bad(
+          'Analysis workers may only read their PR and publish analysis steps. Reply in the analysis chat through the final response.',
+          403,
+        );
       if (request.method === 'GET' && (pathname === '/api/state' || pathname === '/api/events'))
         userOnly(
           request,
           'reads the whole workspace state, which includes every private chat; agents use agents, task list, room list and history',
         );
       if (request.method === 'GET' && pathname === '/api/state') return send(response, 200, state());
+      if (pathname === '/api/pulls' || pathname.startsWith('/api/pulls/'))
+        return await pulls.handle({ request, response, parsed, body, send, userOnly });
       if (pathname === '/api/evals' || pathname.startsWith('/api/evals/')) {
         userOnly(request, 'runs and reads private model evaluations');
         if (request.method === 'GET' && pathname === '/api/evals') return send(response, 200, await evals.catalog());
@@ -1328,10 +1366,13 @@ export async function createApp({
       if (match) {
         const [, id, action] = match;
         if (!store.agent(id)) throw bad(`Unknown agent @${id}`, 404);
+        if (store.agent(id).analysis) userOnly(request, 'controls a PR analysis worker');
         if (request.method === 'PATCH' && !action) {
           const input = await body(request),
             patch = {};
           const from = actor(request, input);
+          if (store.agent(id).analysis && Object.keys(input).some((key) => !['from', 'status'].includes(key)))
+            throw bad('Analysis workers have a fixed configuration', 403);
           for (const key of Object.keys(input))
             if (!['from', 'status', 'task', 'adapter', 'model', 'cwd', 'effort', 'newSession'].includes(key))
               throw bad(`Agent field ${key} cannot be changed`);
