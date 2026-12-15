@@ -175,7 +175,7 @@ test('held results show in the direct chat header, and a typed message folds the
   await press('Enter', 'Enter', 13);
   const reply = await until('the lead reply to include the held results', () =>
     evaluate(
-      `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.innerText).find((text) => text.includes('PR 54 is ready;')) ?? ''`,
+      `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.innerText).find((text) => text.includes('PR 54 is ready for your merge')) ?? ''`,
     ),
   );
   await until('the held-results note to leave', async () => (await note()).hidden);
