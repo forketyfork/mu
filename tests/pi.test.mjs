@@ -179,14 +179,15 @@ test(
     );
     const reads = [
       `(allow file-read*)`,
-      `(deny file-read* (subpath "${await realpath(dataDir)}"))`,
-      `(allow file-read* (subpath "${await realpath(access.credentialFile)}"))`,
+      `(deny file-read* file-test-existence (subpath "${await realpath(dataDir)}"))`,
+      `(allow file-read* file-test-existence (subpath "${await realpath(access.credentialFile)}"))`,
     ].map((rule) => profile.indexOf(rule));
     assert.ok(
       reads.every((position, index) => position > (reads[index - 1] ?? -1)),
       "the data directory is unreadable, apart from the agent's own files",
     );
-    for (const path of privatePaths) assert.ok(profile.includes(`(deny file-read* (subpath "${path}"))`), path);
+    for (const path of privatePaths)
+      assert.ok(profile.includes(`(deny file-read* file-test-existence (subpath "${path}"))`), path);
     assert.ok(
       ['/.codex', '/.claude.json', '/.pi/agent/sessions', '/Library/Application Support/Google'].every((suffix) =>
         privatePaths.some((path) => path.endsWith(suffix)),
