@@ -14,6 +14,8 @@
     'context-writing-sweep': ['#84f5b52e', 'glow'],
     amber: ['#ffce82', 'text'],
     red: ['#ff9aab', 'text'],
+    'syntax-keyword': ['#db9fff', 'text'],
+    'syntax-function': ['#7dc4ff', 'text'],
     'button-focus-visible-edge': ['#8e9bff', 'fill'],
     'rail-surface': ['#0c1220', 'surface'],
     'rail-edge': ['#23324a', 'edge'],
@@ -626,6 +628,8 @@
     tokens.green = tokens['status-working-ink'];
     tokens.amber = tokens['status-blocked-ink'];
     tokens.red = tokens['status-error-ink'];
+    tokens['syntax-keyword'] = tokens['status-done-ink'];
+    tokens['syntax-function'] = tokens['status-idle-ink'];
     for (const [task, status] of [
       ['', 'working'],
       ['-ready', 'done'],

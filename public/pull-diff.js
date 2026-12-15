@@ -14,7 +14,7 @@ export function overlaps(a, b) {
   return a.side === b.side && a.start <= b.end && b.start <= a.end;
 }
 
-export function createDiff({ pr, node, button, select }) {
+export function createDiff({ pr, node, button, select, syntax }) {
   const element = node('div', 'pr-diff');
   element.setAttribute('aria-label', 'Full diff');
   const entries = [];
@@ -113,6 +113,7 @@ export function createDiff({ pr, node, button, select }) {
         );
         block.append(title);
         for (const line of hunk.lines) block.append(codeLine(line, point));
+        syntax.watch(block, file.path);
         blocks.push(block);
         detail.append(block);
       });
@@ -152,6 +153,7 @@ export function createDiff({ pr, node, button, select }) {
       }
       block.append(codeLine(line, { file, hunk }));
     }
+    syntax.watch(block, pr.files[file - 1].path);
     return block;
   }
   if (!entries.length) element.append(node('p', 'pr-empty', 'This pull request has no changed files.'));

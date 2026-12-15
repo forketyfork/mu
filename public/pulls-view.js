@@ -1,12 +1,14 @@
+import { watchSyntax } from './pull-highlight.js';
 import { pullKey, pullLabel, pullFromHash, pullURL } from './pull-link.js';
 import { createDiff, anchorLabel } from './pull-diff.js';
 import { createGuide } from './pull-story.js';
 
-export function createPullsView({ document, node, request, openConversation }) {
+export function createPullsView({ document, node, request, openConversation, observeSyntax = watchSyntax }) {
   const root = document.getElementById('pulls');
   const win = document.defaultView;
   let generation = 0;
   let timer;
+  let syntax;
   const error = node('p', 'pr-error');
   error.setAttribute('role', 'alert');
   const main = node('div', 'pr-main');
@@ -29,6 +31,7 @@ export function createPullsView({ document, node, request, openConversation }) {
   }
   function hide() {
     generation++;
+    syntax?.disconnect();
     win.clearTimeout(timer);
   }
   function report(version, problem) {
@@ -58,10 +61,11 @@ export function createPullsView({ document, node, request, openConversation }) {
       void library(version).catch((e) => report(version, e));
       return;
     }
-    main.replaceChildren(
-      link('← Pull requests', '#pulls', 'pr-back'),
-      node('p', 'pr-empty', 'Opening ' + pullLabel(key) + '…'),
-    );
+    if (!runId)
+      main.replaceChildren(
+        link('← Pull requests', '#pulls', 'pr-back'),
+        node('p', 'pr-empty', 'Opening ' + pullLabel(key) + '…'),
+      );
     void post('open', { url: pullURL(key), refresh, snapshot })
       .then((pr) => {
         if (version === generation) detail(version, pr, runId);
@@ -202,12 +206,14 @@ export function createPullsView({ document, node, request, openConversation }) {
       event.preventDefault();
       error.textContent = '';
       start.disabled = true;
+      start.textContent = 'Starting agent…';
       void post('analyze', { snapshot: pr.snapshot, adapter: adapter.value, model: model.value.trim() || undefined })
         .then(({ id }) => {
           if (version === generation) rerender({ runId: id });
         })
         .catch((e) => {
           start.disabled = false;
+          start.textContent = 'Start analysis';
           report(version, e);
         });
     });
@@ -295,7 +301,8 @@ export function createPullsView({ document, node, request, openConversation }) {
       question.focus();
       messages.scrollTop = messages.scrollHeight;
     }
-    const diff = createDiff({ pr, node, button, select });
+    syntax = observeSyntax(win, (problem) => report(version, problem));
+    const diff = createDiff({ pr, node, button, select, syntax });
     let selected;
     function select(anchor) {
       selected = anchor;
@@ -348,6 +355,7 @@ export function createPullsView({ document, node, request, openConversation }) {
         ask,
         diff,
         status,
+        current,
         jump: (anchor) => {
           tab(false);
           select(anchor);
@@ -393,6 +401,7 @@ export function createPullsView({ document, node, request, openConversation }) {
         }
         if (data.status === 'working') timer = win.setTimeout(() => void poll(), 850);
       } catch (e) {
+        reader.interrupt();
         report(version, e);
       } finally {
         polling = false;

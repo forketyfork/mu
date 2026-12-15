@@ -6,7 +6,7 @@ Mu uses the GitHub CLI on the machine running the service. Install `gh` on the s
 
 ## Read the diff
 
-Filter the file list by path and select a file to jump to it. The left gutter shows old lines and the right gutter shows new lines. Select a file heading to collapse its changes. Large changes open with the files collapsed. Binary files show their status. Invisible characters in code appear as bracketed Unicode numbers.
+Filter the file list by path and select a file to jump to it. The left gutter shows old lines and the right gutter shows new lines. Select a file heading to collapse its changes. Large changes open with the files collapsed. Binary files show their status. The guide and the full diff highlight code by file name. Unsupported languages appear as plain text. Backgrounds and gutter signs identify added and removed lines. Invisible characters in code appear as bracketed Unicode numbers.
 
 The page shows a saved revision. **Refresh** checks GitHub for updates. Use the revision selector to return to an older diff and its analyses. If GitHub refuses a large diff, the revision moves during import, or the change counts disagree, Mu reports the failure and retains the saved revision. Each GitHub response must fit in 8 MiB, and a diff can contain up to 3,000 files and 50,000 hunk lines.
 
@@ -16,7 +16,7 @@ The page shows a saved revision. **Refresh** checks GitHub for updates. Use the 
 
 **Consider the source before starting.** The selected model receives PR content. Both workers can read local files outside protected paths. Codex has open network access. Pi restricts network access to configured loopback ports. A malicious change can try to instruct a model. See [Security](security.md#pull-request-analysis).
 
-Choose **Start analysis**. The **Guide** opens as the worker reads the saved diff. It shows what changes, highlights items **Worth checking**, and places the relevant lines below each explanation. Choose a topic’s step to scroll to it. An **Inference** goes beyond what the diff proves. A **Finding** is a specific problem the worker noticed.
+Choose **Start analysis**. The **Guide** shows when the diff is ready, how many distinct files the worker has requested and the latest new file it read. You can browse **Full diff** while you wait. The first explanation replaces this status. It shows what changes, highlights items **Worth checking**, and places the relevant lines below each explanation. Choose a topic’s step to scroll to it. An **Inference** goes beyond what the diff proves. A **Finding** is a specific problem the worker noticed.
 
 Open **Show related tests** for test evidence or **More evidence** for additional citations. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Look under **Also changed** for extra explanations and files outside the walkthrough.
 

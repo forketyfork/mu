@@ -49,7 +49,7 @@ function evidence(item, pr) {
   return code.length ? { code, tests } : { code: item.anchors, tests: [] };
 }
 
-export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, status }) {
+export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, status, current: run }) {
   const win = guide.ownerDocument.defaultView;
   const motion = win.matchMedia('(prefers-reduced-motion: reduce)');
   const log = [];
@@ -59,7 +59,36 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
   const body = node('div', 'pr-reading');
   const column = node('div', 'pr-column');
   column.append(outline, body);
+  const waiting = node('section', 'pr-wait');
+  const title = node('h2', '', 'Preparing your guide');
+  const ready = node(
+    'div',
+    'pr-ready',
+    'Diff ready · ' + pr.files.length + (pr.files.length === 1 ? ' file' : ' files'),
+  );
+  const progress = node('strong', 'pr-phase');
+  progress.setAttribute('role', 'status');
+  const latest = node('code', 'pr-latest');
+  const note = node('p', '', 'The first explanation will appear here. You can browse the full diff while you wait.');
+  waiting.append(title, ready, progress, latest, note);
   guide.append(intro, column);
+  function showProgress(read) {
+    const phase = read.length
+      ? read.length + ' of ' + pr.files.length + (pr.files.length === 1 ? ' file read' : ' files read')
+      : 'Waiting for the agent to read the first file';
+    if (waiting.parentNode && progress.textContent === phase) return;
+    progress.textContent = phase;
+    if (read.length) latest.textContent = 'Latest read · ' + pr.files[read.at(-1) - 1].path;
+    if (!waiting.parentNode) guide.prepend(waiting);
+    column.hidden = true;
+  }
+  function interrupt() {
+    if (!waiting.parentNode) return;
+    waiting.remove();
+    status.textContent = '';
+    column.hidden = false;
+  }
+  if (run.status === 'working') showProgress([]);
   const cards = new Map();
   let steps = [];
   let links = [];
@@ -134,7 +163,15 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
     return section;
   }
   function receive(data) {
-    status.textContent =
+    const preparing = !log.length && !data.steps.length && data.status === 'working' && !data.error;
+    if (preparing) {
+      showProgress(data.read);
+      if (status.textContent !== progress.textContent) status.textContent = progress.textContent;
+      return;
+    }
+    const firstStep = Boolean(waiting.parentNode);
+    interrupt();
+    const message =
       data.error ??
       (data.status === 'working'
         ? 'Reading · ' + data.read.length + ' of ' + pr.files.length + ' files'
@@ -143,8 +180,9 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
           : data.status === 'incomplete'
             ? 'Analysis incomplete. Ask to continue or analyze again.'
             : data.status);
+    if (status.textContent !== message) status.textContent = message;
     if (!data.steps.length) return;
-    const live = log.length > 0 || data.status === 'working';
+    const live = !firstStep && (log.length > 0 || data.status === 'working');
     log.push(...data.steps);
     steps = activeSteps(log);
     const { topics, extra, extraRoutes, checks } = readingOrder(steps);
@@ -222,6 +260,15 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       body.append(more);
       entry('Also changed', more);
     }
+    if (firstStep && !motion.matches && !guide.hidden) {
+      guide.animate(
+        [
+          { opacity: 0.45, transform: 'translateY(4px)' },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: 260, easing: 'ease-out' },
+      );
+    }
     if (pinned) {
       const replacement = cards.get(pinned.dataset.step)?.card ?? body.querySelector('.pr-extra');
       if (replacement && replacement.getClientRects().length)
@@ -235,6 +282,7 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
   }
   return {
     receive,
+    interrupt,
     track,
     related: (anchor) =>
       steps.filter((s) => s.anchors && [...s.anchors, ...(s.tests ?? [])].some((a) => overlaps(a, anchor))),

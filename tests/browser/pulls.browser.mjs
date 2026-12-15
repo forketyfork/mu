@@ -1,10 +1,27 @@
 import test from 'node:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { startBrowser, until } from './support.mjs';
 import { pullFixture, fakeAnalysis, url } from '../pulls-fixture.mjs';
 
 test('PR lenses in both layouts, imports, animated analysis and a question on a selected range', async (t) => {
-  const { app, base, turns, user } = await pullFixture(t, { run: fakeAnalysis });
+  const firstRead = Promise.withResolvers();
+  const firstStep = Promise.withResolvers();
+  const { app, base, turns, user, source } = await pullFixture(t, {
+    run: async (turn) => {
+      if (turn.turn === 1) {
+        await firstRead.promise;
+        await turn.cli('read', '--file', '1');
+        await firstStep.promise;
+      }
+      await fakeAnalysis(turn);
+    },
+  });
+  source.diff = source.diff
+    .replaceAll('storage.js', 'storage.sql')
+    .replace('-load()', '-SELECT old_draft')
+    .replace('+restore()', '+SELECT draft');
   app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: process.cwd(), task: '' });
   app.store.addMessage(crypto.randomUUID(), 'lead', '[Open changes](' + url + '/files#one)', 'dm-lead');
   await user('/api/conversations', { kind: 'room', id: 'review', name: 'Review', members: ['lead'] });
@@ -17,6 +34,11 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
     const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
     return result.result.value;
+  };
+  const shot = async (name) => {
+    if (!process.env.SHOTS) return;
+    const { data } = await send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(join(process.env.SHOTS, 'pull-' + name + '.png'), Buffer.from(data, 'base64'));
   };
   const el = (selector) => 'document.querySelector(' + JSON.stringify(selector) + ')';
   const visible = (selector) =>
@@ -42,6 +64,25 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   await visible('.pr-add');
   assert.equal(await evaluate("document.querySelectorAll('.pr-file').length"), 3);
   assert.equal(await evaluate("document.querySelector('#pulls img, #pulls script')"), null);
+  await visible('.pr-diff code[data-language="javascript"] .hljs-comment');
+  await visible('.pr-diff .pr-delete code[data-language="sql"] .hljs-keyword');
+  await visible('.pr-diff .pr-add code[data-language="sql"] .hljs-keyword');
+  assert.equal(await evaluate(el('.pr-diff .hljs-comment') + '.textContent'), '// <img src=x> @lead ⟦U+202E⟧');
+  assert.equal(await evaluate(el('.pr-diff img')), null);
+  const colors = () =>
+    evaluate(`(()=>{
+    const color=(selector,prop='color')=>getComputedStyle(document.querySelector(selector))[prop];
+    return [color('.pr-add .hljs-keyword'),color('.pr-add code'),color('.pr-add','backgroundColor'),color('.pr-delete','backgroundColor')];
+  })()`);
+  const dark = await colors();
+  assert.notEqual(dark[0], dark[1]);
+  assert.notEqual(dark[2], dark[3]);
+  await shot('diff');
+  await evaluate(`document.querySelector('#reader-theme-options input[value="seed-2533678612"]').click()`);
+  const light = await colors();
+  assert.notEqual(light[0], dark[0]);
+  assert.notEqual(light[0], light[1]);
+  assert.notEqual(light[2], light[3]);
   await click('[data-view="pulls"]');
   await visible('.pr-entry');
   await type('.pr-shelf input', url.replace('/21', '/22'));
@@ -52,15 +93,56 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   await click('.pr-head .button');
   await evaluate("document.querySelector('.pr-start select').value='codex'");
   await type('.pr-start input', 'demo-model');
-  await click('.pr-start button');
+  try {
+    await click('.pr-start button');
+    await visible('.pr-wait .pr-ready');
+    assert.match(await evaluate(el('.pr-phase') + '.textContent'), /first file/);
+    assert.equal(await evaluate(el('.pr-latest') + '.textContent'), '');
+    firstRead.resolve();
+    await until('recorded file read', () => evaluate(el('.pr-latest') + `?.textContent.includes("editor.js")`));
+    assert.equal(await evaluate(el('.pr-phase') + '.textContent'), '1 of 3 files read');
+    await shot('reading');
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await until('no breathing animation', () =>
+      evaluate('getComputedStyle(' + el('.pr-phase') + ', "::before").animationName==="none"'),
+    );
+  } finally {
+    firstRead.resolve();
+    firstStep.resolve();
+  }
   await visible('.pr-guide .pr-step');
+  await visible('.pr-guide .hljs-comment');
+  await visible('.pr-guide code[data-language="javascript"] .hljs-title');
+  await visible('.pr-guide code[data-language="sql"] .hljs-keyword');
+  assert.equal(await evaluate(el('.pr-wait')), null);
+  assert.equal(await evaluate(el('.pr-guide') + '.getAnimations({subtree:true}).length'), 0);
+  const guideColors = async () => {
+    const colors = await evaluate(`(()=>{
+      const keyword = document.querySelector('.pr-guide code[data-language="sql"] .hljs-keyword');
+      const fn = document.querySelector('.pr-guide code[data-language="javascript"] .hljs-title');
+      const code = getComputedStyle(keyword.closest('code'));
+      const style = getComputedStyle(keyword);
+      return { code: code.color, fn: getComputedStyle(fn).color, keyword: style.color,
+        emphasis: Number(style.fontWeight) > Number(code.fontWeight) };
+    })()`);
+    assert.equal(new Set([colors.code, colors.fn, colors.keyword]).size, 3);
+    assert.ok(colors.emphasis, 'guide keywords stand out even without color');
+    return colors;
+  };
+  const lightGuide = await guideColors();
+  await shot('guide');
+  await evaluate(`document.querySelector('#reader-theme-options input[value="original"]').click()`);
+  const darkGuide = await guideColors();
+  assert.notEqual(lightGuide.keyword, darkGuide.keyword);
+  assert.notEqual(lightGuide.fn, darkGuide.fn);
+  await send('Emulation.setEmulatedMedia', { features: [] });
   assert.equal(turns[0].agent.model, 'demo-model');
   assert.equal(await evaluate(el('.pr-canvas') + '.hidden'), true);
   assert.equal(await evaluate(el('.pr-guide .pr-line code') + '.textContent'), 'save(text)');
   assert.equal(await evaluate(el('.pr-tests') + '.open'), false);
   await click('.pr-outline .pr-jump');
   await click('.pr-tests summary');
-  await visible('.pr-tests .pr-hunk');
+  await visible('.pr-tests .hljs-string');
   await click('.pr-tests .pr-full');
   await visible('.pr-diff .pr-selection');
   assert.match(await evaluate(el('.pr-diff .pr-selection') + '.textContent'), /reloadAfterEdit/);
@@ -70,6 +152,7 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   await evaluate(
     el('.pr-guide [data-new="3"]') + ".dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}))",
   );
+  assert.equal(await evaluate("document.querySelectorAll('.pr-guide .pr-selection').length"), 2);
   await click('.pr-selection-tools button');
   await visible('.pr-excerpt');
   assert.match(await evaluate(el('.pr-excerpt') + '.textContent'), /save\(text\)/);
