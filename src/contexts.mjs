@@ -49,6 +49,8 @@ export function createContexts({ store, runner }) {
   const request = (messageId) => {
     const message = store.message(messageId);
     if (!message) throw bad(`Unknown message ${messageId}`, 404);
+    if (message.conversationId.startsWith('dm-') && store.agent(message.conversationId.slice(3))?.analysis)
+      throw bad('Ask the analysis worker directly about this message', 403);
     const current = store.messageContext(messageId);
     if (current?.status === 'ready') return { status: 200, context: current };
     if (current && ['pending', 'running'].includes(current.status) && !explainerError(store.agent(current.agentId)))

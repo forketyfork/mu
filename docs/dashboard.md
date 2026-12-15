@@ -2,7 +2,7 @@
 
 The dashboard is at `http://127.0.0.1:4310/`. Sign in once per browser with the link that Mu prints at start, or that `node src/cli.mjs dashboard` prints.
 
-The left rail switches between the **workspace** (tasks and agents), **chat**, **Brag doc**, **Visuals** and [**Model evals**](evals.md). A badge on the chat icon counts unread messages from agents. **New agent** in the header starts an agent; you rarely need it, because the lead can start agents when you ask it in chat.
+The left rail switches between the **workspace** (tasks and agents), **chat**, **Brag doc**, **Visuals**, [**Pull requests**](pull-requests.md) and [**Model evals**](evals.md). A badge on the chat icon counts unread messages from agents. **New agent** in the header starts an agent; you rarely need it, because the lead can start agents when you ask it in chat.
 
 The page updates live. When the connection to Mu drops, the header shows **Updates disconnected**; the page reconnects by itself and catches up, also after Mu restarts.
 

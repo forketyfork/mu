@@ -1,3 +1,4 @@
+import { createPullsView } from '../public/pulls-view.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
@@ -239,6 +240,7 @@ export async function fixture(
     createComposerFiles,
     createMessageContexts,
     createEvalsView,
+    createPullsView,
     createWorkspace,
     markdownElement(className, source, options) {
       const element = window.document.createElement('div');
