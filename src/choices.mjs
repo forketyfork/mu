@@ -38,7 +38,7 @@ const CHOICES_LINE = /^Choices:[ \t]+(\S.*?)[ \t]*$/;
 // introduces the line as an example ("Write it like this:", "Then use") does not.
 const SENTENCE_END = /[.!?。！？][)"'”’*_\s]*$/;
 // An abbreviation that leads into what follows ends in a full stop without ending the sentence ("Use one, e.g.").
-const LEADS_ON = /(?:^|[\s(*_])(?:e\.\s?g|i\.\s?e|cf|viz|vs|incl|esp)\.[*_\s]*$/i;
+const LEADS_ON = /(?:^|[\s(*_"'“‘])(?:e\.\s?g|i\.\s?e|cf|viz|vs|incl|esp)\.[)"'”’*_\s]*$/i;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /**

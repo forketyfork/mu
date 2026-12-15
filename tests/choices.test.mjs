@@ -247,6 +247,10 @@ test('a reply that merely looks like it offers choices stays text', () => {
     'Answer with the labels (i. e.\nChoices: Yes | No',
     'Compare the old format, cf.\nChoices: Yes | No',
     'A short list, **e.g.**\nChoices: Yes | No',
+    'Use a format (e.g.)\nChoices: Yes | No',
+    'See an example (i.e.)\nChoices: Yes | No',
+    'Write it as "e.g."\nChoices: Yes | No',
+    'Write it as ‘cf.’\nChoices: Yes | No',
     'Run it:\n```sh\nnpm test\n```\nChoices: Yes | No',
     // No words above it.
     'Choices: Yes | No',
