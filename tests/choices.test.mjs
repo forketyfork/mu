@@ -203,6 +203,15 @@ test('a final reply offers choices on a last line `Choices: A | B`', () => {
     'No',
   ]);
   assert.deepEqual(splitChoices('Run:\n~~~\n```\n~~~\nShould I run it?\nChoices: Yes | No').choices, ['Yes', 'No']);
+  // A recommendation or a statement often follows the question; the line still answers it.
+  assert.deepEqual(splitChoices('Merge it now? I recommend it.\n\nChoices: Merge | Wait').choices, ['Merge', 'Wait']);
+  assert.deepEqual(
+    splitChoices("I'll post it once you approve, or you can post it yourself.\nChoices: Post it | I'll post it")
+      .choices,
+    ['Post it', "I'll post it"],
+  );
+  assert.deepEqual(splitChoices('Nothing runs (the release waits for you.)\nChoices: A | B').choices, ['A', 'B']);
+  assert.deepEqual(splitChoices('Go ahead!\nChoices: Go | Wait').choices, ['Go', 'Wait']);
 });
 
 test('a reply that merely looks like it offers choices stays text', () => {
@@ -230,7 +239,6 @@ test('a reply that merely looks like it offers choices stays text', () => {
     'Write the final line as\n\nChoices: Yes | No',
     'Is this the line to write? Then use\nChoices: Yes | No',
     'Run it:\n```sh\nnpm test\n```\nChoices: Yes | No',
-    'Merge it now.\nChoices: Yes | No',
     // No words above it.
     'Choices: Yes | No',
     '\n\nChoices: Yes | No\n',
