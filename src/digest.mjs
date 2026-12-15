@@ -11,7 +11,7 @@ const IRC_CONTROL = /[\0\x01]/;
 
 /**
  * @typedef {{ id: string, conversationId: string, roomId: string, from: string, text: string, createdAt: string,
- *   dueAt: string, batch?: string }} DigestItem
+ *   dueAt: string, batch?: string, foldedBy?: number }} DigestItem
  */
 
 // The message that posts a batch has this transport ID. The ID is unique in the messages table, so every item of the
@@ -29,9 +29,9 @@ export const windowEnd = (ms, everyMinutes) => {
   return (Math.floor(ms / size) + 1) * size;
 };
 
-// An item is held until the message of its batch exists.
+// An item leaves the held set when its digest batch is posted or a lead reply covers its unbatched row.
 const HELD =
-  "(json_extract(d.data,'$.batch') IS NULL OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.transport_id='digest:' || json_extract(d.data,'$.batch')))";
+  "(json_extract(d.data,'$.foldedBy') IS NULL AND (json_extract(d.data,'$.batch') IS NULL OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.transport_id='digest:' || json_extract(d.data,'$.batch'))))";
 
 const bullet = (text) => `- ${text.replace(/\n/g, '\n  ')}`;
 // A digest joins texts that were checked one by one, and a code span can pair across them, so no part of it may hold
@@ -58,7 +58,7 @@ export function digestText(items, roomName) {
 
 /**
  * The digest: routine results that the lead holds for its direct chat with the user, posted there as one message per
- * window, or at once when the user writes there. See "Digest" in docs/architecture.md.
+ * window, or folded into the lead's reply when the user writes there. See "Digest" in docs/architecture.md.
  * @param {{ store: import('./store.mjs').Store, chat: any, everyMinutes?: number, clock?: import('./reminders.mjs').Clock,
  *   turnConversation?: (agentId: string) => string | null, log?: (text: string) => void }} options
  */
@@ -76,16 +76,44 @@ export function createDigest({
   /** @returns {DigestItem[]} */
   const pending = () =>
     store.db.prepare(`SELECT d.data FROM digest_items d WHERE ${HELD} ORDER BY d.rowid`).all().map(read);
-  // The batch is the delivery's bookkeeping; a reader sees the item as it was held.
+  // Delivery bookkeeping stays private; a reader sees the item as it was held.
   /** @param {DigestItem} item */
   const show = (item) => {
-    const { batch: _batch, ...held } = item;
+    const { batch: _batch, foldedBy: _foldedBy, ...held } = item;
     return /** @type {DigestItem} */ (held);
   };
   const list = () => pending().map(show);
   const find = (id) => {
     const row = store.db.prepare(`SELECT d.data FROM digest_items d WHERE d.id=? AND ${HELD}`).get(id);
     return row ? show(read(row)) : null;
+  };
+  /** @param {string} conversationId @param {string[]} ids @param {number} messageId */
+  const foldItems = (conversationId, ids, messageId) => {
+    if (!Number.isSafeInteger(messageId)) throw new Error(`Invalid lead reply message ID: ${messageId}`);
+    const findHeld = store.db.prepare(
+      `SELECT d.data FROM digest_items d WHERE d.id=? AND json_extract(d.data,'$.conversationId')=? AND json_extract(d.data,'$.batch') IS NULL AND ${HELD}`,
+    );
+    const update = store.db.prepare('UPDATE digest_items SET data=? WHERE id=?');
+    /** @type {string[]} */
+    const folded = [];
+    store.db.exec('BEGIN');
+    try {
+      for (const id of new Set(ids)) {
+        const row = findHeld.get(id, conversationId);
+        if (!row) continue;
+        update.run(JSON.stringify({ ...read(row), foldedBy: messageId }), id);
+        folded.push(id);
+      }
+      store.db.exec('COMMIT');
+    } catch (error) {
+      store.db.exec('ROLLBACK');
+      throw error;
+    }
+    if (folded.length) {
+      store.changed(...folded.map((id) => /** @type {[string, string]} */ (['digest', id])));
+      arm();
+    }
+    return folded.length;
   };
   const roomName = (id) => {
     const conversation = store.conversation(id);
@@ -96,8 +124,6 @@ export function createDigest({
   let timer = null,
     stopped = true,
     pass = Promise.resolve();
-  // Conversations whose items go out in the next pass, before their window ends: the user wrote there.
-  const early = new Set();
   // Batches that the last pass could not post, whether it found the chat disconnected, and whether it failed as a
   // whole. What is due then waits RECHECK_MS, or for the chat to connect, instead of being tried again at once.
   let failed = new Set(),
@@ -163,11 +189,7 @@ export function createDigest({
     offline = !chat.state.connected;
     if (offline) return;
     const now = clock.now();
-    const asked = new Set(early);
-    early.clear();
-    batchItems(
-      pending().filter((item) => !item.batch && (asked.has(item.conversationId) || Date.parse(item.dueAt) <= now)),
-    );
+    batchItems(pending().filter((item) => !item.batch && Date.parse(item.dueAt) <= now));
     const batches = new Map();
     for (const item of pending()) if (item.batch) batches.set(item.batch, [...(batches.get(item.batch) ?? []), item]);
     const failures = new Set();
@@ -242,13 +264,13 @@ export function createDigest({
   };
 
   // The items of a conversation after `after`, a position that this returns as `cursor`: the newest `limit`, oldest
-  // first, each with the ID of the message that posted it, or null while it is held. The lead's direct-chat session
+  // first, each with the ID of the message that delivered it, or null while it is held. The lead's direct-chat session
   // reads them, since the digest that carries them is a message from Mu, not from one of the lead's sessions.
   /** @param {string} conversationId @param {number} after @param {number} limit */
   const heldAfter = (conversationId, after, limit) => {
     const rows = store.db
       .prepare(
-        "SELECT d.rowid AS seq, d.data, m.id AS messageId FROM digest_items d LEFT JOIN messages m ON m.transport_id='digest:' || json_extract(d.data,'$.batch') WHERE json_extract(d.data,'$.conversationId')=? AND d.rowid>? ORDER BY d.rowid DESC LIMIT ?",
+        "SELECT d.rowid AS seq, d.data, m.id AS messageId, json_extract(d.data,'$.foldedBy') AS foldedIn FROM digest_items d LEFT JOIN messages m ON m.transport_id='digest:' || json_extract(d.data,'$.batch') WHERE json_extract(d.data,'$.conversationId')=? AND d.rowid>? ORDER BY d.rowid DESC LIMIT ?",
       )
       .all(conversationId, after, limit + 1);
     return {
@@ -258,7 +280,8 @@ export function createDigest({
         .map((row) => {
           const item = show(read(row));
           const postedIn = row.messageId === null ? null : Number(row.messageId);
-          return { ...item, roomName: roomName(item.roomId), postedIn };
+          const foldedIn = row.foldedIn === null ? null : Number(row.foldedIn);
+          return { ...item, roomName: roomName(item.roomId), postedIn, foldedIn };
         }),
       omitted: rows.length > limit,
       cursor: rows.length ? Number(rows[0].seq) : after,
@@ -271,14 +294,6 @@ export function createDigest({
   const onChat = () => {
     if (!stopped && chat.state.connected && pending().length) void deliverDue();
   };
-  // The user is in the chat now, so what it holds goes out at once.
-  const onMessage = (message) => {
-    if (stopped || message.from !== 'user') return;
-    if (!pending().some((item) => item.conversationId === message.conversationId)) return;
-    early.add(message.conversationId);
-    void deliverDue();
-  };
-
   const handle = async ({ request, response, pathname, body, send, actor }) => {
     if (pathname !== '/api/digest') return false;
     if (request.method === 'GET') {
@@ -297,6 +312,7 @@ export function createDigest({
     list,
     find,
     add,
+    foldItems,
     heldAfter,
     handle,
     deliverDue,
@@ -307,14 +323,12 @@ export function createDigest({
     start() {
       stopped = false;
       chat.on('change', onChat);
-      store.on('message', onMessage);
       return deliverDue();
     },
     // Resolves once a pass in progress has ended; a send it waits on ends when the chat closes.
     stop() {
       stopped = true;
       chat.off('change', onChat);
-      store.off('message', onMessage);
       if (timer !== null) clock.clearTimeout(timer);
       timer = null;
       return pass;

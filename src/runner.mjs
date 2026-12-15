@@ -63,7 +63,7 @@ const MU_COMMAND_RULE = (root) =>
   `Use this literal Mu command for every coordination tool call: ${muCommand(root)}. Append the subcommand and arguments. Use this concrete path instead of shell variables so the native CLI permission rule can match it. Run each Mu command as a standalone shell tool call. Do not combine it with other commands using semicolons, pipes, &&, or ||; the native permission rule applies to the whole tool call.`;
 
 /** @typedef {{tasks: Array<{id: string, title: string, status: string, agentIds: string[]}>, waiting: Array<{id: string, text: string, taskId: string|null}>}} LeadTaskContext */
-/** @typedef {{items: Array<{roomId: string, roomName: string, text: string, postedIn: number|null}>, omitted: boolean, cursor: number}} HeldForDigest */
+/** @typedef {{items: Array<{id: string, roomId: string, roomName: string, text: string, postedIn: number|null, foldedIn: number|null}>, omitted: boolean, cursor: number}} HeldForDigest */
 /** @typedef {{agentId: string, conversationId: string, messageIds: number[], startedAt: number, outcomeAt: number, finishedAt: number, outcome: 'error'|'no-reply', error?: string, shutdown?: boolean}} RecentTurn */
 
 const describeMessages = (ids) =>
@@ -234,6 +234,7 @@ export class Runner {
     leadTaskContext = () => ({ tasks: [], waiting: [] }),
     serviceCode = async () => ({ state: 'current', message: '' }),
     heldForDigest = (_conversationId, after) => ({ items: [], omitted: false, cursor: after }),
+    foldDigestItems = (_conversationId, _ids, _messageId) => 0,
     explainTimeoutMs = EXPLAIN_TIMEOUT_MS,
     now = () => performance.now(),
   }) {
@@ -262,6 +263,8 @@ export class Runner {
     this.serviceCode = serviceCode;
     /** @type {(conversationId: string, after: number, limit: number) => HeldForDigest} */
     this.heldForDigest = heldForDigest;
+    /** @type {(conversationId: string, ids: string[], messageId: number) => number} */
+    this.foldDigestItems = foldDigestItems;
     this.explainTimeoutMs = explainTimeoutMs;
     this.now = now;
     // The chat turns that run now, by agent. What reads this map takes each entry for a chat turn: the turn that a
@@ -705,6 +708,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         leadDirectChatCursor: directChatContext.cursor,
         leadDirectChatOwnMessageIds: directChatContext.ownMessageIds,
         leadDirectChatDigestCursor: directChatContext.digestCursor,
+        leadDirectChatDigestItems: directChatContext.digestItems,
       }),
     };
     this.store.updateAgent(agent.id, { pendingResult });
@@ -865,14 +869,14 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
           )
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';
-    // The digest posts these items as a message from Mu, which the lines above leave out, and the user's message that
-    // posts a digest early starts this turn before that message exists, so the items come from the digest itself.
+    // Digest messages are from Mu, not a session, so the direct-chat session carries items posted or held since its last
+    // turn. Items not included verbatim stay due for the window-end post.
     const held = this.heldForDigest('dm-lead', agent.leadDirectChatDigestCursor ?? 0, MAX_CARRIED_DIGEST_ITEMS);
     const digestText = held.items.length
-      ? `Routine results that your other sessions held for the digest of this chat since your last turn; the user reads them in a digest message from Mu here (shortened):\n${held.items
+      ? `Routine results from your other sessions for this chat since your last turn (some text may be shortened). Only the full original text, repeated verbatim, counts as including an unposted result in your reply. Paraphrases and shortened text stay queued for the window-end digest and may repeat information in your reply. A digest post already in progress may also deliver an item your reply includes. If you say NO_REPLY, fail, or do not finish before their window ends, Mu still posts unposted results then.\n${held.items
           .map(
             (item) =>
-              `- ${item.roomName} (${item.roomId}), ${item.postedIn === null ? 'not posted yet' : `posted in #${item.postedIn}`}: ${shortenDirectMessage(item.text, MAX_CARRIED_DIGEST_ITEM_CHARS)}`,
+              `- ${item.roomName} (${item.roomId}), ${item.foldedIn !== null ? `included in your reply #${item.foldedIn}` : item.postedIn === null ? 'not posted yet' : `posted in #${item.postedIn}`}: ${shortenDirectMessage(item.text, MAX_CARRIED_DIGEST_ITEM_CHARS)}`,
           )
           .join('\n')}${held.omitted ? '\nSome earlier results may be omitted.' : ''}\n`
       : '';
@@ -880,6 +884,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       text: text + digestText,
       cursor: highWater,
       digestCursor: held.cursor,
+      digestItems: held.items.map(({ id, text }) => ({ id, text })),
       ownMessageIds: (agent.leadDirectChatOwnMessageIds || []).filter((id) => id > highWater),
     };
   }
@@ -921,6 +926,23 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
             ...(result.choices && { choices: result.choices }),
           })
         : null;
+    const includedDigestItemIds = result.leadDirectChatDigestItems
+      ?.filter((item) => item.text.length > 0 && sent?.text.includes(item.text))
+      .map((item) => item.id);
+    if (
+      sent?.from === 'lead' &&
+      sent.conversationId === 'dm-lead' &&
+      Number.isSafeInteger(sent.id) &&
+      includedDigestItemIds?.length
+    ) {
+      try {
+        this.foldDigestItems('dm-lead', includedDigestItemIds, sent.id);
+      } catch (error) {
+        console.error(
+          `Could not fold digest items into lead reply #${sent.id}; they remain eligible for window-end delivery: ${error.message}`,
+        );
+      }
+    }
     // A posted reply is acknowledged even when a stop or shutdown arrived during the send, so that resuming does not post it again;
     // a stopped agent keeps its status.
     const latest = this.store.agent(agent.id);
