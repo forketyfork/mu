@@ -945,7 +945,7 @@ function renderDigest(conversation = state.conversations.find((item) => item.id 
   const next = digestClock.format(new Date(here.map((item) => item.dueAt).sort()[0]));
   note.textContent = `${here.length} ${here.length === 1 ? 'update' : 'updates'} held for ${next}`;
   $('conversation-digest-hint').textContent =
-    `The lead can include them in its reply if you write here; Mu posts any still held at ${next}.`;
+    `The lead can include full results verbatim in its reply; Mu posts any still held at ${next}.`;
   $('conversation-digest-rows').replaceChildren(...here.map(digestRow));
 }
 

@@ -869,10 +869,10 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';
     // Digest messages are from Mu, not a session, so the direct-chat session carries items posted or held since its last
-    // turn. Items not included in the reply stay due for the window-end post.
+    // turn. Items not included verbatim stay due for the window-end post.
     const held = this.heldForDigest('dm-lead', agent.leadDirectChatDigestCursor ?? 0, MAX_CARRIED_DIGEST_ITEMS);
     const digestText = held.items.length
-      ? `Routine results from your other sessions for this chat since your last turn (shortened). Include the unposted results that matter in your reply. Mu keeps results that your reply does not include for the window-end digest. If you say NO_REPLY, fail, or do not finish before their window ends, Mu still posts unposted results then.\n${held.items
+      ? `Routine results from your other sessions for this chat since your last turn (some text may be shortened). Only the full original text, repeated verbatim, counts as including an unposted result in your reply. Paraphrases and shortened text stay queued for the window-end digest and may repeat information in your reply. A digest post already in progress may also deliver an item your reply includes. If you say NO_REPLY, fail, or do not finish before their window ends, Mu still posts unposted results then.\n${held.items
           .map(
             (item) =>
               `- ${item.roomName} (${item.roomId}), ${item.foldedIn !== null ? `included in your reply #${item.foldedIn}` : item.postedIn === null ? 'not posted yet' : `posted in #${item.postedIn}`}: ${shortenDirectMessage(item.text, MAX_CARRIED_DIGEST_ITEM_CHARS)}`,

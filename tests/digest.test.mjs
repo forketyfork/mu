@@ -497,7 +497,7 @@ test('the direct chat shows what is held in a note beside the message count, wit
   assert.equal(note.getAttribute('popovertarget'), 'conversation-digest-list');
   assert.equal(
     ui.$('#conversation-digest-hint').textContent,
-    `The lead can include them in its reply if you write here; Mu posts any still held at ${at}.`,
+    `The lead can include full results verbatim in its reply; Mu posts any still held at ${at}.`,
   );
   const rows = () =>
     [...ui.window.document.querySelectorAll('#conversation-digest-rows .reminder-row')].map((row) => [

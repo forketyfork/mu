@@ -148,7 +148,7 @@ test('held results show in the direct chat header, and a typed message folds the
   assert.ok(opened.belowNote && opened.inside, 'it opens under the note and inside the window');
   assert.equal(
     opened.hint,
-    `The lead can include them in its reply if you write here; Mu posts any still held at ${at}.`,
+    `The lead can include full results verbatim in its reply; Mu posts any still held at ${at}.`,
   );
   assert.deepEqual(opened.rows, [
     'SOC2 export PR 54 is ready for your merge.',
