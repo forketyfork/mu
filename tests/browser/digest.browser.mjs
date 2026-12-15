@@ -56,7 +56,11 @@ test('held results show in the direct chat header, and a typed message folds the
     prompt = value;
     return readTurn(
       command.format,
-      JSON.stringify({ type: 'result', result: 'PR 54 is ready; PR 55 fixes the date; the nightly build is green.' }),
+      JSON.stringify({
+        type: 'result',
+        result:
+          'PR 54 is ready for your merge.\nPR 55 is ready for your merge.\nIt fixes the date column.\nThe nightly build is green.',
+      }),
     );
   };
 
@@ -175,7 +179,7 @@ test('held results show in the direct chat header, and a typed message folds the
     ),
   );
   await until('the held-results note to leave', async () => (await note()).hidden);
-  assert.match(reply, /PR 55 fixes the date/);
+  assert.match(reply, /PR 55 is ready for your merge/);
   assert.match(reply, /nightly build is green/);
   assert.match(prompt, /PR 54 is ready for your merge/);
   assert.deepEqual(app.digestWindow.list(), []);
