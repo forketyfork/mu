@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { createApp, ROOT } from '../src/server.mjs';
 import { main } from '../src/cli.mjs';
-import { RECHECK_MS, formatDelay, formatTime, parseTime, transportIdOf } from '../src/reminders.mjs';
+import { RECHECK_MS, formatDelay, formatTime, nextOccurrence, parseTime, transportIdOf } from '../src/reminders.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, listenLocal, shortTempDir, temporaryMuHome } from './isolation.mjs';
@@ -213,6 +213,102 @@ test('a reminder that fell due while Mu was down is posted once at the next star
   assert.equal(reminderMessages(third.app).length, 1, 'a later start does not post it again');
 });
 
+test('a daily series posts each occurrence once, advances its due time, and stops when cancelled', async (t) => {
+  const { app, lead, clock } = await team(t);
+  const created = await remind(lead, utc(START + MINUTE), { recurrence: 'daily' });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.recurrence, 'daily');
+
+  await clock.advance(MINUTE, app.reminders);
+  assert.equal(reminderMessages(app).length, 1);
+  assert.deepEqual(
+    (await lead('GET', '/api/reminders')).body.map(({ dueAt, recurrence }) => [dueAt, recurrence]),
+    [['2026-12-08T12:01:00.000Z', 'daily']],
+  );
+  assert.equal(
+    app.store.db
+      .prepare('SELECT transport_id FROM messages WHERE transport_id=?')
+      .get(transportIdOf(created.body.id, created.body.dueAt)).transport_id,
+    transportIdOf(created.body.id, created.body.dueAt),
+  );
+
+  clock.jump(24 * HOUR);
+  await app.reminders.deliverDue();
+  assert.equal(reminderMessages(app).length, 2);
+  const messages = app.store.db
+    .prepare("SELECT transport_id FROM messages WHERE transport_id LIKE 'reminder:' || ? || ':%' ORDER BY id")
+    .all(created.body.id)
+    .map(({ transport_id }) => transport_id);
+  assert.deepEqual(messages, [
+    transportIdOf(created.body.id, created.body.dueAt),
+    transportIdOf(created.body.id, '2026-12-08T12:01:00.000Z'),
+  ]);
+
+  const cancelled = await lead('DELETE', `/api/reminders/${created.body.id}`, {});
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.body.recurrence, 'daily');
+  clock.jump(3 * 24 * HOUR);
+  assert.equal(reminderMessages(app).length, 2, 'cancelling stops later occurrences');
+  assert.deepEqual((await lead('GET', '/api/reminders')).body, []);
+});
+
+test('a series catches up one missed occurrence and skips the rest after downtime', async (t) => {
+  const first = await team(t);
+  await remind(first.lead, utc(START + MINUTE), { recurrence: 'daily' });
+  await first.close();
+  first.clock.jump(3 * 24 * HOUR + HOUR);
+
+  const resumed = await first.restart();
+  assert.equal(reminderMessages(resumed.app).length, 1);
+  assert.match(reminderMessages(resumed.app)[0].text, /for 2026-12-07 12:01 UTC\. It is 3 d late/);
+  assert.deepEqual(
+    (await resumed.lead('GET', '/api/reminders')).body.map(({ dueAt }) => dueAt),
+    ['2026-12-11T12:01:00.000Z'],
+  );
+  first.clock.jump(4 * 24 * HOUR);
+  await resumed.app.reminders.deliverDue();
+  assert.equal(reminderMessages(resumed.app).length, 2, 'only the next scheduled occurrence follows the catch-up');
+  assert.deepEqual(
+    (await resumed.lead('GET', '/api/reminders')).body.map(({ dueAt }) => dueAt),
+    ['2026-12-15T12:01:00.000Z'],
+  );
+});
+
+test('a recorded series occurrence is reconciled after a crash before its due time advances', async (t) => {
+  const first = await team(t);
+  const created = await remind(first.lead, utc(START + MINUTE), { recurrence: 'daily' });
+  first.clock.jump(MINUTE);
+  first.app.store.addMessage(
+    transportIdOf(created.body.id, created.body.dueAt),
+    'system',
+    'The occurrence was recorded before the process stopped.',
+    'work',
+  );
+  await first.close();
+
+  const resumed = await first.restart();
+  assert.equal(reminderMessages(resumed.app).length, 1, 'Mu does not post the recorded occurrence again');
+  assert.deepEqual(
+    (await resumed.lead('GET', '/api/reminders')).body.map(({ dueAt }) => dueAt),
+    ['2026-12-08T12:01:00.000Z'],
+  );
+});
+
+test('a recurrence can be changed or cleared, and rejects unsupported rules', async (t) => {
+  const { lead, worker, user } = await team(t);
+  const created = await remind(lead, utc(START + HOUR), { recurrence: 'daily' });
+  assert.equal(created.status, 201);
+  assert.equal((await remind(lead, utc(START + HOUR), { recurrence: 'hourly' })).status, 400);
+  assert.equal((await worker('PATCH', `/api/reminders/${created.body.id}`, { recurrence: 'weekdays' })).status, 403);
+  assert.equal((await user('PATCH', `/api/reminders/${created.body.id}`, { recurrence: 'hourly' })).status, 400);
+  const weekdays = await user('PATCH', `/api/reminders/${created.body.id}`, { recurrence: 'weekdays' });
+  assert.equal(weekdays.status, 200);
+  assert.equal(weekdays.body.recurrence, 'weekdays');
+  const once = await user('PATCH', `/api/reminders/${created.body.id}`, { recurrence: null });
+  assert.equal(once.status, 200);
+  assert.equal(Object.hasOwn(once.body, 'recurrence'), false);
+});
+
 test('a delivery that the process did not see finish is never posted twice, across a restart too', async (t) => {
   // The message is recorded, but the send then fails, as when the confirmation is lost or the process dies.
   let attempts = 0;
@@ -396,6 +492,34 @@ test('times need an offset or a zone and show in the zone they were given in', (
   assert.equal(formatDelay(76 * HOUR), '3 d 4 h');
 });
 
+test('daily and weekday recurrences keep local time across DST gaps, folds and weekends', () => {
+  assert.equal(
+    nextOccurrence('2026-03-28T01:30:00.000Z', 'Europe/Berlin', 'daily', Date.parse('2026-03-28T01:30:00Z')),
+    '2026-03-30T00:30:00.000Z',
+    'the nonexistent spring time is skipped',
+  );
+  assert.equal(
+    nextOccurrence('2026-10-24T00:30:00.000Z', 'Europe/Berlin', 'daily', Date.parse('2026-10-24T00:30:00Z')),
+    '2026-10-25T00:30:00.000Z',
+    'the first instance of the repeated autumn time is used',
+  );
+  assert.equal(
+    nextOccurrence('2026-10-25T00:30:00.000Z', 'Europe/Berlin', 'daily', Date.parse('2026-10-25T00:30:00Z')),
+    '2026-10-26T01:30:00.000Z',
+    'the day after the autumn fold returns to its standard offset',
+  );
+  assert.equal(
+    nextOccurrence('2026-12-11T08:00:00.000Z', 'Europe/Berlin', 'weekdays', Date.parse('2026-12-11T08:00:00Z')),
+    '2026-12-14T08:00:00.000Z',
+    'a weekday series skips the weekend',
+  );
+  assert.equal(
+    nextOccurrence('2026-12-07T19:40:00.000Z', '+01:00', 'daily', Date.parse('2026-12-07T19:40:00Z')),
+    '2026-12-08T19:40:00.000Z',
+    'an explicit offset remains fixed',
+  );
+});
+
 test('the CLI sends reminder commands as the calling agent', async (t) => {
   const calls = [];
   const server = createServer(async (req, res) => {
@@ -428,11 +552,43 @@ test('the CLI sends reminder commands as the calling agent', async (t) => {
     ],
     env,
   );
+  await main(
+    [
+      'reminder',
+      'create',
+      '--at',
+      '2026-12-07 17:00 Europe/Berlin',
+      '--conversation',
+      'work',
+      '--agent',
+      'worker',
+      '--text',
+      'Check',
+      '--repeat',
+      'daily',
+    ],
+    env,
+  );
   await main(['reminder', 'list'], env);
   await main(['reminder', 'cancel', '--id', 'rem-1a2b3c4d'], env);
-  await main(['reminder', 'update', '--id', 'rem-1a2b3c4d', '--at', '2026-12-07T21:00Z', '--agent', 'worker'], env);
+  await main(
+    [
+      'reminder',
+      'update',
+      '--id',
+      'rem-1a2b3c4d',
+      '--at',
+      '2026-12-07T21:00Z',
+      '--agent',
+      'worker',
+      '--repeat',
+      'weekdays',
+    ],
+    env,
+  );
+  await main(['reminder', 'update', '--id', 'rem-1a2b3c4d', '--repeat', 'none'], env);
   await main(['reminder', 'update', '--id', 'rem-1a2b3c4d', '--text', 'Publish now'], env);
-  await assert.rejects(main(['reminder', 'update', '--id', 'rem-1a2b3c4d'], env), /--at, --agent or --text/);
+  await assert.rejects(main(['reminder', 'update', '--id', 'rem-1a2b3c4d'], env), /--at, --agent, --text or --repeat/);
   await assert.rejects(main(['reminder', 'update', '--at', '2026-12-07T21:00Z'], env), /--id/);
   await assert.rejects(
     main(['reminder', 'create', '--at', '2026-12-07T20:40Z', '--agent', 'worker', '--text', 'Publish'], env),
@@ -451,18 +607,31 @@ test('the CLI sends reminder commands as the calling agent', async (t) => {
         from: 'lead',
       },
     },
+    {
+      method: 'POST',
+      path: '/api/reminders',
+      body: {
+        at: '2026-12-07 17:00 Europe/Berlin',
+        conversationId: 'work',
+        agentId: 'worker',
+        text: 'Check',
+        recurrence: 'daily',
+        from: 'lead',
+      },
+    },
     { method: 'GET', path: '/api/reminders', body: undefined },
     { method: 'DELETE', path: '/api/reminders/rem-1a2b3c4d', body: { from: 'lead' } },
     {
       method: 'PATCH',
       path: '/api/reminders/rem-1a2b3c4d',
-      body: { at: '2026-12-07T21:00Z', agentId: 'worker', from: 'lead' },
+      body: { at: '2026-12-07T21:00Z', agentId: 'worker', recurrence: 'weekdays', from: 'lead' },
     },
+    { method: 'PATCH', path: '/api/reminders/rem-1a2b3c4d', body: { recurrence: null, from: 'lead' } },
     { method: 'PATCH', path: '/api/reminders/rem-1a2b3c4d', body: { text: 'Publish now', from: 'lead' } },
   ]);
 });
 
-const pendingReminder = (id, due, agentId = 'lead', conversationId = 'room-a') => ({
+const pendingReminder = (id, due, agentId = 'lead', conversationId = 'room-a', recurrence) => ({
   id,
   dueAt: '2026-12-07T19:40:00.000Z',
   zone: '+01:00',
@@ -474,6 +643,7 @@ const pendingReminder = (id, due, agentId = 'lead', conversationId = 'room-a') =
   text: `Check ${id}`,
   createdBy: 'lead',
   createdAt: '2026-12-07T12:00:00.000Z',
+  ...(recurrence === undefined ? {} : { recurrence }),
 });
 
 test('the open conversation shows its pending reminders in one note beside the message count', async (t) => {
@@ -680,6 +850,46 @@ test('a reminder is edited in the overview: only changed fields are sent, errors
   assert.deepEqual(ui.consoleErrors, []);
 });
 
+test('the reminder editor shows, changes and clears recurrence', async (t) => {
+  const initial = reminderState();
+  const base = { ...initial.reminders[1], recurrence: 'daily' };
+  initial.reminders[1] = base;
+  const ui = await fixture(t, { initial });
+  let current = base;
+  const calls = reminderService(ui, ({ body }) => {
+    current = { ...current, ...body };
+    if (body.recurrence === null) delete current.recurrence;
+    return { body: current };
+  });
+  const row = () => ui.$('#reminder-list [data-reminder="rem-00000002"]');
+  assert.match(row().querySelector('.reminder-meta').textContent, /repeats daily/);
+
+  row().querySelector('[data-action="edit"]').click();
+  const form = () => row().querySelector('form');
+  assert.deepEqual(
+    [...form().elements.recurrence.options].map((option) => [option.value, option.textContent]),
+    [
+      ['', 'Once'],
+      ['daily', 'Every day'],
+      ['weekdays', 'Weekdays'],
+    ],
+  );
+  assert.equal(form().elements.recurrence.value, 'daily');
+  form().elements.recurrence.value = 'weekdays';
+  form().requestSubmit();
+  await ui.settle();
+  assert.deepEqual(calls[0].body, { recurrence: 'weekdays' });
+  assert.match(row().querySelector('.reminder-meta').textContent, /repeats on weekdays/);
+
+  row().querySelector('[data-action="edit"]').click();
+  form().elements.recurrence.value = '';
+  form().requestSubmit();
+  await ui.settle();
+  assert.deepEqual(calls[1].body, { recurrence: null });
+  assert.doesNotMatch(row().querySelector('.reminder-meta').textContent, /repeats/);
+  assert.deepEqual(ui.consoleErrors, []);
+});
+
 test('a form being filled in survives unrelated updates, and Escape or Cancel discards it', async (t) => {
   const ui = await fixture(t, { initial: reminderState() });
   const calls = reminderService(ui, () => ({ body: {} }));
@@ -712,7 +922,11 @@ test('a form being filled in survives unrelated updates, and Escape or Cancel di
   // Changed elsewhere while it is edited: the form says so and keeps what the user typed.
   row().querySelector('[data-action="edit"]').click();
   row().querySelector('form').elements.text.value = 'my wording';
-  const lead = { ...pendingReminder('rem-00000002', '2026-12-08 11:00 +01:00', 'lead'), text: "The lead's wording" };
+  row().querySelector('form').elements.recurrence.value = 'weekdays';
+  const lead = {
+    ...pendingReminder('rem-00000002', '2026-12-08 11:00 +01:00', 'lead', 'room-a', 'daily'),
+    text: "The lead's wording",
+  };
   ui.update({
     ...reminderState(),
     reminders: reminderState().reminders.map((item) => (item.id === lead.id ? lead : item)),
@@ -722,6 +936,7 @@ test('a form being filled in survives unrelated updates, and Escape or Cancel di
     row().querySelector('.reminder-stale').textContent,
     /Changed elsewhere .* now 2026-12-08 11:00 \+01:00, for @lead: The lead's wording/,
   );
+  assert.match(row().querySelector('.reminder-stale').textContent, /Recurrence is now daily\./);
   assert.equal(row().querySelector('.reminder-stale').hidden, false);
   assert.equal(row().querySelector('form').elements.text.value, 'my wording');
 
@@ -738,7 +953,7 @@ test('a form being filled in survives unrelated updates, and Escape or Cancel di
   );
   assert.equal(
     ui.$('#reminders-notice .reminder-notice-draft').textContent,
-    'Time: 2026-12-09 10:00 Europe/Berlin\nText: my wording',
+    'Time: 2026-12-09 10:00 Europe/Berlin\nText: my wording\nRepeat: on weekdays',
   );
   ui.$('#reminders-notice .text-button').click();
   assert.equal(ui.$('#reminders-notice').hidden, true);
