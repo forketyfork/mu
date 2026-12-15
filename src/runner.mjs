@@ -520,7 +520,7 @@ export class Runner {
     const excerpt = this.store.messages(EXPLAIN_EXCERPT_MESSAGES, message.conversationId, message.id);
     const before = excerpt.map(
       (item) =>
-        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${imagesNote(item)}${(item.files ?? []).map((file) => ` ${filePlaceholder(file)}`).join('')}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
+        `#${item.id} from ${senderName(item.from)}: ${shortenDirectMessage(item.text)}${imagesNote(item)}${(item.files ?? []).map((file, index) => ` ${filePlaceholder(file, item.id, index + 1)}`).join('')}${item.attachment ? ` ${attachmentPlaceholder(item.attachment)}` : ''}`,
     );
     // The history that the excerpt leaves out ends just before its oldest message; a short excerpt is all there is.
     const history =
@@ -861,7 +861,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       ? `Messages from your other sessions posted in this direct chat since your last turn (shortened):\n${messages
           .map(
             (message) =>
-              `#${message.id}: ${shortenDirectMessage(message.text)}${imagesNote(message)}${(message.files ?? []).map((file) => ` ${filePlaceholder(file)}`).join('')}${message.attachment ? ` ${attachmentPlaceholder(message.attachment)}` : ''}${message.choices ? ` ${choicesPlaceholder(message.choices)}` : ''}`,
+              `#${message.id}: ${shortenDirectMessage(message.text)}${imagesNote(message)}${(message.files ?? []).map((file, index) => ` ${filePlaceholder(file, message.id, index + 1)}`).join('')}${message.attachment ? ` ${attachmentPlaceholder(message.attachment)}` : ''}${message.choices ? ` ${choicesPlaceholder(message.choices)}` : ''}`,
           )
           .join('\n')}${omitted ? '\nSome earlier messages may be omitted.' : ''}\n`
       : '';

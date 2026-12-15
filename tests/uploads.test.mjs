@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lstat, readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, ROOT } from '../src/server.mjs';
-import { UploadStore, MAX_MESSAGE_FILES, MAX_UPLOAD_BYTES, uploadName } from '../src/uploads.mjs';
+import { UploadStore, MAX_MESSAGE_FILES, MAX_UPLOAD_BYTES, uploadExtension, uploadName } from '../src/uploads.mjs';
 import { MAX_IMAGES } from '../src/images.mjs';
+import { main } from '../src/cli.mjs';
 import { pngImage } from './image-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { FakeChat } from './browser/support.mjs';
@@ -15,10 +16,30 @@ const bytes = Buffer.from('contents that must never be treated as a web page');
 
 test('upload names stay display data and reject paths and hidden controls', () => {
   assert.equal(uploadName('quarter%20plan.txt'), 'quarter plan.txt');
+  assert.equal(uploadName(encodeURIComponent('x'.repeat(255))), 'x'.repeat(255));
   assert.throws(() => uploadName('%2E%2E%2Fsecret'), /cannot contain a path/);
-  assert.throws(() => uploadName('bad%0Aname.txt'), /control characters/);
-  assert.throws(() => uploadName('report%202gpj.%E2%80%AEgnp'), /control characters/);
+  for (const name of [
+    '.',
+    '..',
+    'folder\\secret.txt',
+    'x'.repeat(256),
+    'bad\nname.txt',
+    'report.pdf\u{E0049}\u{E0047}\u{E004E}\u{E004F}\u{E0052}\u{E0045}',
+    'line\u2028separator',
+    'paragraph\u2029separator',
+    'soft\u00adhyphen',
+    'join\u200ccontrol',
+    'interlinear\ufff9annotation',
+    'old\u180eformat',
+    'selector\u{E0100}',
+    'private\ue000use',
+  ])
+    assert.throws(() => uploadName(encodeURIComponent(name)), /path or hidden characters/);
+  assert.throws(() => uploadName('report%202gpj.%E2%80%AEgnp'), /path or hidden characters/);
   assert.throws(() => uploadName('%E0%A4%A'), /not valid URL encoding/);
+  assert.equal(uploadExtension('x.PDF'), '.pdf');
+  assert.equal(uploadExtension('x.p df'), '');
+  assert.equal(uploadExtension('x.'), '');
 });
 
 test('uploads are private, attached to member-visible messages and served as inert downloads', async (t) => {
@@ -54,6 +75,20 @@ test('uploads are private, attached to member-visible messages and served as ine
   assert.equal((await sendUpload('secret.txt', bytes, {})).status, 401);
   const agentHeaders = { Authorization: `Bearer ${app.identity.issue('lead')}` };
   assert.equal((await sendUpload('secret.txt', bytes, agentHeaders)).status, 403);
+  assert.equal(
+    (
+      await call('/api/messages', {
+        method: 'POST',
+        headers: { ...agentHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: 'dm-lead',
+          text: 'Attach a file',
+          uploads: ['00000000-0000-4000-8000-000000000001'],
+        }),
+      })
+    ).status,
+    403,
+  );
   assert.equal((await sendUpload('../secret.txt', bytes)).status, 400);
   assert.equal((await sendUpload('large.bin', Buffer.alloc(MAX_UPLOAD_BYTES + 1))).status, 413);
 
@@ -62,7 +97,7 @@ test('uploads are private, attached to member-visible messages and served as ine
   const staged = await uploadResponse.json();
   assert.deepEqual(Object.keys(staged), ['id']);
   const uploadsDirectory = join(dataDir, 'uploads');
-  const stagedDirectory = join(uploadsDirectory, (await readdir(uploadsDirectory))[0]);
+  const stagedDirectory = join(uploadsDirectory, 'staging');
   const stagedPath = join(stagedDirectory, staged.id);
   assert.equal(await readFile(stagedPath, 'utf8'), bytes.toString());
   assert.equal((await lstat(stagedPath)).mode & 0o777, 0o600);
@@ -75,8 +110,17 @@ test('uploads are private, attached to member-visible messages and served as ine
   });
   assert.equal(sentResponse.status, 201);
   const message = await sentResponse.json();
-  assert.deepEqual(message.files, [{ name: 'quarter plan.txt', bytes: bytes.length, path: stagedPath }]);
-  assert.equal(app.store.inbox('lead').at(-1).files[0].path, stagedPath);
+  const attachedDay = message.files[0].key.split('/')[0];
+  assert.deepEqual(message.files, [
+    {
+      name: 'quarter plan.txt',
+      bytes: bytes.length,
+      key: `${attachedDay}/${staged.id}.txt`,
+      path: join(uploadsDirectory, attachedDay, `${staged.id}.txt`),
+    },
+  ]);
+  assert.equal(app.store.inbox('lead').at(-1).files[0].path, message.files[0].path);
+  await assert.rejects(readFile(stagedPath), { code: 'ENOENT' });
 
   const fileResponse = await call(`/api/messages/${message.id}/files/1`);
   assert.equal(fileResponse.status, 200);
@@ -94,6 +138,35 @@ test('uploads are private, attached to member-visible messages and served as ine
     404,
   );
   assert.equal((await call(`/api/messages/${message.id}/files/1`, { headers: agentHeaders })).status, 200);
+  const downloadedFile = join(dataDir, 'downloaded-file.txt');
+  assert.match(
+    await main(['file', '--message', String(message.id), '--out', downloadedFile], {
+      MU_URL: url,
+      MU_AGENT_ID: 'lead',
+      MU_TOKEN: app.identity.issue('lead'),
+    }),
+    new RegExp(`Saved file 1 of message #${message.id} \\(quarter plan\\.txt, ${bytes.length} B\\)`),
+  );
+  assert.deepEqual(await readFile(downloadedFile), bytes);
+  assert.equal((await lstat(downloadedFile)).mode & 0o777, 0o600);
+  await assert.rejects(
+    main(['file', '--message', String(message.id), '--out', downloadedFile], {
+      MU_URL: url,
+      MU_AGENT_ID: 'lead',
+      MU_TOKEN: app.identity.issue('lead'),
+    }),
+    /exists; give --out a new file name/,
+  );
+  const unauthorizedDownload = join(dataDir, 'unauthorized-file.txt');
+  await assert.rejects(
+    main(['file', '--message', String(message.id), '--out', unauthorizedDownload], {
+      MU_URL: url,
+      MU_AGENT_ID: 'worker',
+      MU_TOKEN: app.identity.issue('worker'),
+    }),
+    /Unknown message/,
+  );
+  await assert.rejects(readFile(unauthorizedDownload), { code: 'ENOENT' });
   assert.equal(
     (await call(`/api/uploads/${staged.id}`, { method: 'DELETE' })).status,
     404,
@@ -133,17 +206,21 @@ test('uploads are private, attached to member-visible messages and served as ine
   assert.equal(attachedImageMessage.images[0].name, 'chart.png');
   assert.deepEqual(app.store.messageImage(attachedImageMessage.id, 1), image);
 
-  const tooManyImageUploads = await Promise.all(
+  const manyImageUploads = await Promise.all(
     Array.from({ length: MAX_IMAGES + 1 }, (_, index) => sendUpload(`image-${index}.png`, image)),
   );
-  const imageIds = await Promise.all(tooManyImageUploads.map((response) => response.json().then(({ id }) => id)));
-  const tooManyImages = await call('/api/messages', {
+  const imageIds = await Promise.all(manyImageUploads.map((response) => response.json().then(({ id }) => id)));
+  const manyImages = await call('/api/messages', {
     method: 'POST',
     headers: { ...user, 'Content-Type': 'application/json' },
     body: JSON.stringify({ conversationId: 'dm-lead', text: '@lead inspect these', uploads: imageIds }),
   });
-  assert.equal(tooManyImages.status, 400);
-  assert.match((await tooManyImages.json()).error, /at most 4 images/);
+  assert.equal(manyImages.status, 201);
+  const manyImageMessage = await manyImages.json();
+  assert.equal(manyImageMessage.images.length, MAX_IMAGES);
+  assert.equal(manyImageMessage.files.length, MAX_IMAGES + 1);
+  assert.equal(manyImageMessage.files.at(-1).name, 'image-4.png');
+  assert.equal(manyImageMessage.files.at(-1).image, undefined);
 
   const storedBeforeRejectedMessage = await readdir(stagedDirectory);
   const rejectedImage = await call('/api/messages', {
@@ -168,17 +245,78 @@ test('uploads are private, attached to member-visible messages and served as ine
 
   const removable = await (await sendUpload('remove me.bin', bytes)).json();
   assert.equal((await call(`/api/uploads/${removable.id}`, { method: 'DELETE' })).status, 200);
-  await assert.rejects(readFile(join(uploadsDirectory, (await readdir(uploadsDirectory))[0], removable.id)), {
+  await assert.rejects(readFile(join(stagedDirectory, removable.id)), {
     code: 'ENOENT',
   });
+
+  const externalPath = join(dataDir, 'outside-upload.txt');
+  await writeFile(externalPath, bytes);
+  const activeUploads = app.store.uploads;
+  app.store.uploads = null;
+  const unsafe = app.store.addMessage('unsafe-path', 'user', 'Inspect this record.', 'dm-lead', {
+    files: [{ name: 'outside.txt', bytes: bytes.length, path: externalPath }],
+    images: [{ type: 'image/png', width: 3, height: 2, bytes: 42, data: pngImage(3, 2), path: externalPath }],
+  });
+  app.store.uploads = activeUploads;
+  assert.equal((await call(`/api/messages/${unsafe.id}/files/1`)).status, 404);
+  assert.equal((await call(`/api/messages/${unsafe.id}/images/1`)).status, 404);
+  assert.equal(app.store.messageImage(unsafe.id, 1), null);
+
+  const missingKey = `${attachedDay}/00000000-0000-4000-8000-000000000003.txt`;
+  const missing = app.store.addMessage('missing-upload', 'user', 'A file is missing.', 'dm-lead', {
+    files: [{ name: 'missing.txt', bytes: 42, key: missingKey }],
+    images: [{ type: 'image/png', width: 3, height: 2, bytes: 42, key: missingKey }],
+  });
+  assert.equal((await call(`/api/messages/${missing.id}/files/1`)).status, 404);
+  assert.equal((await call(`/api/messages/${missing.id}/images/1`)).status, 404);
+  assert.equal(app.store.messageImage(missing.id, 1), null);
 });
 
-test('upload storage classifies supported still images and uses generated storage names', async (t) => {
-  const store = new UploadStore(await shortTempDir(t, 'uploads-store'));
+test('upload storage classifies still images, adds safe extensions and refuses symlinks', async (t) => {
+  const dataDir = await shortTempDir(t, 'uploads-store');
+  const store = new UploadStore(dataDir);
   await store.initialize();
   const image = pngImage(4, 3);
   const staged = await store.stage(image, 'chart.png');
   assert.deepEqual(staged.image, { type: 'image/png', width: 4, height: 3, bytes: image.length });
   assert.equal(staged.name, 'chart.png');
-  assert.equal(staged.path.split('/').at(-1), staged.id);
+  const [attached] = await store.attach([staged]);
+  assert.equal(attached.path.split('/').at(-1), `${staged.id}.png`);
+  assert.deepEqual(await store.read(attached.key), image);
+  assert.deepEqual(store.readSync(attached.key), image);
+  const pdf = await store.stage(Buffer.from('%PDF sample'), 'x.PDF');
+  const [attachedPdf] = await store.attach([pdf]);
+  assert.equal(attachedPdf.path.split('/').at(-1), `${pdf.id}.pdf`);
+  const noExtension = await store.stage(Buffer.from('sample'), 'x.p df');
+  const [attachedWithoutExtension] = await store.attach([noExtension]);
+  assert.equal(attachedWithoutExtension.path.split('/').at(-1), noExtension.id);
+
+  const outside = join(dataDir, 'outside.txt');
+  await writeFile(outside, bytes);
+  const symlinkKey = `${attached.key.split('/')[0]}/00000000-0000-4000-8000-000000000002.txt`;
+  await symlink(outside, store.pathFor(symlinkKey));
+  await assert.rejects(store.read(symlinkKey), { status: 404 });
+  assert.throws(() => store.readSync(symlinkKey), { status: 404 });
+  await assert.rejects(() => store.readPath(outside), { status: 404 });
+  assert.throws(() => store.readPathSync(outside), { status: 404 });
+  await assert.rejects(store.read('../outside.txt'), { status: 404 });
+  assert.throws(() => store.readSync('../outside.txt'), { status: 404 });
+});
+
+test('upload staging removes abandoned files on restart, preserves attached files and enforces pending limits', async (t) => {
+  const dataDir = await shortTempDir(t, 'uploads-staging');
+  const store = new UploadStore(dataDir, { maxPendingUploads: 2, maxPendingBytes: 4 });
+  await store.initialize();
+  const abandoned = await store.stage(Buffer.from('a'), 'abandoned.txt');
+  const pending = await store.stage(Buffer.from('bc'), 'kept.txt');
+  await assert.rejects(store.stage(Buffer.from('d'), 'over-count.txt'), { status: 413 });
+  await assert.rejects(store.stage(Buffer.from('cde'), 'over-bytes.txt'), { status: 413 });
+  const [attached] = await store.attach([pending]);
+  store.consume([pending.id]);
+
+  const restarted = new UploadStore(dataDir, { maxPendingUploads: 2, maxPendingBytes: 4 });
+  await restarted.initialize();
+  await assert.rejects(readFile(abandoned.stagingPath), { code: 'ENOENT' });
+  await assert.rejects(() => restarted.readPath(abandoned.stagingPath), { status: 404 });
+  assert.equal((await restarted.read(attached.key)).toString(), 'bc');
 });

@@ -222,10 +222,10 @@ export async function createApp({
   let uploads;
   // The database and the user credential are what a damaged data directory breaks; the lock must not outlive them.
   try {
-    store = new Store(database || join(dataDir, 'mu.sqlite'), { commonChannel: channel });
-    identity = new Identity({ dataDir });
     uploads = new UploadStore(dataDir);
     await uploads.initialize();
+    store = new Store(database || join(dataDir, 'mu.sqlite'), { commonChannel: channel, uploads });
+    identity = new Identity({ dataDir });
   } catch (error) {
     store?.close();
     lock.release();
@@ -879,7 +879,8 @@ export async function createApp({
         userOnly(request, 'can upload files');
         const header = request.headers['x-file-name'];
         if (typeof header !== 'string') throw bad('X-File-Name must contain the URL-encoded file name');
-        const file = await uploads.stage(await binaryBody(request, MAX_UPLOAD_BYTES), uploadName(header));
+        const name = uploadName(header);
+        const file = await uploads.stage(await binaryBody(request, MAX_UPLOAD_BYTES), name);
         return send(response, 201, { id: file.id });
       }
       const uploadMatch = pathname.match(/^\/api\/uploads\/([0-9a-f-]{36})$/i);
@@ -911,7 +912,9 @@ export async function createApp({
         const position = Number(imageMatch[2]);
         const image = message.images?.[position - 1];
         if (!image) throw bad(`Message ${message.id} has no image ${position}`, 404);
-        return sendImage(response, message.id, position, image.type, store.messageImage(message.id, position));
+        const data = store.messageImage(message.id, position);
+        if (!data) throw bad(`Message ${message.id} has no image data at position ${position}`, 404);
+        return sendImage(response, message.id, position, image.type, data);
       }
       const fileMatch = pathname.match(/^\/api\/messages\/([1-9]\d{0,15})\/files\/([1-9]\d{0,2})$/);
       if (request.method === 'GET' && fileMatch) {
@@ -920,7 +923,9 @@ export async function createApp({
           throw bad(`Unknown message ${fileMatch[1]}`, 404);
         const file = message.files?.[Number(fileMatch[2]) - 1];
         if (!file) throw bad(`Message ${message.id} has no file ${fileMatch[2]}`, 404);
-        return sendFile(response, file, await readFile(file.path));
+        const data = file.key ? await uploads.read(file.key) : file.path ? await uploads.readPath(file.path) : null;
+        if (!data) throw bad(`Message ${message.id} has no stored file ${fileMatch[2]}`, 404);
+        return sendFile(response, file, data);
       }
       if (request.method === 'POST' && pathname === '/api/messages') {
         const input = await body(request, MAX_MESSAGE_BODY_BYTES + MAX_IMAGES_BODY_BYTES);
@@ -930,23 +935,38 @@ export async function createApp({
         const conversation = conversationFor(input.conversationId ?? 'common', from);
         const attachment = input.attachment === undefined ? undefined : validateAttachment(input.attachment);
         if (input.uploads !== undefined) userOnly(request, 'can attach uploaded files');
-        const uploaded = input.uploads === undefined ? [] : uploads.references(input.uploads);
+        const staged = input.uploads === undefined ? [] : uploads.references(input.uploads);
         const images = input.images === undefined ? [] : validateImages(input.images);
-        if (uploaded.length + images.length > MAX_MESSAGE_FILES)
+        if (staged.length + images.length > MAX_MESSAGE_FILES)
           throw bad(`A message holds at most ${MAX_MESSAGE_FILES} files`);
-        if (uploaded.filter((file) => file.image).length + images.length > MAX_IMAGES)
-          throw bad(`A message holds at most ${MAX_IMAGES} images`);
-        const files = [...uploaded];
-        const messageImages = uploaded.flatMap((file) =>
-          file.image ? [{ ...file.image, path: file.path, name: file.name }] : [],
-        );
-        const generatedImagePaths = [];
+        let attached = [];
+        const files = [];
+        const messageImages = [];
+        const generatedImageFiles = [];
         try {
+          attached = await uploads.attach(staged);
+          let imageCount = 0;
+          for (const file of attached) {
+            if (file.image && imageCount < MAX_IMAGES) {
+              imageCount += 1;
+              files.push(file);
+              messageImages.push({ ...file.image, key: file.key, path: file.path, name: file.name });
+            } else if (file.image) {
+              const { image: _image, ...genericFile } = file;
+              files.push(genericFile);
+            } else files.push(file);
+          }
           for (const [index, image] of images.entries()) {
             const file = await uploads.write(image.data, `Image ${index + 1}.${IMAGE_TYPES[image.type].extension}`);
-            generatedImagePaths.push(file.path);
-            files.push(file);
-            messageImages.push({ ...image, path: file.path, name: file.name });
+            generatedImageFiles.push(file);
+            if (imageCount < MAX_IMAGES) {
+              imageCount += 1;
+              files.push(file);
+              messageImages.push({ ...image, key: file.key, path: file.path, name: file.name });
+            } else {
+              const { image: _image, ...genericFile } = file;
+              files.push(genericFile);
+            }
           }
           /** @type {Record<string, any>} */
           let meta = {
@@ -959,14 +979,15 @@ export async function createApp({
             meta = { ...meta, choices: validChoices(input.choices) };
           }
           const posted = await postMessage(from, input.text, conversation, { attachment, meta });
-          uploads.consume(uploaded.map((file) => file.id));
+          uploads.consume(staged.map((file) => file.id));
           return send(response, 201, posted.message);
         } catch (error) {
           if (error.saved) {
-            uploads.consume(uploaded.map((file) => file.id));
+            uploads.consume(staged.map((file) => file.id));
             if (files.length) return send(response, 201, { ...error.saved, deliveryNoticeError: error.message });
           }
-          await Promise.all(generatedImagePaths.map((path) => rm(path)));
+          await uploads.restore(attached);
+          await Promise.all(generatedImageFiles.map((file) => rm(file.path)));
           throw error;
         }
       }

@@ -1,6 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
 
 // Every table keeps its record as JSON text in the data column.
 const parseData = (row) => JSON.parse(/** @type {string} */ (row.data));
@@ -93,8 +92,9 @@ export class Store extends EventEmitter {
     if (this.transactionChanged) this.emit('change', this.transactionChanges);
     return result;
   }
-  constructor(filename = ':memory:', { commonChannel = '#mu' } = {}) {
+  constructor(filename = ':memory:', { commonChannel = '#mu', uploads = null } = {}) {
     super();
+    this.uploads = uploads;
     this.db = new DatabaseSync(filename);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -292,15 +292,15 @@ export class Store extends EventEmitter {
     return this.agent(id);
   }
   // `attachment` is a checked HTML attachment, { type, title, html }; see src/attachments.mjs. `images` are checked
-  // pictures, { type, width, height, bytes, data, path? }; see src/images.mjs. `files` are private upload records
-  // that keep their original display name and generated path; see src/uploads.mjs. `choices` are the
+  // pictures, { type, width, height, bytes, data, key? }; see src/images.mjs. `files` are private upload records
+  // that keep their original display name and generated key; see src/uploads.mjs. `choices` are the
   // labelled answers an agent offers the user; `answers` and `choice` mark the user's message that picked one of them,
   // by the ID of the question. Messages never change, so whether a question is answered is read from its answer.
   addMessage(transportId, from, text, conversationId = 'common', meta = {}) {
-    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: {type: string, width: number, height: number, bytes?: number, data?: Buffer, path?: string, name?: string}[], files?: import('./uploads.mjs').UploadedFile[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
+    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: {type: string, width: number, height: number, bytes?: number, data?: Buffer, key?: string, path?: string, name?: string}[], files?: import('./uploads.mjs').UploadedFile[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
     const { autoRouted = false, attachment, images, files, choices, answers, choice, turnConversationId } = meta;
     const existing = this.db.prepare('SELECT id,data FROM messages WHERE transport_id=?').get(transportId);
-    if (existing) return { id: existing.id, ...parseData(existing) };
+    if (existing) return this.withUploadPaths({ id: existing.id, ...parseData(existing) });
     const conversation = this.conversation(conversationId);
     if (!conversation) throw new Error(`Unknown conversation ${conversationId}`);
     if (conversation.kind !== 'common' && from !== 'system' && !conversation.members.includes(from))
@@ -316,17 +316,28 @@ export class Store extends EventEmitter {
         attachment: { type: attachment.type, title: attachment.title, bytes: Buffer.byteLength(attachment.html) },
       }),
       ...(images?.length && {
-        images: images.map(({ type, width, height, data, bytes, path, name }) => ({
-          type,
-          width,
-          height,
-          bytes: bytes ?? data?.length,
-          ...(path && { path }),
-          ...(name && { name }),
-        })),
+        images: images.map((image) => {
+          const key = this.uploadKey(image);
+          return {
+            type: image.type,
+            width: image.width,
+            height: image.height,
+            bytes: image.bytes ?? image.data?.length,
+            ...(key ? { key } : !this.uploads && image.path ? { path: image.path } : {}),
+            ...(image.name && { name: image.name }),
+          };
+        }),
       }),
       ...(files?.length && {
-        files: files.map(({ name, bytes, path, image }) => ({ name, bytes, path, ...(image && { image }) })),
+        files: files.map((file) => {
+          const key = this.uploadKey(file);
+          return {
+            name: file.name,
+            bytes: file.bytes,
+            ...(key ? { key } : !this.uploads && file.path ? { path: file.path } : {}),
+            ...(file.image && { image: file.image }),
+          };
+        }),
       }),
       ...(choices && { choices }),
       ...(answers !== undefined && { answers, choice }),
@@ -348,7 +359,7 @@ export class Store extends EventEmitter {
       if (attachment)
         this.db.prepare('INSERT INTO attachments (message_id,html) VALUES (?,?)').run(message.id, attachment.html);
       for (const [index, image] of (images ?? []).entries()) {
-        if (!image.path)
+        if (!this.uploadKey(image))
           this.db
             .prepare('INSERT INTO message_images (message_id,position,data) VALUES (?,?,?)')
             .run(message.id, index + 1, image.data);
@@ -370,9 +381,32 @@ export class Store extends EventEmitter {
     }
     // A recipient's count of queued messages changed.
     this.changed(...recipients.map((id) => /** @type {[string, string]} */ (['agents', id])));
-    this.emit('message', message);
-    return message;
+    const visible = this.withUploadPaths(message);
+    this.emit('message', visible);
+    return visible;
   }
+
+  /** @param {{key?: string, path?: string}} file */
+  uploadKey(file) {
+    const key = file.key ?? (file.path && this.uploads ? this.uploads.keyFromPath(file.path) : undefined);
+    if (key && this.uploads) this.uploads.pathFor(key);
+    return key;
+  }
+
+  /** @param {any} message */
+  withUploadPaths(message) {
+    if (!this.uploads) return message;
+    const withPath = (file) => {
+      const key = this.uploadKey(file);
+      return key ? { ...file, key, path: this.uploads.pathFor(key) } : file;
+    };
+    return {
+      ...message,
+      ...(message.images && { images: message.images.map(withPath) }),
+      ...(message.files && { files: message.files.map(withPath) }),
+    };
+  }
+
   messages(limit = 300, conversationId, before = Number.MAX_SAFE_INTEGER) {
     const rows =
       conversationId === undefined
@@ -382,7 +416,7 @@ export class Store extends EventEmitter {
               `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND m.id<? ORDER BY m.id DESC LIMIT ?`,
             )
             .all(conversationId, before, limit);
-    return rows.reverse().map(withContext);
+    return rows.reverse().map((row) => this.withUploadPaths(withContext(row)));
   }
   /**
    * The messages that match an FTS5 expression, best match first (BM25, then the newest). `conversationIds` limits the
@@ -431,7 +465,7 @@ export class Store extends EventEmitter {
         `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND m.id>? ORDER BY m.id LIMIT ?`,
       )
       .all(conversationId, after, limit)
-      .map(withContext);
+      .map((row) => this.withUploadPaths(withContext(row)));
   }
   // Reads the newest messages from one author after a conversation cursor, returned in chronological order.
   messagesFromAfter(conversationId, from, after, limit = 300) {
@@ -441,7 +475,7 @@ export class Store extends EventEmitter {
       )
       .all(conversationId, from, after, limit)
       .reverse()
-      .map(withContext);
+      .map((row) => this.withUploadPaths(withContext(row)));
   }
   // The user's answer to a message that offered choices, or null. An answer follows its question in the same
   // conversation, so the conversation index bounds the read.
@@ -451,11 +485,11 @@ export class Store extends EventEmitter {
         `SELECT ${MESSAGE_COLUMNS} WHERE json_extract(m.data,'$.conversationId')=? AND m.id>? AND json_extract(m.data,'$.answers')=? ORDER BY m.id LIMIT 1`,
       )
       .get(question.conversationId, question.id, question.id);
-    return row ? withContext(row) : null;
+    return row ? this.withUploadPaths(withContext(row)) : null;
   }
   message(id) {
     const row = this.db.prepare(`SELECT ${MESSAGE_COLUMNS} WHERE m.id=?`).get(id);
-    return row ? withContext(row) : null;
+    return row ? this.withUploadPaths(withContext(row)) : null;
   }
   // The full context record of a message, with every state, or null when nobody asked for one. Its `id` is the message
   // ID as text, as the dashboard stream keys its records.
@@ -521,9 +555,32 @@ export class Store extends EventEmitter {
    * @returns {Buffer | null}
    */
   messageImage(messageId, position) {
-    const message = this.message(messageId);
-    const path = message?.images?.[position - 1]?.path;
-    if (path) return readFileSync(path);
+    let message;
+    try {
+      message = this.message(messageId);
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+    const image = message?.images?.[position - 1];
+    if (image?.key) {
+      if (!this.uploads) throw new Error('UploadStore is required to read uploaded images');
+      try {
+        return this.uploads.readSync(image.key);
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    }
+    if (image?.path) {
+      if (!this.uploads) throw new Error('UploadStore is required to read uploaded images');
+      try {
+        return this.uploads.readPathSync(image.path);
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    }
     const row = this.db
       .prepare('SELECT data FROM message_images WHERE message_id=? AND position=?')
       .get(messageId, position);
@@ -554,7 +611,7 @@ export class Store extends EventEmitter {
         'SELECT m.id,m.data,c.data AS context FROM inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN message_contexts c ON c.message_id=m.id WHERE i.agent_id=? AND i.acknowledged=0 ORDER BY i.message_id LIMIT 100',
       )
       .all(id)
-      .map(withContext);
+      .map((row) => this.withUploadPaths(withContext(row)));
   }
   ack(id, messageId) {
     const result = this.db

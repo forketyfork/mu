@@ -9,6 +9,7 @@ import { documentSource, parseBlocks, sectionSource } from './visual-format.mjs'
 import { MAX_HTML_BYTES, plainMessageText } from './attachments.mjs';
 import { endsWithChoicesLine } from './choices.mjs';
 import { IMAGE_TYPES, MAX_IMAGES, checkImage, sizeLabel } from './images.mjs';
+import { MAX_MESSAGE_FILES } from './uploads.mjs';
 
 const help = `Mu — local agent team
 
@@ -32,6 +33,7 @@ Usage: node src/cli.mjs COMMAND [options]
   digest list     (the results held for the digest)
   attachment      --message MESSAGE_ID  (prints the HTML page attached to a message)
   image           --message MESSAGE_ID [--index N] --out FILE  (saves picture N, default 1, of a message to a new FILE)
+  file            --message MESSAGE_ID [--index N] --out FILE  (saves member-visible file N, default 1, to a new FILE)
   init            [--dry-run] [--accept ROLE_FILE] [--adopt]
                   (user's shell or managed lead; installs or upgrades instructions and seed files in MU_HOME, default ~/.mu)
   room create     --name NAME [--id ID] [--members lead,worker-one] [--source-conversation ID]
@@ -134,6 +136,7 @@ const commandOptions = {
   'digest:list': [],
   attachment: ['message'],
   image: ['message', 'index', 'out'],
+  file: ['message', 'index', 'out'],
   'room:create': ['id', 'name', 'members', 'from', 'source-conversation'],
   'room:invite': ['conversation', 'room', 'members', 'from'],
   'room:list': [],
@@ -652,12 +655,33 @@ export async function main(
         );
       const bytes = await request(url, `/api/messages/${id}/images/${index}`, { binary: true });
       try {
-        await writeFile(out, bytes, { flag: 'wx' });
+        await writeFile(out, bytes, { flag: 'wx', mode: 0o600 });
       } catch (error) {
         if (error.code === 'EEXIST') throw new Error(`${out} exists; give --out a new file name.`, { cause: error });
         throw error;
       }
       return `Saved image ${index} of message #${id} (${IMAGE_TYPES[image.type]?.name ?? image.type}, ${image.width}×${image.height}, ${sizeLabel(bytes.length)}) to ${out}`;
+    }
+    case 'file': {
+      const messageId = integer(required(values.message, '--message'), '--message', 1);
+      const index = values.index === undefined ? 1 : integer(values.index, '--index', 1, MAX_MESSAGE_FILES);
+      const out = resolve(required(values.out, '--out'));
+      const message = await request(url, `/api/messages/${messageId}`);
+      const file = message.files?.[index - 1];
+      if (!file)
+        throw new Error(
+          message.files?.length
+            ? `Message #${messageId} has ${message.files.length} files; --index must be 1–${message.files.length}.`
+            : `Message #${messageId} has no files.`,
+        );
+      const bytes = await request(url, `/api/messages/${messageId}/files/${index}`, { binary: true });
+      try {
+        await writeFile(out, bytes, { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if (error.code === 'EEXIST') throw new Error(`${out} exists; give --out a new file name.`, { cause: error });
+        throw error;
+      }
+      return `Saved file ${index} of message #${messageId} (${file.name}, ${sizeLabel(bytes.length)}) to ${out}`;
     }
     case 'room:create':
       return request(url, '/api/conversations', {

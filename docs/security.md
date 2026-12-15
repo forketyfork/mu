@@ -100,11 +100,11 @@ A flaw in a rendering library would give script inside that frame, which can rea
 
 ## Uploaded files
 
-The dashboard accepts any file up to 20 MiB, and a message can carry up to ten files and four supported still images. The original name is checked for controls and paths, shown only as text, and never becomes part of the stored path. Mu writes bytes beneath `uploads/` using a random name, mode 0600, and directories with mode 0700. Messages give the receiving agent the absolute path and display name.
+The dashboard accepts any file up to 20 MiB, and a message can carry up to ten files and four supported still images. Pending uploads are limited to 50 files and 200 MiB in total. The original name is checked for hidden characters and paths, shown only as text, and never becomes part of the stored path. Mu writes bytes beneath `uploads/` using a random name, mode 0600, and directories with mode 0700. Messages give the receiving agent the absolute path and display name. Unattached files are staged with limits and removed at startup; attaching moves them into the dated upload directory.
 
 The file endpoint checks the caller's conversation membership and always sends `application/octet-stream` with `Content-Disposition: attachment`, `nosniff` and a sandbox policy. The dashboard downloads through an authenticated request. It does not open the uploaded bytes as a page.
 
-Codex and pi are denied the whole data directory, so they receive the path but cannot read it with the current sandbox. Claude and unsandboxed adapters can read it under the service user's OS permissions. If Codex and pi must read uploads directly, the proposed change is a narrow read-only exception for `data/uploads/` in their sandbox profiles. Mu leaves that user-owned sandbox configuration unchanged.
+Codex and pi are denied the whole data directory, so they receive the path but cannot read it with the current sandbox. A read-only exception for `data/uploads/` would let every Codex or pi agent list and read uploads from every conversation, including private conversations where it is not a member. Mu does not change the user's sandbox configuration. Instead, the prompt names `file --message ID --index N --out FILE`; that command downloads through the membership-checked file endpoint, so an agent can save only files from conversations it can read. Claude and unsandboxed adapters can also read the absolute path under the service user's OS permissions.
 
 ## HTML attachments
 

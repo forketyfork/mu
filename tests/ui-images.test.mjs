@@ -253,13 +253,28 @@ test('the composer refuses path names and displays hidden filename controls visi
     value: [
       file(ui.window, 'private', '../secret.txt', 'text/plain'),
       file(ui.window, 'notes', 'plan\u202eexe.txt', 'text/plain'),
+      file(ui.window, 'private', 'report.pdf\u{E0049}', 'text/plain'),
     ],
   });
   picker.dispatchEvent(new ui.window.Event('change'));
   assert.deepEqual(strip(ui), []);
-  assert.match(ui.$('#chat-error').textContent, /cannot contain paths or control characters/);
+  assert.match(ui.$('#chat-error').textContent, /cannot contain paths or hidden characters/);
   assert.match(ui.$('#chat-error').textContent, /U\+202E/);
+  assert.match(ui.$('#chat-error').textContent, /U\+E0049/);
   assert.doesNotMatch(ui.$('#chat-error').textContent, /\u202e/);
+});
+
+test('the composer names pasted files that have no browser filename', async (t) => {
+  const ui = await fixture(t);
+  await openChat(ui);
+  const pasted = file(ui.window, BLUE, '', 'image/png');
+  const event = new ui.window.Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { files: [pasted], types: ['Files'] } });
+  ui.$('#message-input').dispatchEvent(event);
+  await settle();
+  assert.deepEqual(strip(ui), ['pasted-file-1']);
+  assert.equal(ui.$('#chat-error').textContent, '');
+  assert.ok(ui.$('#composer-files .composer-file-picture'));
 });
 
 test('a dashboard reports when the running service does not have the upload endpoint', async (t) => {

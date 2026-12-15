@@ -184,6 +184,7 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     const bytes = Uint8Array.from(atob(${JSON.stringify(BLUE.toString('base64'))}), (c) => c.charCodeAt(0));
     const data = new DataTransfer();
     data.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+    data.items.add(new File([bytes], '', { type: 'image/png' }));
     const input = document.querySelector('#message-input');
     input.focus();
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
@@ -193,17 +194,17 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
   const drag = { items: [], files: [dropped, droppedText], dragOperationsMask: 1 };
   for (const type of ['dragEnter', 'dragOver', 'drop'])
     await browser.send('Input.dispatchDragEvent', { type, ...target, data: drag }, sessionId);
-  await until('five files in the composer, with each picture drawn', () =>
+  await until('six files in the composer, with each picture drawn', () =>
     evaluate(`(() => {
       const pictures = [...document.querySelectorAll('#composer-files .composer-file-picture')];
-      return document.querySelectorAll('#composer-files .composer-file').length === 5 && pictures.length === 3 && pictures.every((img) => img.complete && img.naturalWidth > 0);
+      return document.querySelectorAll('#composer-files .composer-file').length === 6 && pictures.length === 4 && pictures.every((img) => img.complete && img.naturalWidth > 0);
     })()`),
   );
   assert.deepEqual(
     await evaluate(
       `[...document.querySelectorAll('#composer-files .composer-file-name')].map((item) => item.textContent)`,
     ),
-    ['green.png', 'notes.md', 'image.png', 'yellow.png', 'readme.txt'],
+    ['green.png', 'notes.md', 'image.png', 'pasted-file-4', 'yellow.png', 'readme.txt'],
   );
   assert.equal(await evaluate(`document.querySelector('#team-chat').classList.contains('dropping')`), false);
   // A file dropped outside the chat leaves the dashboard and its pictures in place instead of being opened.
@@ -217,7 +218,7 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     await browser.send('Input.dispatchDragEvent', { type, ...rail, data: drag }, sessionId);
   await sleep(1000);
   assert.deepEqual(navigations, []);
-  assert.equal(await evaluate(`document.querySelectorAll('#composer-files .composer-file').length`), 5);
+  assert.equal(await evaluate(`document.querySelectorAll('#composer-files .composer-file').length`), 6);
   // The strip sits in the composer box, inside its width.
   assert.equal(
     await evaluate(`(() => {
@@ -239,12 +240,12 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     app.store.messages(10).find((message) => message.from === 'user' && message.text === 'Three more.'),
   );
   assert.deepEqual(
-    [1, 2, 3].map((position) => app.store.messageImage(sent.id, position)),
-    [GREEN, BLUE, YELLOW],
+    [1, 2, 3, 4].map((position) => app.store.messageImage(sent.id, position)),
+    [GREEN, BLUE, BLUE, YELLOW],
   );
   assert.deepEqual(
     sent.files.map(({ name }) => name),
-    ['green.png', 'notes.md', 'image.png', 'yellow.png', 'readme.txt'],
+    ['green.png', 'notes.md', 'image.png', 'pasted-file-4', 'yellow.png', 'readme.txt'],
   );
   assert.ok(sent.files.every(({ path }) => path.startsWith(join(dataDir, 'uploads'))));
   assert.match(sent.text, /^Three more\./);
@@ -254,7 +255,7 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
   await until('the sent pictures drawn under the message', () =>
     evaluate(`(() => {
       const pictures = [...document.querySelectorAll('#messages [data-message="${sent.id}"] .message-image img')];
-      return pictures.length === 3 && pictures.every((img) => img.complete && img.naturalWidth > 0);
+      return pictures.length === 4 && pictures.every((img) => img.complete && img.naturalWidth > 0);
     })()`),
   );
   await until('the generic files under their message', () =>

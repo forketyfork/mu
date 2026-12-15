@@ -36,7 +36,7 @@ const SHOWN = {
   text: (message) => message.text,
   attachment: (message) => message.attachment.title,
   images: (message) => `Image 1 of 1: PNG, ${message.images[0].width}×${message.images[0].height}`,
-  files: (message) => filePlaceholder(message.files[0]),
+  files: (message) => filePlaceholder(message.files[0], message.id, 1),
   choices: (message) => message.choices.join(' | '),
   fullContext: (message) => `@${message.fullContext.agentId} wrote for the user:\n${message.fullContext.text}`,
 };

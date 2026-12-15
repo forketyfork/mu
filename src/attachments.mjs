@@ -76,7 +76,7 @@ export const plainMessageText = (
   [
     message.text,
     ...(message.images ?? []).map((picture, index, all) => image(picture, index + 1, all.length)),
-    ...(message.files ?? []).map(filePlaceholder),
+    ...(message.files ?? []).map((file, index) => filePlaceholder(file, message.id, index + 1)),
     ...(message.attachment ? [attachmentPlaceholder(message.attachment)] : []),
     ...(message.choices ? [choicesPlaceholder(message.choices)] : []),
   ].join('\n');

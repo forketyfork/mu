@@ -16,8 +16,7 @@ export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 // Match the server's display-name checks before a hostile name reaches the composer UI.
-// eslint-disable-next-line no-control-regex -- controls and direction marks can hide or reorder a displayed filename
-const NAME_CONTROLS = /[\0-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
+const HIDDEN_NAME_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\u{E0100}-\u{E01EF}]/u;
 // The box a thumbnail fits in; the viewer shows the picture as large as the window allows.
 const THUMBNAIL_WIDTH = 320;
 const THUMBNAIL_HEIGHT = 240;
@@ -74,13 +73,15 @@ function validUploadName(name) {
     name !== '..' &&
     !name.includes('/') &&
     !name.includes('\\') &&
-    !NAME_CONTROLS.test(name)
+    !HIDDEN_NAME_CHARACTER.test(name)
   );
 }
 
 /** @param {string} name */
 function visibleFileName(name) {
-  return name.replace(NAME_CONTROLS, (character) => `U+${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return Array.from(name, (character) =>
+    HIDDEN_NAME_CHARACTER.test(character) ? `U+${character.codePointAt(0).toString(16).toUpperCase()}` : character,
+  ).join('');
 }
 
 /**
@@ -417,18 +418,21 @@ export function createComposerFiles({
       const list = pending.get(id) ?? [];
       const refused = [];
       for (const file of files) {
-        const name = file.name || 'The file';
-        if (!validUploadName(file.name))
+        const name = file.name || `pasted-file-${list.length + 1}`;
+        const namedFile = file.name
+          ? file
+          : new window.File([file], name, { type: file.type, lastModified: file.lastModified });
+        if (!validUploadName(name))
           refused.push(
-            `${visibleFileName(name)} has a name Mu cannot use; names cannot contain paths or control characters, and must be 1–255 visible characters.`,
+            `${visibleFileName(name)} has a name Mu cannot use; names cannot contain paths or hidden characters, and must be 1–255 visible characters.`,
           );
-        else if (file.size > MAX_FILE_BYTES)
-          refused.push(`${name} has ${formatBytes(file.size)}; a file holds at most 20 MiB.`);
+        else if (namedFile.size > MAX_FILE_BYTES)
+          refused.push(`${name} has ${formatBytes(namedFile.size)}; a file holds at most 20 MiB.`);
         else if (list.length >= MAX_FILES) {
           refused.push(`A message holds at most ${MAX_FILES} files.`);
           break;
         } else {
-          const entry = { file, preview: false, url: null };
+          const entry = { file: namedFile, preview: false, url: null };
           list.push(entry);
           if (Object.hasOwn(IMAGE_TYPES, file.type) && file.size <= MAX_IMAGE_BYTES) {
             hasImageSignature(file)
