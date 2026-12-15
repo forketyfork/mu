@@ -28,7 +28,10 @@ Usage: node src/cli.mjs COMMAND [options]
                    sends the label back to the sender as the user's message, quoting the last line of TEXT)
   say --digest    TEXT  (or --file FILE)  (lead; holds a routine result for your direct chat with the user. Mu posts the
                    held results there as one message, grouped by room, at the end of each window, on the hour by
-                   default, or at once when the user writes there. Decisions, questions and failures never go this way)
+                   default. When the user writes there, only the full result text repeated verbatim in the lead's reply
+                   counts as included; paraphrases stay queued and may appear in the digest too. A window-end post
+                   already in progress may also deliver an included result. No reply, a failure, or a late reply leaves
+                   results queued for the window end. Decisions and failures never wait)
   digest list     (the results held for the digest)
   attachment      --message MESSAGE_ID  (prints the HTML page attached to a message)
   image           --message MESSAGE_ID [--index N] --out FILE  (saves picture N, default 1, of a message to a new FILE)

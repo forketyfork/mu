@@ -228,13 +228,14 @@ test('lead direct chat carries shortened messages from other sessions and does n
   assert.doesNotMatch(prompts[2], /Direct response 2/);
 });
 
-// A digest is a message from Mu, so the direct-chat session learns its results from the digest itself; the user's
-// message that posts a digest early starts the session's turn before the digest is posted.
+// Digest messages are from Mu, not a session. The direct-chat prompt therefore carries the held items itself, and a
+// NO_REPLY leaves them for the window-end digest.
 test('lead direct chat carries the results held for the digest once, whether or not they are posted yet', async (t) => {
   const store = new Store();
   store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
   store.createConversation({ id: 'soc2', kind: 'room', name: 'SOC2 export', members: ['lead'] });
   let room = 'soc2';
+  let now = Date.parse('2026-12-11T13:20:00Z');
   const digest = createDigest({
     store,
     chat: {
@@ -244,6 +245,7 @@ test('lead direct chat carries the results held for the digest once, whether or 
       send: async (from, text, conversationId, meta) =>
         store.addMessage(meta.transportId, from, text, conversationId, meta),
     },
+    clock: { now: () => now, setTimeout: () => null, clearTimeout: () => {} },
     turnConversation: () => room,
     log: () => {},
   });
@@ -255,7 +257,7 @@ test('lead direct chat carries the results held for the digest once, whether or 
     prompts.push(prompt);
     return leadOutput(command.format, 'NO_REPLY');
   };
-  const section = /Routine results that your other sessions held for the digest[^\n]*\n((?:- .*\n)*)/;
+  const section = /Routine results from your other sessions for this chat[^\n]*\n((?:- .*\n)*)/;
 
   digest.add({ text: 'PR 54 is ready for your merge.' }, 'lead');
   digest.add({ text: `Long result ${'x'.repeat(1500)}` }, 'lead');
@@ -264,6 +266,7 @@ test('lead direct chat carries the results held for the digest once, whether or 
   assert.match(first, /^- SOC2 export \(soc2\), (not posted yet|posted in #\d+): PR 54 is ready for your merge\.$/m);
   assert.match(first, new RegExp(`Long result ${'x'.repeat(900)}`));
   assert.doesNotMatch(first, /x{1000}/);
+  assert.equal(digest.list().length, 2, 'NO_REPLY leaves unposted results held');
 
   await digest.settled();
   await turn(runner, store, 'next-direct-message', 'Anything else?');
@@ -271,10 +274,12 @@ test('lead direct chat carries the results held for the digest once, whether or 
 
   room = 'dm-lead';
   digest.add({ text: 'The nightly build is green.' }, 'lead');
+  now = Date.parse(digest.list().at(-1).dueAt);
   await digest.deliverDue();
   store.addMessage('another-message', 'user', 'And now?', 'dm-lead');
   await digest.settled();
-  const posted = store.messages(1, 'dm-lead').at(-1);
+  const posted = store.messages(300, 'dm-lead').find((message) => message.text.startsWith('Digest:'));
+  assert.ok(posted);
   assert.match(posted.text, /^Digest: /);
   runner.kick();
   await until(() => prompts.length === 3 && !runner.active.size && store.agent('lead').status === 'idle');
@@ -282,6 +287,180 @@ test('lead direct chat carries the results held for the digest once, whether or 
     prompts[2].match(section)?.[1],
     `- This chat (dm-lead), posted in #${posted.id}: The nightly build is green.\n`,
   );
+});
+
+test('a direct reply folds only verbatim results and leaves paraphrases for the window-end digest', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  store.createConversation({ id: 'soc2', kind: 'room', name: 'SOC2 export', members: ['lead'] });
+  let room = 'soc2';
+  let now = Date.parse('2026-12-11T13:20:00Z');
+  const clock = { now: () => now, setTimeout: () => null, clearTimeout: () => {} };
+  const digest = createDigest({
+    store,
+    chat: {
+      state: { connected: true },
+      on() {},
+      off() {},
+      send: async (from, text, conversationId, meta) =>
+        store.addMessage(meta.transportId, from, text, conversationId, meta),
+    },
+    clock,
+    turnConversation: () => room,
+    log: () => {},
+  });
+  const { runner } = await runnerFor(t, store, {
+    heldForDigest: digest.heldAfter,
+    foldDigestItems: (conversationId, ids, messageId) => digest.foldItems(conversationId, ids, messageId),
+  });
+  await digest.start();
+  t.after(() => digest.stop());
+  const prompts = [];
+  runner.execute = async (command, _agent, _message, prompt) => {
+    prompts.push(prompt);
+    digest.add({ text: 'Arrived while the reply was running.' }, 'lead');
+    return leadOutput(
+      command.format,
+      'PR 54 is ready for your merge. The date fix passed. The SOC2 export is awaiting approval.',
+    );
+  };
+
+  digest.add({ text: 'PR 54 is ready for your merge.' }, 'lead');
+  digest.add({ text: 'The SOC2 export is waiting on approval.' }, 'lead');
+  room = 'dm-lead';
+  await turn(runner, store, 'fold-digest', 'Anything for me?');
+
+  assert.match(prompts[0], /full original text, repeated verbatim/);
+  assert.match(prompts[0], /PR 54 is ready for your merge/);
+  const reply = store.messages(1, 'dm-lead').at(-1);
+  assert.equal(reply.from, 'lead');
+  assert.match(reply.text, /PR 54 is ready/);
+  assert.match(reply.text, /The SOC2 export is awaiting approval/);
+  const delivered = digest.heldAfter('dm-lead', 0, 20).items;
+  assert.equal(delivered.find((item) => item.text === 'PR 54 is ready for your merge.').foldedIn, reply.id);
+  assert.equal(delivered.find((item) => item.text === 'The SOC2 export is waiting on approval.').foldedIn, null);
+  assert.deepEqual(
+    digest.list().map((item) => item.text),
+    ['The SOC2 export is waiting on approval.', 'Arrived while the reply was running.'],
+  );
+
+  now = Date.parse(digest.list()[0].dueAt);
+  await digest.deliverDue();
+  assert.deepEqual(digest.list(), []);
+  const fallback = store.messages(20, 'dm-lead').find((message) => message.text.startsWith('Digest:'));
+  assert.ok(fallback);
+  assert.match(fallback.text, /The SOC2 export is waiting on approval\./);
+  assert.match(fallback.text, /Arrived while the reply was running\./);
+});
+
+test('a window-end batch already posting may also deliver a result included in a lead reply', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  let now = Date.parse('2026-12-11T13:20:00Z');
+  const clock = { now: () => now, setTimeout: () => null, clearTimeout: () => {} };
+  let markBatchStarted = () => {};
+  const batchStarted = new Promise((resolve) => {
+    markBatchStarted = () => resolve(undefined);
+  });
+  let releaseBatch = () => {};
+  let sentCount = 0;
+  const chat = {
+    state: { connected: true },
+    on() {},
+    off() {},
+    send(from, text, conversationId, meta) {
+      if (meta.transportId?.startsWith('digest:')) {
+        markBatchStarted();
+        return new Promise((resolve) => {
+          let released = false;
+          releaseBatch = () => {
+            if (released) return;
+            released = true;
+            resolve(store.addMessage(meta.transportId, from, text, conversationId, meta));
+          };
+        });
+      }
+      return store.addMessage(`overlap-${++sentCount}`, from, text, conversationId, meta);
+    },
+  };
+  const digest = createDigest({ store, chat, clock, log: () => {} });
+  const { runner } = await runnerFor(t, store, {
+    chat,
+    heldForDigest: digest.heldAfter,
+    foldDigestItems: (conversationId, ids, messageId) => digest.foldItems(conversationId, ids, messageId),
+  });
+  await digest.start();
+  t.after(async () => {
+    releaseBatch();
+    await digest.stop();
+  });
+
+  const result = 'PR 54 is ready for your merge.';
+  runner.execute = async (command) => leadOutput(command.format, result);
+  digest.add({ text: result }, 'lead');
+  now = Date.parse(digest.list()[0].dueAt);
+  const posting = digest.deliverDue();
+  await batchStarted;
+  await turn(runner, store, 'reply-during-digest-post', 'Anything for me?');
+
+  const reply = store
+    .messages(20, 'dm-lead')
+    .find((message) => message.from === 'lead' && message.text.includes(result));
+  assert.ok(reply);
+  assert.equal(digest.list().length, 1, 'the in-flight batch cannot be withdrawn or folded');
+
+  releaseBatch();
+  await posting;
+  const deliveries = store.messages(20, 'dm-lead').filter((message) => message.text.includes(result));
+  assert.equal(deliveries.length, 2);
+  assert.equal(deliveries.filter((message) => message.from === 'lead').length, 1);
+  assert.equal(deliveries.filter((message) => message.from === 'system').length, 1);
+  assert.deepEqual(digest.list(), []);
+});
+
+test('a failed direct turn leaves its results for the window-end digest', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  let now = Date.parse('2026-12-11T13:20:00Z');
+  const clock = { now: () => now, setTimeout: () => null, clearTimeout: () => {} };
+  const sent = [];
+  const digest = createDigest({
+    store,
+    chat: {
+      state: { connected: true },
+      on() {},
+      off() {},
+      send: async (from, text, conversationId, meta) => {
+        sent.push(text);
+        return store.addMessage(meta.transportId, from, text, conversationId, meta);
+      },
+    },
+    clock,
+    log: () => {},
+  });
+  const { runner } = await runnerFor(t, store, {
+    heldForDigest: digest.heldAfter,
+    foldDigestItems: (conversationId, ids, messageId) => digest.foldItems(conversationId, ids, messageId),
+  });
+  await digest.start();
+  t.after(() => digest.stop());
+  runner.execute = async () => {
+    throw new Error('test failure');
+  };
+
+  digest.add({ text: 'The smoke test passed.' }, 'lead');
+  store.addMessage('failed-digest-turn', 'user', 'Anything for me?', 'dm-lead');
+  runner.kick();
+  await until(() => !runner.active.size && store.agent('lead').status === 'error');
+  assert.deepEqual(
+    digest.list().map((item) => item.text),
+    ['The smoke test passed.'],
+  );
+
+  now = Date.parse('2026-12-11T14:00:00Z');
+  await digest.deliverDue();
+  assert.match(sent.at(-1), /The smoke test passed\./);
+  assert.deepEqual(digest.list(), []);
 });
 
 test('lead direct chat counts its own reply when limiting messages from other sessions', async (t) => {
