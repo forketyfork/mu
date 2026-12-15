@@ -396,6 +396,35 @@
   unicode-bidi: isolate;
 }
 
+/* Only the text gets syntax colors. The row and gutter keep their diff colors. */
+.pr-line :is(.hljs-comment, .hljs-quote, .hljs-meta) {
+  color: var(--muted);
+}
+
+.pr-line :is(.hljs-keyword, .hljs-literal, .hljs-name, .hljs-section, .hljs-selector-tag, .hljs-doctag) {
+  color: var(--workspace-icon-ink);
+}
+
+.pr-line :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-tag, .hljs-template-variable) {
+  color: var(--green);
+}
+
+.pr-line :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: var(--amber);
+}
+/* stylelint-disable-next-line selector-class-pattern -- highlight.js uses an underscore for built-ins. */
+.pr-line :is(.hljs-title, .hljs-type, .hljs-built_in) {
+  color: var(--accent);
+}
+
+.pr-line :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-params, .hljs-selector-class, .hljs-selector-id) {
+  color: var(--metric-list-task-ref-ink);
+}
+
+.pr-line .hljs-deletion {
+  color: var(--red);
+}
+
 #pulls .pr-number {
   color: var(--muted);
   text-align: right;
@@ -456,6 +485,81 @@
   flex: 1;
   overflow-anchor: none;
   scroll-padding-top: var(--space-12px);
+}
+
+.pr-page:has(.pr-guide:not([hidden]) .pr-wait) .pr-guide-status {
+  display: none;
+}
+
+.pr-wait {
+  margin-inline: auto;
+  max-width: 1280px;
+  padding: var(--space-24px);
+}
+
+#pulls .pr-wait h2 {
+  font-size: var(--font-size-24px);
+  margin-bottom: var(--space-20px);
+}
+
+.pr-ready,
+.pr-phase {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-10px);
+  padding-block: var(--space-6px);
+}
+
+.pr-ready {
+  color: var(--muted);
+}
+
+.pr-ready::before {
+  content: '✓';
+  width: var(--space-16px);
+  text-align: center;
+  color: var(--accent);
+}
+
+.pr-phase::before {
+  content: '';
+  flex: none;
+  width: var(--space-8px);
+  height: var(--space-8px);
+  background: var(--accent);
+  border-radius: 50%;
+  margin-inline: var(--space-4px);
+}
+
+.pr-latest:not(:empty) {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-8px) var(--space-12px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  border-radius: var(--border-radius-6px);
+  font: var(--font-size-13px) var(--font-mono);
+  margin: var(--space-6px) 0 var(--space-6px) var(--space-24px);
+}
+
+#pulls .pr-wait p {
+  color: var(--muted);
+  margin-top: var(--space-18px);
+  font-size: var(--font-size-14px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pr-phase::before {
+    animation: pr-breathe 2.4s ease-in-out infinite;
+  }
+
+  @keyframes pr-breathe {
+    50% {
+      opacity: 0.4;
+    }
+  }
 }
 
 .pr-intro,

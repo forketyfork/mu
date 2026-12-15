@@ -18,7 +18,7 @@ test('both layouts decorate PR links in chat and tasks without making controls f
   }
 });
 
-async function openGuide(t, steps, changes = []) {
+async function openGuide(t, steps, changes = [], run = { status: 'complete', read: [1, 2, 3] }) {
   const { summary, files, outline } = await fetchPull('example/app/21', async (_path, raw) =>
     raw ? diff : JSON.stringify(metadata),
   );
@@ -35,7 +35,7 @@ async function openGuide(t, steps, changes = []) {
           snapshot: 1,
           revisions: [{ id: 1, head: metadata.head.sha }],
           adapters: ['codex'],
-          runs: [{ id: 'pr-aaa', status: 'complete' }],
+          runs: [{ id: 'pr-aaa', status: run.status }],
         });
       if (path.endsWith('/ask')) {
         sent.push(JSON.parse(options.body));
@@ -43,9 +43,9 @@ async function openGuide(t, steps, changes = []) {
       }
       if (path.startsWith('/api/pulls/runs/'))
         return Response.json({
-          status: 'complete',
+          ...run,
           steps: path.endsWith('after=0') ? steps : changes.splice(0),
-          read: [1, 2, 3],
+
           messages: [],
         });
       return null;
@@ -145,4 +145,15 @@ test('overlapping scenarios produce one reading order with bounded topics and no
   assert.ok(topics.every((t) => t.items.length <= 5));
   assert.deepEqual([...topics.flatMap((t) => t.items), ...extra], claims);
   assert.deepEqual(extraRoutes, routes.slice(3));
+});
+
+test('before the first step the guide shows the fetched snapshot and real file reads, including a terminal error', async (t) => {
+  const { $ } = await openGuide(t, [], [], { status: 'working', read: [3, 1] });
+  assert.match($('.pr-wait').textContent, /Diff ready/);
+  assert.match($('.pr-wait').textContent, /2 of 3 files read/);
+  assert.match($('.pr-wait').textContent, /editor.js/);
+  assert.doesNotMatch($('.pr-wait').textContent, /storage.js/);
+  const failed = await openGuide(t, [], [], { status: 'error', read: [], error: 'Could not start the worker' });
+  assert.equal(failed.$('.pr-wait'), null);
+  assert.match(failed.$('.pr-guide-status').textContent, /Could not start the worker/);
 });

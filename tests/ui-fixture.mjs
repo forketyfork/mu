@@ -240,7 +240,9 @@ export async function fixture(
     createComposerFiles,
     createMessageContexts,
     createEvalsView,
-    createPullsView,
+    // JSDOM cannot observe visible hunks. Real highlighting runs in the browser suite.
+    createPullsView: (options) =>
+      createPullsView({ ...options, observeSyntax: () => ({ watch() {}, disconnect() {} }) }),
     createWorkspace,
     markdownElement(className, source, options) {
       const element = window.document.createElement('div');
