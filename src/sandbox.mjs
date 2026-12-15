@@ -69,9 +69,20 @@ export function privateUserPaths(home = homedir(), uid = process.getuid()) {
   ].map(realTarget);
 }
 
+// The firmlinks of macOS (/Users, /private, /opt and the others in /usr/share/firmlinks) make each path under them
+// reachable under the mount point of the Data volume too. Seatbelt matches a read against the file's own path, so a
+// deny of the usual spelling holds for both, but it matches the lookup of a name as the name is spelled, so under that
+// deny alone the other spelling still tells which names exist. Spelling the deny both ways closes it; a path that has
+// no such spelling only gets a rule that matches nothing.
+const dataVolumeSpelling = (path) => `/System/Volumes/Data${path}`;
+
 // A macOS Seatbelt profile, closed by default like the one Codex uses for workspace-write.
 // Reads are unrestricted except unreadableRoots, which readableRoots reopen in part; of the traversableEntries only
-// their own metadata is readable again, not what they hold. Writes are limited to writableRoots, minus readOnlyRoots, plus reopenedRoots, minus
+// their own metadata is readable again, not what they hold. Where reading is closed, so is testing whether a name
+// exists: Seatbelt checks that lookup as file-test-existence, which file-read* does not cover, so under a read deny
+// alone a missing name answers ENOENT and an existing one EPERM, and access() succeeds on it. Each unreadable root is
+// denied under its spelling on the Data volume too; see dataVolumeSpelling.
+// Writes are limited to writableRoots, minus readOnlyRoots, plus reopenedRoots, minus
 // protectedPaths and the protected entries. The fixedEntries cannot be created, removed or renamed,
 // though the directories among them stay writable inside. The last matching rule wins, so the order of the
 // file-write rules matters. Network access is limited to the given loopback ports and Unix sockets:
@@ -95,9 +106,12 @@ export function seatbeltProfile({
 (allow process-info* (target same-sandbox))
 (allow sysctl-read)
 (allow file-read*)
-${unreadableRoots.map((path) => `(deny file-read* (subpath ${quote(path)}))`).join('\n')}
-${readableRoots.map((path) => `(allow file-read* (subpath ${quote(path)}))`).join('\n')}
-${traversableEntries.map((path) => `(allow file-read-metadata (literal ${quote(path)}))`).join('\n')}
+${unreadableRoots
+  .flatMap((path) => [path, dataVolumeSpelling(path)])
+  .map((path) => `(deny file-read* file-test-existence (subpath ${quote(path)}))`)
+  .join('\n')}
+${readableRoots.map((path) => `(allow file-read* file-test-existence (subpath ${quote(path)}))`).join('\n')}
+${traversableEntries.map((path) => `(allow file-read-metadata file-test-existence (literal ${quote(path)}))`).join('\n')}
 (allow file-ioctl)
 (allow pseudo-tty)
 (allow ipc-posix-sem ipc-posix-shm)
@@ -515,8 +529,8 @@ function enclosingDirectories(paths, roots) {
 // agent runs the checkout's CLI and the home's instructions, and the data directory holds the database and
 // the other agents' pi homes. pi reaches Mu only through its own socket. It cannot read the data directory,
 // apart from its own pi home, socket and credential, the home's memory, apart from the lead's own memory
-// for the lead, nor the storage in privateUserPaths. Of the directories on the way to its pi home and the lead's
-// memory, it reads only their own metadata, not what they hold.
+// for the lead, nor the storage in privateUserPaths, nor tell which names exist there. Of the directories on the way
+// to its pi home and the lead's memory, it reads only their own metadata, not what they hold.
 // Mu resolves each path again at the next launch, so the agent may not replace any directory entry
 // that the resolution of a granted or protected path passes through: that would redirect the grant.
 export function sandboxPi({

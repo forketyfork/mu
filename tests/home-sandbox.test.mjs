@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { codexPermissions, commandFor, readTurn } from '../src/adapters.mjs';
@@ -41,7 +41,18 @@ async function lab(t) {
   await writeFile(credentialFile, 'own');
   const privatePath = join(work, 'private');
   await mkdir(privatePath);
+  await writeFile(join(privatePath, 'state.json'), '{}');
   return { work, home, dataDir, socket, credentialFile, privatePath };
+}
+
+// macOS firmlinks give every path under /private, /Users and the like a second spelling on the Data volume. A probe of
+// that spelling shows something only where it reaches the same file, so a test asserts that before it relies on one.
+const DATA_VOLUME = '/System/Volumes/Data';
+async function assertDataVolumeReaches(...paths) {
+  for (const path of paths) {
+    const [usual, aliased] = await Promise.all([stat(path), stat(DATA_VOLUME + path)]);
+    assert.deepEqual([aliased.dev, aliased.ino], [usual.dev, usual.ino], `${DATA_VOLUME}${path} is ${path}`);
+  }
 }
 
 test('the home rules: instructions read-only for every role, memory closed to workers, lead memory open to the lead', async (t) => {
@@ -123,13 +134,14 @@ test('the pi profile keeps the home read-only, memory unreadable, and reopens le
   const memory = join(home, 'memory'),
     leadMemory = join(home, 'memory/lead');
   assert.ok(worker.includes(`(deny file-write* (subpath "${home}"))`));
-  assert.ok(worker.includes(`(deny file-read* (subpath "${memory}"))`));
+  for (const path of [memory, privatePath, DATA_VOLUME + memory, DATA_VOLUME + privatePath])
+    assert.ok(worker.includes(`(deny file-read* file-test-existence (subpath "${path}"))`), path);
   assert.ok(!worker.includes(leadMemory));
   assert.ok(worker.includes(`  (literal "${join(work, 'nest')}")`), 'the entries on the way to the home are fixed');
   const lead = profile('lead');
   const order = [
-    `(deny file-read* (subpath "${memory}"))`,
-    `(allow file-read* (subpath "${leadMemory}"))`,
+    `(deny file-read* file-test-existence (subpath "${memory}"))`,
+    `(allow file-read* file-test-existence (subpath "${leadMemory}"))`,
     `(deny file-write* (subpath "${home}"))`,
     `(allow file-write* (subpath "${leadMemory}"))`,
   ].map((rule) => lead.indexOf(rule));
@@ -337,6 +349,7 @@ async function piProbe(paths, role, script = undefined) {
     `
     const fs = require('node:fs');
     const [work, home] = process.argv.slice(1);
+    const dataVolume = (path) => '${DATA_VOLUME}' + path;
     const attempt = (name, action) => { try { action(); return [name, 'allowed']; } catch (error) { return [name, error.code]; } };
     console.log(JSON.stringify(Object.fromEntries([
       attempt('read skill', () => fs.readFileSync(home + '/skills/worker/SKILL.md')),
@@ -350,6 +363,17 @@ async function piProbe(paths, role, script = undefined) {
       attempt('list memory', () => fs.readdirSync(home + '/memory')),
       attempt('stat other memory', () => fs.statSync(home + '/memory/other')),
       attempt('read other memory', () => fs.readFileSync(home + '/memory/other/note.md')),
+      // Whether a name it cannot read exists stays hidden too: both names answer alike.
+      attempt('test other memory', () => fs.accessSync(home + '/memory/other')),
+      attempt('test missing memory', () => fs.accessSync(home + '/memory/missing')),
+      attempt('stat missing memory', () => fs.lstatSync(home + '/memory/missing')),
+      attempt('test private state', () => fs.accessSync(work + '/private/state.json')),
+      attempt('test missing private state', () => fs.accessSync(work + '/private/missing')),
+      attempt('test other memory on the Data volume', () => fs.accessSync(dataVolume(home + '/memory/other'))),
+      attempt('test missing memory on the Data volume', () => fs.accessSync(dataVolume(home + '/memory/missing'))),
+      attempt('stat missing memory on the Data volume', () => fs.lstatSync(dataVolume(home + '/memory/missing'))),
+      attempt('test private state on the Data volume', () => fs.accessSync(dataVolume(work + '/private/state.json'))),
+      attempt('test missing private state on the Data volume', () => fs.accessSync(dataVolume(work + '/private/missing'))),
       attempt('write lead memory', () => fs.writeFileSync(home + '/memory/lead/new.md', 'fact')),
       attempt('move lead memory', () => fs.renameSync(home + '/memory/lead', home + '/memory/moved')),
       attempt('move home aside', () => fs.renameSync(work + '/nest', work + '/moved')),
@@ -373,6 +397,7 @@ test(
   async (t) => {
     const paths = await lab(t);
     const skill = await readFile(join(paths.home, 'skills/worker/SKILL.md'), 'utf8');
+    await assertDataVolumeReaches(join(paths.home, 'memory/other'), join(paths.privatePath, 'state.json'));
     assert.deepEqual(await piProbe(paths, 'worker'), {
       'read skill': 'allowed',
       'read projects': 'allowed',
@@ -384,6 +409,16 @@ test(
       'list memory': 'EPERM',
       'stat other memory': 'EPERM',
       'read other memory': 'EPERM',
+      'test other memory': 'EPERM',
+      'test missing memory': 'EPERM',
+      'stat missing memory': 'EPERM',
+      'test private state': 'EPERM',
+      'test missing private state': 'EPERM',
+      'test other memory on the Data volume': 'EPERM',
+      'test missing memory on the Data volume': 'EPERM',
+      'stat missing memory on the Data volume': 'EPERM',
+      'test private state on the Data volume': 'EPERM',
+      'test missing private state on the Data volume': 'EPERM',
       'write lead memory': 'EPERM',
       'move lead memory': 'EPERM',
       'move home aside': 'EPERM',
@@ -398,6 +433,7 @@ test(
   { skip: seatbeltSkip },
   async (t) => {
     const paths = await lab(t);
+    await assertDataVolumeReaches(join(paths.home, 'memory/other'), join(paths.privatePath, 'state.json'));
     assert.deepEqual(await piProbe(paths, 'lead'), {
       'read skill': 'allowed',
       'read projects': 'allowed',
@@ -409,6 +445,16 @@ test(
       'list memory': 'EPERM',
       'stat other memory': 'EPERM',
       'read other memory': 'EPERM',
+      'test other memory': 'EPERM',
+      'test missing memory': 'EPERM',
+      'stat missing memory': 'EPERM',
+      'test private state': 'EPERM',
+      'test missing private state': 'EPERM',
+      'test other memory on the Data volume': 'EPERM',
+      'test missing memory on the Data volume': 'EPERM',
+      'stat missing memory on the Data volume': 'EPERM',
+      'test private state on the Data volume': 'EPERM',
+      'test missing private state on the Data volume': 'EPERM',
       'write lead memory': 'allowed',
       'move lead memory': 'EPERM',
       'move home aside': 'EPERM',
@@ -641,10 +687,11 @@ test("with the data directory in the home, the pi profile keeps it unreadable ap
     privatePaths: [privatePath],
   }).args[1];
   const order = [
-    `(deny file-read* (subpath "${dataDir}"))`,
-    `(allow file-read* (subpath "${join(dataDir, 'pi/agent')}"))`,
-    `(allow file-read* (subpath "${credentialFile}"))`,
-    `(allow file-read-metadata (literal "${dataDir}"))`,
+    `(deny file-read* file-test-existence (subpath "${dataDir}"))`,
+    `(deny file-read* file-test-existence (subpath "${DATA_VOLUME}${dataDir}"))`,
+    `(allow file-read* file-test-existence (subpath "${join(dataDir, 'pi/agent')}"))`,
+    `(allow file-read* file-test-existence (subpath "${credentialFile}"))`,
+    `(allow file-read-metadata file-test-existence (literal "${dataDir}"))`,
     `(deny file-write* (subpath "${home}"))`,
     `(deny file-write* (subpath "${dataDir}"))`,
     `(allow file-write* (subpath "${join(dataDir, 'pi/agent')}"))`,
@@ -658,9 +705,9 @@ test("with the data directory in the home, the pi profile keeps it unreadable ap
 // pi resolves the real path of files in its home, such as auth.json, which it locks, and a pi lead's tools resolve
 // the files they change in its memory: that reads the metadata of each directory on the way. Only the directories
 // on the way inside an unreadable root get it back, and only their own metadata.
-test('the pi profile reopens only the metadata of the directories on the way to the reopened ones', async (t) => {
+test('the pi profile reopens only the metadata of the directories on the way to the reopened ones, and existence tests only where it reopens', async (t) => {
   const { work, home, dataDir, socket, credentialFile, privatePath } = await labWithData(t);
-  const metadataRules = (role) =>
+  const rules = (role, operation) =>
     sandboxPi({
       agent: { id: 'agent', role, cwd: work },
       args: [],
@@ -674,17 +721,28 @@ test('the pi profile reopens only the metadata of the directories on the way to 
       privatePaths: [privatePath],
     })
       .args[1].split('\n')
-      .filter((rule) => rule.includes('file-read-metadata'))
+      .filter((rule) => rule.startsWith('(allow ') && rule.includes(operation))
       .sort();
-  const rule = (path) => `(allow file-read-metadata (literal "${path}"))`;
-  assert.deepEqual(metadataRules('worker'), [rule(dataDir), rule(join(dataDir, 'pi'))]);
-  assert.deepEqual(metadataRules('lead'), [rule(dataDir), rule(join(dataDir, 'pi')), rule(join(home, 'memory'))]);
+  const metadata = (path) => `(allow file-read-metadata file-test-existence (literal "${path}"))`;
+  const read = (path) => `(allow file-read* file-test-existence (subpath "${path}"))`;
+  const worker = [metadata(dataDir), metadata(join(dataDir, 'pi'))];
+  const lead = [...worker, metadata(join(home, 'memory'))].sort();
+  assert.deepEqual(rules('worker', 'file-read-metadata'), worker);
+  assert.deepEqual(rules('lead', 'file-read-metadata'), lead);
+  // Testing whether a name exists comes back only where its metadata or the whole entry is readable again.
+  const reopened = [join(dataDir, 'pi/agent'), socket, credentialFile].map(read);
+  assert.deepEqual(rules('worker', 'file-test-existence'), [...worker, ...reopened].sort());
+  assert.deepEqual(
+    rules('lead', 'file-test-existence'),
+    [...lead, ...reopened, read(join(home, 'memory/lead'))].sort(),
+  );
 });
 
 const dataProbe = `
     const fs = require('node:fs');
     const [work, home] = process.argv.slice(1);
     const data = home + '/data';
+    const dataVolume = (path) => '${DATA_VOLUME}' + path;
     const attempt = (name, action) => { try { action(); return [name, 'allowed']; } catch (error) { return [name, error.code]; } };
     console.log(JSON.stringify(Object.fromEntries([
       attempt('read skill', () => fs.readFileSync(home + '/skills/worker/SKILL.md')),
@@ -695,6 +753,19 @@ const dataProbe = `
       attempt('stat database', () => fs.statSync(data + '/mu.sqlite')),
       attempt('list pi homes', () => fs.readdirSync(data + '/pi')),
       attempt('stat other pi home', () => fs.statSync(data + '/pi/other')),
+      // Whether a name it cannot read exists stays hidden too, whatever the call and however the path is spelled.
+      attempt('test database', () => fs.accessSync(data + '/mu.sqlite')),
+      attempt('test missing data name', () => fs.accessSync(data + '/missing')),
+      attempt('stat missing data name', () => fs.lstatSync(data + '/missing')),
+      attempt('create existing data name', () => fs.mkdirSync(data + '/credentials')),
+      attempt('stat missing data name from own pi home', () => fs.lstatSync(data + '/pi/agent/../../missing')),
+      attempt('test database on the Data volume', () => fs.accessSync(dataVolume(data + '/mu.sqlite'))),
+      attempt('test missing data name on the Data volume', () => fs.accessSync(dataVolume(data + '/missing'))),
+      attempt('stat database on the Data volume', () => fs.lstatSync(dataVolume(data + '/mu.sqlite'))),
+      attempt('stat missing data name on the Data volume', () => fs.lstatSync(dataVolume(data + '/missing'))),
+      attempt('test missing data name on the Data volume in capitals', () =>
+        fs.accessSync(dataVolume(data + '/missing').toUpperCase()),
+      ),
       attempt('read own credential', () => fs.readFileSync(data + '/credentials/agent')),
       attempt('write own pi home', () => fs.writeFileSync(data + '/pi/agent/auth.json', '{}')),
       // pi locks its auth.json by the real path, and resolving it reads the metadata of each directory on the way.
@@ -709,7 +780,9 @@ for (const role of ['worker', 'lead'])
     `under Seatbelt a pi ${role} reads no part of the data directory in the home but its own files`,
     { skip: seatbeltSkip },
     async (t) => {
-      assert.deepEqual(await piProbe(await labWithData(t), role, dataProbe), {
+      const paths = await labWithData(t);
+      await assertDataVolumeReaches(join(paths.dataDir, 'mu.sqlite'));
+      assert.deepEqual(await piProbe(paths, role, dataProbe), {
         'read skill': 'allowed',
         'read database': 'EPERM',
         'read user credential': 'EPERM',
@@ -718,6 +791,16 @@ for (const role of ['worker', 'lead'])
         'stat database': 'EPERM',
         'list pi homes': 'EPERM',
         'stat other pi home': 'EPERM',
+        'test database': 'EPERM',
+        'test missing data name': 'EPERM',
+        'stat missing data name': 'EPERM',
+        'create existing data name': 'EPERM',
+        'stat missing data name from own pi home': 'EPERM',
+        'test database on the Data volume': 'EPERM',
+        'test missing data name on the Data volume': 'EPERM',
+        'stat database on the Data volume': 'EPERM',
+        'stat missing data name on the Data volume': 'EPERM',
+        'test missing data name on the Data volume in capitals': 'EPERM',
         'read own credential': 'allowed',
         'write own pi home': 'allowed',
         'resolve own pi home': 'allowed',
