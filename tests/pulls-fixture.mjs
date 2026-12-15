@@ -21,14 +21,20 @@ diff --git a/storage.js b/storage.js
 @@ -8 +8 @@
 -load()
 +restore()
+diff --git a/draft.test.js b/draft.test.js
+new file mode 100644
+--- /dev/null
++++ b/draft.test.js
+@@ -0,0 +1 @@
++assert.equal(reloadAfterEdit('draft'), 'draft')
 `;
 export const metadata = {
   number: 21,
   title: 'Draft <script> @lead',
   head: { sha: 'a'.repeat(40), ref: 'save' },
   base: { sha: 'b'.repeat(40), ref: 'main' },
-  changed_files: 2,
-  additions: 3,
+  changed_files: 3,
+  additions: 4,
   deletions: 2,
 };
 
@@ -87,6 +93,6 @@ export async function pullFixture(t, { installed = /** @returns {boolean} */ () 
 export async function fakeAnalysis({ cli, turn }) {
   if (turn > 1) return;
   await cli('read');
-  for (const file of ['1', '2']) await cli('read', '--file', file);
+  for (const file of ['1', '2', '3']) await cli('read', '--file', file);
   for (const step of await sampleSteps()) await cli('step', '--json', JSON.stringify(step));
 }

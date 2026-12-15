@@ -20,33 +20,32 @@ export function createDiff({ pr, node, button, select }) {
   const entries = [];
   let anchor = null,
     origin = null;
-  const markers = [];
-  let citations = new Map();
-  function paint() {
-    for (const { keys, marker } of markers) {
-      const item = keys.map((key) => citations.get(key)).find(Boolean);
-      marker.textContent = item?.badge ?? '';
-      marker.title = item?.title ?? '';
-      marker.classList.toggle('pr-cited', Boolean(item));
-    }
+  let picked = [];
+  function unmark() {
+    for (const row of picked) row.classList.remove('pr-selection');
+    picked = [];
   }
-  function mark() {
-    for (const row of element.querySelectorAll('.pr-selection')) row.classList.remove('pr-selection');
+  function highlight(row) {
+    row.classList.add('pr-selection');
+    picked.push(row);
+  }
+  function mark(scope = null) {
+    unmark();
     if (!anchor) return;
     const { detail, blocks } = entries[anchor.file - 1];
     if (!anchor.hunk) {
-      detail.querySelector('summary').classList.add('pr-selection');
+      highlight(detail.querySelector('summary'));
       return;
     }
-    const hunk = blocks[anchor.hunk - 1];
+    const hunk = scope ?? blocks[anchor.hunk - 1];
     if (!hunk) return;
     if (!anchor.side) {
-      hunk.classList.add('pr-selection');
+      highlight(hunk);
       return;
     }
     for (const number of hunk.querySelectorAll('[data-' + anchor.side + ']')) {
       const value = Number(number.dataset[anchor.side]);
-      if (value >= anchor.start && value <= anchor.end) number.parentElement.classList.add('pr-selection');
+      if (value >= anchor.start && value <= anchor.end) highlight(number.parentElement);
     }
   }
   function jump(target) {
@@ -55,7 +54,6 @@ export function createDiff({ pr, node, button, select }) {
     const { detail, draw } = entries[target.file - 1];
     detail.open = true;
     draw();
-    paint();
     mark();
     element.querySelector('.pr-selection')?.scrollIntoView({ block: 'center', inline: 'nearest' });
   }
@@ -75,7 +73,7 @@ export function createDiff({ pr, node, button, select }) {
         point.end = Math.max(origin.start, value);
       } else origin = point;
       anchor = point;
-      mark();
+      mark(number.closest('.pr-hunk'));
       select(point);
     });
     number.dataset[side] = value;
@@ -88,12 +86,11 @@ export function createDiff({ pr, node, button, select }) {
     const detail = node('details', 'pr-file');
     const header = node('summary', 'pr-file-head');
     const notes = fileNotes(file);
-    const pin = node('span', 'pr-pin');
+
     const stats = pr.outline[i];
     header.append(
       node('strong', '', file.path),
       node('small', '', notes.join(' · ')),
-      pin,
       node('span', 'pr-plus', '+' + stats.plus),
       node('span', 'pr-minus', '−' + stats.minus),
     );
@@ -114,30 +111,8 @@ export function createDiff({ pr, node, button, select }) {
             select(point);
           },
         );
-        const marker = node('span', 'pr-marker');
-        markers.push({ keys: [point.file + '-' + point.hunk], marker });
-        title.prepend(marker);
         block.append(title);
-        for (const line of hunk.lines) {
-          const row = node('div', 'pr-line pr-' + line.kind);
-          const sign = { add: '+', delete: '−', context: ' ' }[line.kind];
-          const dot = node('span', 'pr-marker');
-          markers.push({
-            keys: ['old', 'new']
-              .filter((side) => line[side] !== null)
-              .map((side) => point.file + '-' + point.hunk + '-' + side + '-' + line[side]),
-            marker: dot,
-          });
-          row.append(
-            dot,
-            lineNumber(line, point, 'old'),
-            lineNumber(line, point, 'new'),
-            node('span', 'pr-sign', sign),
-            node('code', '', line.text),
-          );
-          if (line.noNewline) row.append(node('small', '', 'No newline at end of file'));
-          block.append(row);
-        }
+        for (const line of hunk.lines) block.append(codeLine(line, point));
         blocks.push(block);
         detail.append(block);
       });
@@ -145,40 +120,45 @@ export function createDiff({ pr, node, button, select }) {
     detail.open = !compact;
     if (detail.open) draw();
     detail.addEventListener('toggle', () => {
-      if (detail.open && !blocks.length) {
-        draw();
-        paint();
-      }
+      if (detail.open) draw();
     });
     element.append(detail);
-    entries.push({ detail, blocks, draw, pin });
+    entries.push({ detail, draw, blocks });
   });
-  if (!entries.length) element.append(node('p', 'pr-empty', 'This pull request has no changed files.'));
-  function update(steps, read, route) {
-    const pins = steps.filter((s) => s.anchors);
-    citations = new Map();
-    for (const item of pins) {
-      const index = route?.stops.findIndex((stop) => stop.claim === item.id) ?? -1;
-      const badge = index >= 0 ? String(index + 1) : item.kind === 'concern' ? '!' : '◆';
-      for (const a of item.anchors) {
-        if (!a.hunk) continue;
-        const key = a.file + '-' + a.hunk + (a.side ? '-' + a.side + '-' + a.start : '');
-        if (index >= 0 || !citations.has(key)) citations.set(key, { badge, title: item.title });
+
+  function codeLine(line, point) {
+    const row = node('div', 'pr-line pr-' + line.kind);
+    const sign = { add: '+', delete: '−', context: ' ' }[line.kind];
+    row.append(
+      lineNumber(line, point, 'old'),
+      lineNumber(line, point, 'new'),
+      node('span', 'pr-sign', sign),
+      node('code', '', line.text),
+    );
+    if (line.noNewline) row.append(node('small', '', 'No newline at end of file'));
+    return row;
+  }
+  // Limit a preview even when the citation covers a generated file or an entire hunk.
+  function excerpt(target, limit = 12) {
+    const block = node('div', 'pr-hunk');
+    const { file, hunk, side, start, end } = target;
+    const lines = pr.files[file - 1].hunks[hunk - 1].lines;
+    let count = 0;
+    for (const line of lines) {
+      if (side && (line[side] === null || line[side] < start || line[side] > end)) continue;
+      if (++count > limit) {
+        block.append(node('small', 'pr-more', 'More lines in full file diff'));
+        break;
       }
+      block.append(codeLine(line, { file, hunk }));
     }
-    paint();
-    entries.forEach(({ detail, pin }, i) => {
-      const linked = pins.filter((s) => s.anchors.some((a) => a.file === i + 1));
-      pin.textContent = linked.length ? '◆ ' + linked.length : read.includes(i + 1) ? 'Read' : '';
-      pin.title = linked.map((s) => s.title).join('\n');
-      detail.classList.toggle('pr-read', read.includes(i + 1));
-      detail.classList.toggle('pr-linked', linked.length > 0);
-    });
+    return block;
   }
+  if (!entries.length) element.append(node('p', 'pr-empty', 'This pull request has no changed files.'));
   function clear() {
-    anchor = null;
     origin = null;
-    mark();
+    anchor = null;
+    unmark();
   }
-  return { element, jump, update, clear };
+  return { element, jump, clear, excerpt };
 }

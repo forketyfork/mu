@@ -57,7 +57,7 @@ test('imports deduplicate, keep previous revisions and refuse incomplete or chan
   );
 });
 
-test('the shipped guide runs through the CLI, updates the story and keeps Q&A in its own session', async (t) => {
+test('the shipped guide runs through the CLI, updates the guide and keeps Q&A in its own session', async (t) => {
   const { app, user, open, turns } = await pullFixture(t, { run: fakeAnalysis });
   const { snapshot } = await open();
   for (const adapter of ['manual', 'claude', 'pi'])
@@ -75,7 +75,7 @@ test('the shipped guide runs through the CLI, updates the story and keeps Q&A in
   const result = (await user(path)).body;
   assert.equal(result.status, 'complete', result.error);
   assert.deepEqual(result.steps, await sampleSteps());
-  assert.deepEqual(result.read, [1, 2]);
+  assert.deepEqual(result.read, [1, 2, 3]);
   assert.deepEqual((await user(path + '?after=4')).body.steps, [result.steps.at(-1)]);
   assert.equal(result.messages[0].text, 'Ready ＠lead ＠all');
   assert.deepEqual(app.store.messages(1, 'dm-' + id)[0].mentions, []);
@@ -183,4 +183,14 @@ test('fact citations, route dependencies and corrections are validated against t
   log.push({ ...remove, id: 'remove-route', target: 'reload' });
   checkStep(remove, log, outline);
   assert.ok(!activeSteps([...log, remove]).some((step) => step.id === claim.id));
+});
+
+test('related tests have the same bounds as cited code and cannot replace a factual citation', async () => {
+  const { outline } = await fetchPull('example/app/21', async (_path, raw) => (raw ? diff : JSON.stringify(metadata)));
+  const claim = (await sampleSteps())[1];
+  const line = { file: 1, hunk: 1, side: 'new', start: 3, end: 3 };
+  checkStep({ ...claim, tests: [line] }, [], outline);
+  assert.throws(() => checkStep({ ...claim, tests: [{ ...line, end: 4 }] }, [], outline), /within new lines/);
+  assert.throws(() => checkStep({ ...claim, tests: [line], anchors: [{ file: 1 }] }, [], outline), /fact needs/);
+  assert.throws(() => checkStep({ ...claim, tests: Array(50).fill(line) }, [], outline), /50/);
 });

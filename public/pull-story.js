@@ -1,228 +1,243 @@
 import { activeSteps } from './pull-timeline.js';
-import { anchorLabel } from './pull-diff.js';
+import { anchorLabel, overlaps } from './pull-diff.js';
 
-export function createStory({ animateStart, story, pr, node, button, flow, ask, jump, update }) {
-  const win = story.ownerDocument.defaultView;
+// A saved run may contain overlapping routes. Give each explanation one home, even
+// when several scenarios share it. Keep overflow accessible outside the outline.
+export function readingOrder(steps) {
+  const claims = steps.filter((s) => s.kind === 'claim');
+  const left = new Map(claims.map((s) => [s.id, s]));
+  const topics = [];
+  const extraRoutes = [];
+  function topic(title, ids, route = null) {
+    if (topics.length === 3) return false;
+    const items = [];
+    for (const id of ids) {
+      if (!left.has(id)) continue;
+      items.push(left.get(id));
+      left.delete(id);
+      if (items.length === 5) break;
+    }
+    if (!items.length) return false;
+    topics.push({ title, items, route });
+    return true;
+  }
+  for (const route of steps.filter((s) => s.kind === 'route')) {
+    const ids = route.stops.map((stop) => stop.claim);
+    if (!topic(route.title, ids, route)) extraRoutes.push(route);
+  }
+  if (left.size) topic(topics.length ? 'More changes' : 'Changes', left.keys());
+  const concerns = steps.filter((s) => s.kind === 'concern');
+  const checks = [...claims, ...concerns].filter(
+    (s) => s.kind === 'concern' || s.basis === 'inference' || s.risk === 'high',
+  );
+  const score = (s) => ({ low: 0, medium: 1, high: 2 })[s.risk] * 2 + Number(s.kind === 'concern');
+  checks.sort((a, b) => score(b) - score(a));
+  return { topics, extraRoutes, extra: [...left.values(), ...concerns], checks: checks.slice(0, 3) };
+}
+
+function evidence(item, pr) {
+  if (item.tests !== undefined) return { code: item.anchors, tests: item.tests };
+  // Older runs mix test and implementation anchors. Only fold conventional
+  // test paths when the explanation still has code to show.
+  const code = [],
+    tests = [];
+  for (const a of item.anchors) {
+    const path = pr.files[a.file - 1].path;
+    const test = /(?:^|\/)(?:__tests__|tests?|specs?)\/|[._-](?:tests?|spec)\.|(?:Test|Spec)s?\.[^.]+$/.test(path);
+    (test ? tests : code).push(a);
+  }
+  return code.length ? { code, tests } : { code: item.anchors, tests: [] };
+}
+
+export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, status }) {
+  const win = guide.ownerDocument.defaultView;
   const motion = win.matchMedia('(prefers-reduced-motion: reduce)');
-  const status = node('small', 'pr-state');
-  status.setAttribute('role', 'status');
-  const askAll = button('Ask', 'pr-btn', () => ask(null));
-  const scrub = node('input', 'pr-scrub');
-  scrub.type = 'range';
-  scrub.min = '0';
-  scrub.max = '0';
-  scrub.value = '0';
-  scrub.setAttribute('aria-label', 'Analysis timeline');
-  const live = button('Live', 'pr-btn', () => {
-    follow = true;
-    browsing = false;
-    draw(all.length);
-  });
-  const count = node('small', 'pr-count');
-  const coverage = node('div', 'pr-coverage');
-  const map = node('div', 'pr-map');
-  const top = node('div', 'pr-progress');
-  const warning = node('small', 'pr-warning');
-  top.append(flow(status, askAll), warning, flow(scrub, count, live), coverage);
-  story.append(top, map);
-  const all = [];
-  let read = [];
-  let follow = true;
-  let activeRoute = null;
-  let selected = null;
-  let first = true;
-  let playing = false;
-  let browsing = false;
-  for (const event of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
-    map.addEventListener(event, () => {
-      browsing = true;
-    });
+  const log = [];
+  const outline = node('nav', 'pr-outline');
+  outline.setAttribute('aria-label', 'Guide topics');
+  const intro = node('div', 'pr-intro');
+  const body = node('div', 'pr-reading');
+  const column = node('div', 'pr-column');
+  column.append(outline, body);
+  guide.append(intro, column);
+  const cards = new Map();
+  let steps = [];
+  let links = [];
+  let current;
+  let chosen;
+  let chosenAt;
 
-  const dots = pr.files.map((file, i) => {
-    const dot = button('', 'pr-dot', () => jump({ file: i + 1 }));
-    dot.title = file.path;
-    dot.setAttribute('aria-label', file.path);
-    coverage.append(dot);
-    return dot;
-  });
-  function reveal(id) {
-    const item = Array.from(map.querySelectorAll('[data-step]')).find((el) => el.dataset.step === id);
-    if (item) {
-      item.open = true;
-      item.scrollIntoView({ block: 'nearest' });
-    }
+  function track() {
+    if (guide.hidden || !links.length) return;
+    const edge = guide.getBoundingClientRect().top + 32;
+    // A late step may never reach the top of a short guide. Keep its explicit
+    // selection until the reader scrolls away.
+    if (guide.scrollTop !== chosenAt) chosen = null;
+    const entry =
+      links.find(({ card }) => card === chosen) ??
+      links.findLast(({ card }) => card.getBoundingClientRect().top <= edge) ??
+      links[0];
+    if (entry === current) return;
+    current?.link.removeAttribute('aria-current');
+    entry.link.setAttribute('aria-current', 'location');
+    current = entry;
   }
-  function draw(n, arriving = null) {
-    const steps = activeSteps(all.slice(0, n));
-    const oldScroll = map.scrollTop;
-    const focus = story.ownerDocument.activeElement;
-    const oldFocus = focus?.closest('[data-step]')?.dataset.step;
-    const expanded = new Set([...map.querySelectorAll('details[open]')].map((el) => el.dataset.step));
-    map.replaceChildren();
-    scrub.value = String(n);
-    count.textContent = n + ' / ' + all.length;
-    live.disabled = follow && n === all.length;
-    const anchors = steps.flatMap((step) => step.anchors ?? []);
-    const cited = new Set(anchors.map((a) => a.file));
-    const hunks = new Set(anchors.filter((a) => a.hunk).map((a) => a.file + '-' + a.hunk));
-    const total = pr.files.reduce((sum, file) => sum + file.hunks.length, 0);
-    const inspected = new Set(read);
-    dots.forEach((dot, i) => {
-      dot.classList.toggle('pr-read', inspected.has(i + 1));
-      dot.classList.toggle('pr-cited', cited.has(i + 1));
-    });
-    map.append(
-      node('small', 'pr-coverage-caption', `${inspected.size} files read · ${hunks.size} / ${total} hunks cited`),
+  guide.addEventListener('scroll', track);
+  function reveal(card) {
+    const details = card.closest('details');
+    if (details) details.open = true;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: 'start' });
+    chosen = details ?? card;
+    chosenAt = guide.scrollTop;
+    track();
+  }
+  function preview(a) {
+    const frame = node('div', 'pr-preview');
+    frame.append(
+      flow(
+        node('strong', '', anchorLabel(pr, a)),
+        button('Full file diff →', 'pr-action pr-full', () => jump(a)),
+      ),
     );
-    const claims = steps.filter((step) => step.kind === 'claim');
-    const concerns = steps.filter((step) => step.kind === 'concern');
-    const routes = steps.filter((step) => step.kind === 'route');
-    const overview = steps.find((step) => step.kind === 'overview');
-    const route = routes.find((item) => item.id === activeRoute) ?? routes[0];
-    if (overview) {
-      const headline = node('div', 'pr-overview');
-      headline.dataset.step = overview.id;
-      headline.append(
-        node('h2', '', overview.title),
-        node('small', 'pr-kicker', 'Before'),
-        node('p', '', overview.before),
-        node('small', 'pr-kicker', 'After'),
-        node('p', '', overview.after),
-        button('Ask about this', 'pr-action', () => ask(overview)),
-      );
-      map.append(headline);
-    }
-    if (!n)
-      map.append(
-        node(
-          'p',
-          'pr-empty',
-          read.length ? 'Reading ' + pr.files[read.at(-1) - 1].path : 'Waiting for the first step…',
-        ),
-      );
-    function pin(item, stop = null, index = 0) {
-      const card = node('details', 'pr-stop');
-      card.dataset.step = item.id;
-      card.open = expanded.has(item.id) || selected === item.id || (!browsing && item === arriving);
-      const head = node('summary', '');
-      const tag = node('small', 'pr-kicker', stop ? index + 1 + ' · ' + stop.verb : (item.layer ?? 'Finding'));
-      head.append(tag, node('strong', '', item.title));
-      const badge = node(
-        'small',
-        'pr-risk pr-risk-' + item.risk,
-        [stop && item.layer, item.weight, item.basis, item.risk + ' risk'].filter(Boolean).join(' · '),
-      );
-      head.append(badge);
-      card.append(head, node('p', '', item.why));
-      for (const a of item.anchors) card.append(button('↳ ' + anchorLabel(pr, a), 'pr-evidence', () => jump(a)));
-      card.append(button('Ask about this', 'pr-action', () => ask(item)));
-      head.addEventListener('click', () => {
-        if (!card.open) {
-          selected = item.id;
-          jump(item.anchors[0]);
-        } else selected = null;
-      });
-      map.append(card);
-    }
-    if (route) {
-      const choices = flow();
-      for (const item of routes) {
-        const b = button(item.title, 'pr-route', () => {
-          activeRoute = item.id;
-          draw(n, item);
-        });
-        b.setAttribute('aria-pressed', String(route === item));
-        choices.append(b);
+    if (a.hunk) frame.append(diff.excerpt(a));
+    return frame;
+  }
+  function fold(title, style, items) {
+    const details = node('details', style);
+    details.append(node('summary', '', title));
+    details.addEventListener('toggle', () => {
+      if (details.open && details.childElementCount === 1) {
+        for (const a of items) details.append(preview(a));
       }
-      choices.dataset.step = route.id;
-      map.append(
-        choices,
-        button('Ask about route', 'pr-action', () => ask(route)),
-      );
-      const lane = node('div', 'pr-lane');
-      route.stops.forEach((stop) => {
-        const claim = claims.find((item) => item.id === stop.claim);
-        const station = button(stop.verb, 'pr-station', () => {
-          jump(claim.anchors[0]);
-          reveal(claim.id);
-        });
-        station.title = claim.title;
-        lane.append(station);
-      });
-      map.append(lane);
-      route.stops.forEach((stop, i) =>
-        pin(
-          claims.find((item) => item.id === stop.claim),
-          stop,
-          i,
-        ),
-      );
-    }
-    const rest = claims.filter((item) => !route?.stops.some((stop) => stop.claim === item.id));
-    if (rest.length) map.append(node('h3', 'pr-kicker', route ? 'Other changes' : 'Changes'));
-    rest.forEach((item) => pin(item));
-    if (concerns.length) map.append(node('h3', 'pr-kicker', 'Findings'));
-    concerns.forEach((item) => pin(item));
-    update(steps, read, route);
-    map.scrollTop = oldScroll;
-    if (oldFocus)
-      map.querySelector('[data-step="' + oldFocus + '"] :is(summary,button)')?.focus({ preventScroll: true });
-    if (arriving && !motion.matches) {
-      const arrival =
-        arriving.kind === 'route'
-          ? map.querySelector('.pr-lane')
-          : map.querySelector('[data-step="' + arriving.id + '"]');
-      if (arrival && !browsing && !story.hidden) map.scrollTop = Math.max(0, arrival.offsetTop - map.offsetTop - 12);
-      arrival?.animate(
-        [
-          { opacity: 0, transform: 'translateY(10px)' },
-          { opacity: 1, transform: 'translateY(0)' },
-        ],
-        { duration: 380, easing: 'ease-out' },
-      );
-      if (arriving.kind === 'route')
-        for (const [i, station] of [...map.querySelectorAll('.pr-station')].entries())
-          station.animate(
-            [
-              { opacity: 0, transform: 'scale(.85)' },
-              { opacity: 1, transform: 'scale(1)' },
-            ],
-            { duration: 280, delay: 120 * i, fill: 'backwards' },
-          );
-    }
+    });
+    return details;
   }
-  function play() {
-    if (!story.isConnected || !follow || Number(scrub.value) >= all.length) {
-      playing = false;
-      return;
-    }
-    playing = true;
-    const step = all[Number(scrub.value)];
-    if (step.kind === 'route') activeRoute = step.id;
-    draw(Number(scrub.value) + 1, step.kind === 'revise' ? step.step : step);
-    win.setTimeout(play, step.kind === 'route' ? 1100 : 480);
+  function build(item) {
+    const section = node('section', 'pr-step');
+    section.tabIndex = -1;
+    section.dataset.step = item.id;
+    const label = item.kind === 'concern' ? 'Finding' : item.basis === 'inference' ? 'Inference' : '';
+    const tags = [label, item.risk === 'high' ? 'High risk' : ''].filter(Boolean).join(' · ');
+    if (tags) section.append(node('small', 'pr-warning', tags));
+    section.append(
+      flow(
+        node('h3', '', item.title),
+        button('Ask about this', 'pr-btn pr-ask-step', () => ask(item)),
+      ),
+      node('p', '', item.why),
+    );
+    const { code, tests } = evidence(item, pr);
+    section.append(preview(code[0]));
+    if (code.length > 1) section.append(fold('More evidence · ' + (code.length - 1), 'pr-evidence', code.slice(1)));
+    if (tests.length) section.append(fold('Show related tests', 'pr-tests', tests));
+    return section;
   }
-  scrub.addEventListener('input', () => {
-    follow = scrub.value === scrub.max;
-    draw(Number(scrub.value));
-  });
   function receive(data) {
     status.textContent =
-      data.status === 'working' ? '● Building' : data.status === 'complete' ? '✓ Complete' : data.status;
-    warning.textContent =
       data.error ??
-      (data.status === 'incomplete' ? 'Worker ended without finishing. Ask it to continue or analyze again.' : '');
-    const changed = read.length !== data.read.length;
-    read = data.read;
-    all.push(...data.steps);
-    scrub.max = String(all.length);
-    count.textContent = scrub.value + ' / ' + all.length;
-    if (first || changed) draw(Number(scrub.value));
-    if (follow && data.steps.length) {
-      if (motion.matches || (first && !animateStart && data.status !== 'working')) draw(all.length);
-      else if (!playing) play();
+      (data.status === 'working'
+        ? 'Reading · ' + data.read.length + ' of ' + pr.files.length + ' files'
+        : data.status === 'complete'
+          ? ''
+          : data.status === 'incomplete'
+            ? 'Analysis incomplete. Ask to continue or analyze again.'
+            : data.status);
+    if (!data.steps.length) return;
+    const live = log.length > 0 || data.status === 'working';
+    log.push(...data.steps);
+    steps = activeSteps(log);
+    const { topics, extra, extraRoutes, checks } = readingOrder(steps);
+    const overview = steps.find((s) => s.kind === 'overview');
+    const top = guide.getBoundingClientRect().top;
+    const pinned =
+      !guide.hidden && guide.scrollTop > 0 && links.find(({ card }) => card.getBoundingClientRect().bottom > top)?.card;
+    const offset = pinned && pinned.getBoundingClientRect().top;
+    const oldScroll = guide.scrollTop;
+    const outlineScroll = outline.scrollTop;
+    const focus = guide.ownerDocument.activeElement;
+    const hadFocus = guide.contains(focus);
+    const expanded = body.querySelector('.pr-extra')?.open;
+    intro.replaceChildren();
+    outline.replaceChildren();
+    body.replaceChildren();
+    links = [];
+    for (const id of cards.keys()) if (!steps.some((s) => s.id === id)) cards.delete(id);
+    let delay = 0;
+    function add(item, parent) {
+      const old = cards.get(item.id);
+      const card = old?.item === item ? old.card : build(item);
+      cards.set(item.id, { item, card });
+      parent.append(card);
+      if (live && card !== old?.card && !motion.matches && !guide.hidden) {
+        card.animate(
+          [
+            { opacity: 0, transform: 'translateY(8px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          { duration: 320, delay: Math.min(delay, 800), fill: 'backwards', easing: 'ease-out' },
+        );
+        delay += 120;
+      }
+      return card;
     }
-    first = false;
+    if (overview) {
+      intro.append(
+        flow(
+          node('h2', '', overview.title),
+          button('Ask about summary', 'pr-action', () => ask(overview)),
+        ),
+        node('p', '', overview.before + ' ' + overview.after),
+      );
+    }
+    for (const item of checks) {
+      const review = flow(
+        node('strong', '', 'Worth checking'),
+        node('span', '', item.title),
+        button('See evidence →', 'pr-action', () => reveal(cards.get(item.id).card)),
+      );
+      review.classList.add('pr-check');
+      intro.append(review);
+    }
+    function entry(title, card) {
+      const link = button(title, 'pr-jump', () => reveal(card));
+      links.push({ link, card });
+      outline.append(link);
+    }
+    for (const { title, items, route } of topics) {
+      const heading = node('strong', 'pr-kicker', title);
+      outline.append(heading);
+      if (route) outline.append(button('Ask about topic', 'pr-action', () => ask(route)));
+      for (const item of items) entry(item.title, add(item, body));
+    }
+    const cited = new Set(steps.flatMap((item) => [...(item.anchors ?? []), ...(item.tests ?? [])].map((a) => a.file)));
+    const others = pr.outline.filter((f) => !cited.has(f.file));
+    if (extra.length || extraRoutes.length || others.length) {
+      const more = node('details', 'pr-extra');
+      more.open = Boolean(expanded);
+      more.append(node('summary', '', 'Also changed'));
+      for (const item of extra) add(item, more);
+      for (const route of extraRoutes) more.append(button('Ask about ' + route.title, 'pr-action', () => ask(route)));
+      for (const f of others) more.append(button(f.path + ' →', 'pr-action', () => jump({ file: f.file })));
+      body.append(more);
+      entry('Also changed', more);
+    }
+    if (pinned) {
+      const replacement = cards.get(pinned.dataset.step)?.card ?? body.querySelector('.pr-extra');
+      if (replacement && replacement.getClientRects().length)
+        guide.scrollTop += replacement.getBoundingClientRect().top - offset;
+      else guide.scrollTop = oldScroll;
+    }
+    outline.scrollTop = outlineScroll;
+    if (hadFocus)
+      (focus.isConnected ? focus : (outline.querySelector('button') ?? guide)).focus({ preventScroll: true });
+    track();
   }
-  return { receive, reveal };
+  return {
+    receive,
+    track,
+    related: (anchor) =>
+      steps.filter((s) => s.anchors && [...s.anchors, ...(s.tests ?? [])].some((a) => overlaps(a, anchor))),
+    reveal: (id) => reveal(cards.get(id).card),
+  };
 }
