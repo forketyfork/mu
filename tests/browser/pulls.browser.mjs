@@ -112,10 +112,29 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   }
   await visible('.pr-guide .pr-step');
   await visible('.pr-guide .hljs-comment');
+  await visible('.pr-guide code[data-language="javascript"] .hljs-title');
   await visible('.pr-guide code[data-language="sql"] .hljs-keyword');
   assert.equal(await evaluate(el('.pr-wait')), null);
   assert.equal(await evaluate(el('.pr-guide') + '.getAnimations({subtree:true}).length'), 0);
+  const guideColors = async () => {
+    const colors = await evaluate(`(()=>{
+      const keyword = document.querySelector('.pr-guide code[data-language="sql"] .hljs-keyword');
+      const fn = document.querySelector('.pr-guide code[data-language="javascript"] .hljs-title');
+      const code = getComputedStyle(keyword.closest('code'));
+      const style = getComputedStyle(keyword);
+      return { code: code.color, fn: getComputedStyle(fn).color, keyword: style.color,
+        emphasis: Number(style.fontWeight) > Number(code.fontWeight) };
+    })()`);
+    assert.equal(new Set([colors.code, colors.fn, colors.keyword]).size, 3);
+    assert.ok(colors.emphasis, 'guide keywords stand out even without color');
+    return colors;
+  };
+  const lightGuide = await guideColors();
   await shot('guide');
+  await evaluate(`document.querySelector('#reader-theme-options input[value="original"]').click()`);
+  const darkGuide = await guideColors();
+  assert.notEqual(lightGuide.keyword, darkGuide.keyword);
+  assert.notEqual(lightGuide.fn, darkGuide.fn);
   await send('Emulation.setEmulatedMedia', { features: [] });
   assert.equal(turns[0].agent.model, 'demo-model');
   assert.equal(await evaluate(el('.pr-canvas') + '.hidden'), true);
