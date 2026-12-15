@@ -16,14 +16,16 @@ The page shows a saved revision. **Refresh** checks GitHub for updates. Use the 
 
 **Consider the source before starting.** The selected model receives PR content. Both workers can read local files outside protected paths. Codex has open network access. Pi restricts network access to configured loopback ports. A malicious change can try to instruct a model. See [Security](security.md#pull-request-analysis).
 
-Choose **Start analysis**. Watch files light up as the worker requests them. The **Story** shows the effect of the change, the before and after, and routes through the code. Choose a route and select a verb to see the claim and its evidence. Numbers in the gutter link the route to the code. A risk label describes what deserves care. **Findings** are specific problems the worker noticed. The worker sees only the saved diff. Files read and hunks cited measure activity, not correctness.
+Choose **Start analysis**. The **Guide** opens as the worker reads the saved diff. It shows what changes, highlights items **Worth checking**, and places the relevant lines below each explanation. Choose a topic’s step to scroll to it. An **Inference** goes beyond what the diff proves. A **Finding** is a specific problem the worker noticed.
 
-Drag the timeline to revisit a step. **Live** catches up. Reduced motion shows changes immediately. Switch to **Files** at any point. **Analyze again** starts a separate run with its own chat. Use the run selector to revisit one. If a worker ends early, the page keeps the partial story. Resume a failed worker from its workspace card.
+Open **Show related tests** for test evidence or **More evidence** for additional citations. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Look under **Also changed** for extra explanations and files outside the walkthrough.
+
+**Analyze again** starts a separate run with its own chat. Use the run selector to revisit one. If a worker ends early, the page keeps the partial guide. Resume a failed worker from its workspace card.
 
 ## Ask a question
 
-Use **Ask** for the whole change or the question action on any claim, finding, route or overview. In the diff, select a hunk heading or a line number. Shift-click a second number on the same side of the same hunk to select a range. **Ask about selection** shows the excerpt. The message carries its address so that the worker can look it up in the same revision.
+Use **Ask about PR** for the whole change or ask about a summary, topic or individual step. Select a line number in either view or a hunk heading in the full diff. Shift-click a second number on the same side of the same hunk to select a range. **Ask about selection** shows the excerpt. The message carries its address so that the worker can look it up in the same revision.
 
-The reply appears in the drawer. **Open chat** shows the full conversation. The worker can extend the story or correct an earlier claim. The timeline keeps the original. Quiet analysis chats appear with archived work and remain available from the PR.
+The reply appears in the drawer. **Open chat** shows the full conversation. The worker can extend the guide or correct an earlier explanation. Quiet analysis chats appear with archived work and remain available from the PR.
 
 Mu stores imports, including private diffs, analysis steps and conversations in its local database until you remove that data. A worker starts in a fresh directory under the sibling of the Mu home with the suffix `-workspaces`. Keep it for follow-up turns.

@@ -108,7 +108,7 @@ function validate(step, steps, outline) {
       label(stop.verb, 'verb', 36);
     }
   } else {
-    keys.push('why', 'anchors', 'risk');
+    keys.push('why', 'anchors', 'tests', 'risk');
     if (kind === 'claim') keys.push('layer', 'weight', 'basis');
     shape(step, keys);
     label(step.why, 'why', 240);
@@ -119,7 +119,12 @@ function validate(step, steps, outline) {
       check(['fact', 'inference'].includes(step.basis), 'basis is fact or inference');
     }
     check(Array.isArray(step.anchors) && step.anchors.length >= 1 && step.anchors.length <= 50, 'Give 1–50 anchors');
-    for (const anchor of step.anchors) checkAnchor(anchor, outline);
+    const { tests = [] } = step;
+    check(
+      Array.isArray(tests) && tests.length + step.anchors.length <= 50,
+      'Use at most 50 anchors and tests combined',
+    );
+    for (const anchor of [...step.anchors, ...tests]) checkAnchor(anchor, outline);
     if (step.basis === 'fact')
       check(
         step.anchors.some((anchor) => anchor.side),

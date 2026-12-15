@@ -40,7 +40,7 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   assert.equal(await evaluate(el('#messages .pull-lens') + '.previousElementSibling.href'), url + '/files#one');
   await click('#messages .pull-lens');
   await visible('.pr-add');
-  assert.equal(await evaluate("document.querySelectorAll('.pr-file').length"), 2);
+  assert.equal(await evaluate("document.querySelectorAll('.pr-file').length"), 3);
   assert.equal(await evaluate("document.querySelector('#pulls img, #pulls script')"), null);
   await click('[data-view="pulls"]');
   await visible('.pr-entry');
@@ -53,13 +53,23 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   await evaluate("document.querySelector('.pr-start select').value='codex'");
   await type('.pr-start input', 'demo-model');
   await click('.pr-start button');
-  await visible('.pr-lane');
-  await until('timeline reached finish', () => evaluate("document.querySelector('.pr-scrub')?.value==='5'"));
+  await visible('.pr-guide .pr-step');
   assert.equal(turns[0].agent.model, 'demo-model');
-  await click('.pr-station');
-  await visible('.pr-selection');
-  await click('[data-new="2"]');
-  await evaluate(el('[data-new="3"]') + ".dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}))");
+  assert.equal(await evaluate(el('.pr-canvas') + '.hidden'), true);
+  assert.equal(await evaluate(el('.pr-guide .pr-line code') + '.textContent'), 'save(text)');
+  assert.equal(await evaluate(el('.pr-tests') + '.open'), false);
+  await click('.pr-outline .pr-jump');
+  await click('.pr-tests summary');
+  await visible('.pr-tests .pr-hunk');
+  await click('.pr-tests .pr-full');
+  await visible('.pr-diff .pr-selection');
+  assert.match(await evaluate(el('.pr-diff .pr-selection') + '.textContent'), /reloadAfterEdit/);
+  await click('.pr-guide-tab');
+  await visible('.pr-tests .pr-hunk');
+  await click('.pr-guide [data-new="2"]');
+  await evaluate(
+    el('.pr-guide [data-new="3"]') + ".dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}))",
+  );
   await click('.pr-selection-tools button');
   await visible('.pr-excerpt');
   assert.match(await evaluate(el('.pr-excerpt') + '.textContent'), /save\(text\)/);
@@ -73,7 +83,7 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   await click('.pr-chat .pr-flow button:last-child');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
-  await click('.pr-sidebar .pr-tab');
+  await click('.pr-diff-tab');
   await type('.pr-files input', 'storage');
   assert.equal(await evaluate("document.querySelectorAll('.pr-file-link:not([hidden])').length"), 1);
 });

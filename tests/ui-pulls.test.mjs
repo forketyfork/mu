@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, initialState, settle } from './ui-fixture.mjs';
+import { readingOrder } from '../public/pull-story.js';
 import { fetchPull } from '../src/pull-snapshot.mjs';
 import { url, metadata, diff, sampleSteps } from './pulls-fixture.mjs';
 
@@ -17,8 +18,7 @@ test('both layouts decorate PR links in chat and tasks without making controls f
   }
 });
 
-test('a completed story can be scrubbed and questioned from a range or a claim without mixing PR text into the question', async (t) => {
-  const steps = await sampleSteps();
+async function openGuide(t, steps, changes = []) {
   const { summary, files, outline } = await fetchPull('example/app/21', async (_path, raw) =>
     raw ? diff : JSON.stringify(metadata),
   );
@@ -44,8 +44,8 @@ test('a completed story can be scrubbed and questioned from a range or a claim w
       if (path.startsWith('/api/pulls/runs/'))
         return Response.json({
           status: 'complete',
-          steps: path.endsWith('after=0') ? steps : [],
-          read: [1, 2],
+          steps: path.endsWith('after=0') ? steps : changes.splice(0),
+          read: [1, 2, 3],
           messages: [],
         });
       return null;
@@ -53,17 +53,31 @@ test('a completed story can be scrubbed and questioned from a range or a claim w
   });
   await settle();
   assert.equal($('.pr-error').textContent, '');
+  return { $, window, sent };
+}
+
+test('the guide shows cited lines, keeps tests folded, opens the full diff and asks about ranges and steps', async (t) => {
+  const steps = await sampleSteps();
+  const { $, window, sent } = await openGuide(t, steps);
   assert.equal($('#pulls h1').textContent, metadata.title);
   assert.equal($('#pulls img, #pulls script'), null);
-  assert.equal($('.pr-coverage-caption').textContent, '2 files read · 2 / 2 hunks cited');
-  const scrub = $('.pr-scrub');
-  scrub.value = '2';
-  scrub.dispatchEvent(new window.Event('input'));
-  assert.equal($('.pr-lane'), null);
-  $('.pr-scrub').parentElement.querySelector('button').click();
-  assert.ok($('.pr-lane'));
-  $('[data-new="2"]').click();
-  $('[data-new="3"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, shiftKey: true }));
+  assert.equal($('.pr-scrub, .pr-marker, .pr-pin'), null);
+  assert.equal($('.pr-guide').hidden, false);
+  assert.equal($('.pr-canvas').hidden, true);
+  assert.equal($('.pr-outline .pr-jump').textContent, 'Save on input');
+  assert.equal($('.pr-step .pr-line code').textContent, 'save(text)');
+  assert.equal($('.pr-tests').open, false);
+  $('.pr-tests summary').click();
+  await settle();
+  assert.match($('.pr-tests code').textContent, /reloadAfterEdit/);
+  assert.match($('.pr-step').textContent, /⟦U\+202E⟧/);
+  $('.pr-step .pr-full').click();
+  assert.equal($('.pr-guide').hidden, true);
+  assert.equal($('.pr-diff .pr-selection code').textContent, 'save(text)');
+  $('.pr-guide-tab').click();
+  assert.equal($('.pr-tests').open, true);
+  $('.pr-guide [data-new="2"]').click();
+  $('.pr-guide [data-new="3"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true, shiftKey: true }));
   $('.pr-selection-tools button').click();
   assert.match($('.pr-excerpt').textContent, /save\(text\)\n\/\/ <img/);
   $('.pr-ask textarea').value = 'What changed?\nAnd why?';
@@ -73,7 +87,62 @@ test('a completed story can be scrubbed and questioned from a range or a claim w
     question: 'What changed?\nAnd why?',
     target: { file: 1, hunk: 1, side: 'new', start: 2, end: 3 },
   });
-  $('.pr-stop summary').click();
-  $('.pr-stop .pr-action').click();
+  $('.pr-step .pr-ask-step').click();
   assert.equal($('.pr-quote').textContent, 'Save on input');
+});
+
+test('a short guide marks the chosen step even when there is no room to scroll it to the top', async (t) => {
+  const { $ } = await openGuide(t, await sampleSteps());
+  for (const [i, id] of ['save', 'restore'].entries()) {
+    const card = $('[data-step="' + id + '"]');
+    card.getBoundingClientRect = () => ({ top: 100 + i * 160, bottom: 260 + i * 160 });
+  }
+  $('.pr-jump:last-child').click();
+  assert.equal($('.pr-jump[aria-current]').textContent, 'Read on open');
+});
+
+test('saved guides fold mixed test paths, prioritize uncertain changes and keep open evidence across updates', async (t) => {
+  const steps = await sampleSteps();
+  const claim = steps[1];
+  claim.anchors.unshift(...claim.tests);
+  delete claim.tests;
+  const concern = {
+    kind: 'concern',
+    id: 'warn',
+    title: 'Empty drafts',
+    why: 'Check empty drafts.',
+    risk: 'low',
+    anchors: [{ file: 2 }],
+  };
+  steps[2].basis = 'inference';
+  steps.push(concern);
+  const { $ } = await openGuide(t, steps, [{ kind: 'retract', target: concern.id }]);
+  assert.match($('.pr-step .pr-preview').textContent, /editor.js/);
+
+  assert.match($('.pr-check').textContent, /Read on open/);
+  $('.pr-check:last-child button').click();
+  assert.equal($('.pr-extra').open, true);
+  $('.pr-tests summary').click();
+  await settle();
+  assert.match($('.pr-tests').textContent, /draft.test.js/);
+  $('.pr-step .pr-ask-step').click();
+  $('.pr-ask textarea').value = 'Still an issue?';
+  $('.pr-ask button').click();
+  await settle();
+  assert.equal($('.pr-extra'), null);
+  assert.equal($('.pr-tests').open, true);
+});
+
+test('overlapping scenarios produce one reading order with bounded topics and no lost explanations', () => {
+  const claims = Array.from({ length: 20 }, (_, i) => ({ kind: 'claim', id: 'c' + i }));
+  const routes = Array.from({ length: 6 }, (_, i) => ({
+    kind: 'route',
+    id: 'r' + i,
+    stops: claims.slice(i * 3, i * 3 + 6).map((c) => ({ claim: c.id })),
+  }));
+  const { topics, extra, extraRoutes } = readingOrder([...claims, ...routes]);
+  assert.equal(topics.length, 3);
+  assert.ok(topics.every((t) => t.items.length <= 5));
+  assert.deepEqual([...topics.flatMap((t) => t.items), ...extra], claims);
+  assert.deepEqual(extraRoutes, routes.slice(3));
 });

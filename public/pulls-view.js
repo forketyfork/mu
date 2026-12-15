@@ -1,6 +1,6 @@
 import { pullKey, pullLabel, pullFromHash, pullURL } from './pull-link.js';
-import { createDiff, anchorLabel, overlaps } from './pull-diff.js';
-import { createStory } from './pull-story.js';
+import { createDiff, anchorLabel } from './pull-diff.js';
+import { createGuide } from './pull-story.js';
 
 export function createPullsView({ document, node, request, openConversation }) {
   const root = document.getElementById('pulls');
@@ -229,20 +229,30 @@ export function createPullsView({ document, node, request, openConversation }) {
     const selection = node('div', 'pr-selection-tools');
     selection.hidden = true;
     const workspace = node('div', 'pr-code');
-    const story = node('div', 'pr-story');
-    const fileTab = button('Files · ' + pr.files.length, 'pr-tab', () => tab(false));
-    const storyTab = button('Story', 'pr-tab', () => tab(true));
-    const tabs = flow(fileTab);
-    if (current) tabs.append(storyTab);
-    sidebar.append(tabs, fileList, story);
-    function tab(storyMode) {
-      fileList.hidden = storyMode;
-      story.hidden = !storyMode;
-      fileTab.setAttribute('aria-pressed', String(!storyMode));
-      storyTab.setAttribute('aria-pressed', String(storyMode));
+    const guide = node('div', 'pr-guide');
+    guide.tabIndex = -1;
+    const fileTab = button('Full diff · ' + pr.files.length + ' files', 'pr-tab pr-diff-tab', () => tab(false));
+    const guideTab = button('Guide', 'pr-tab pr-guide-tab', () => tab(true));
+    const status = node('small', 'pr-guide-status');
+    status.setAttribute('role', 'status');
+    const tabs = flow(
+      guideTab,
+      fileTab,
+      status,
+      button('Ask about PR', 'pr-btn', () => ask(null)),
+    );
+    tabs.classList.add('pr-tabs');
+    tabs.hidden = !current;
+    sidebar.append(fileList);
+    function tab(reading) {
+      selection.hidden = true;
+      diff.clear();
+      guide.hidden = !reading;
+      canvas.hidden = reading;
+      fileTab.setAttribute('aria-pressed', String(!reading));
+      guideTab.setAttribute('aria-pressed', String(reading));
+      if (reading) reader?.track();
     }
-    tab(Boolean(current));
-    let timeline = [];
     let target = null;
     const chat = node('section', 'pr-chat');
     chat.hidden = true;
@@ -286,19 +296,22 @@ export function createPullsView({ document, node, request, openConversation }) {
       messages.scrollTop = messages.scrollHeight;
     }
     const diff = createDiff({ pr, node, button, select });
+    let selected;
     function select(anchor) {
+      selected = anchor;
       selection.hidden = false;
       selection.replaceChildren(node('small', '', anchorLabel(pr, anchor)));
       if (current) {
         selection.append(button('Ask about selection', 'pr-btn', () => ask(anchor)));
-        for (const item of timeline.filter((step) => step.anchors?.some((a) => overlaps(a, anchor)))) {
-          selection.append(
-            button(item.title, 'pr-btn', () => {
-              tab(true);
-              storyView.reveal(item.id);
-            }),
-          );
-        }
+        if (guide.hidden)
+          for (const item of reader.related(anchor)) {
+            selection.append(
+              button('Guide · ' + item.title, 'pr-btn', () => {
+                tab(true);
+                reader.reveal(item.id);
+              }),
+            );
+          }
       }
       selection.append(
         button('Dismiss', 'pr-btn', () => {
@@ -321,28 +334,28 @@ export function createPullsView({ document, node, request, openConversation }) {
         b.hidden = !pr.files[i].path.toLowerCase().includes(search.value.toLowerCase());
       }),
     );
-    workspace.append(selection, diff.element);
+    workspace.append(diff.element);
     canvas.append(sidebar, workspace);
-    page.append(header, form, canvas, chat);
+    page.append(header, form, tabs, selection, guide, canvas, chat);
+    const reader =
+      current &&
+      createGuide({
+        guide,
+        pr,
+        node,
+        button,
+        flow,
+        ask,
+        diff,
+        status,
+        jump: (anchor) => {
+          tab(false);
+          select(anchor);
+          diff.jump(anchor);
+        },
+      });
+    tab(Boolean(current));
     if (!current) return;
-    const storyView = createStory({
-      animateStart: runId === current.id && current.id === pr.runs[0].id,
-      story,
-      pr,
-      node,
-      button,
-      flow,
-      ask,
-      jump: (anchor) => {
-        diff.jump(anchor);
-        select(anchor);
-      },
-      update: (steps, read, route) => {
-        timeline = steps;
-        diff.update(steps, read, route);
-        fileButtons.forEach((b, i) => b.classList.toggle('pr-read', read.includes(i + 1)));
-      },
-    });
     let after = 0;
     let lastMessage = 0;
     let polling = false;
@@ -361,7 +374,12 @@ export function createPullsView({ document, node, request, openConversation }) {
         after += data.steps.length;
         analyze.disabled =
           data.status === 'working' || pr.runs.some((run) => run.id !== current.id && run.status === 'working');
-        storyView.receive(data);
+        reader.receive(data);
+        if (data.steps.length && !selection.hidden && guide.hidden) {
+          const focused = selection.contains(document.activeElement);
+          select(selected);
+          if (focused) selection.querySelector('button').focus({ preventScroll: true });
+        }
         for (const message of data.messages) {
           if (message.id <= lastMessage) continue;
           const bubble = node('div', 'pr-bubble');
