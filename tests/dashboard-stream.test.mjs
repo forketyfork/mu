@@ -898,7 +898,13 @@ test('the snapshot and every batch after it add up to the current workspace, ste
   const reminder = await call(
     'POST',
     '/api/reminders',
-    { at: new Date(Date.now() + 3_600_000).toISOString(), conversationId: 'room-a', agentId: 'auto', text: 'Check' },
+    {
+      at: new Date(Date.now() + 3_600_000).toISOString(),
+      conversationId: 'room-a',
+      agentId: 'auto',
+      text: 'Check',
+      recurrence: 'daily',
+    },
     lead(),
   );
   await converged('reminder set');
