@@ -63,6 +63,7 @@ import { createComposerFiles, createMessageImages } from './images.js';
 import { createMessageFiles } from './files.js';
 import { createMentionAutocomplete } from './mention-autocomplete.js';
 import { createMessageContexts } from './message-context.js';
+import { createWorkspace } from './workspace.js';
 
 // An ID names an input, a dialog, a form or another element; the checker cannot tell which from the string.
 /** @type {(id: string) => any} */
@@ -500,6 +501,10 @@ function renderConversations() {
       );
       option.type = 'button';
       option.dataset.conversation = conversation.id;
+      option.classList.toggle(
+        'has-draft',
+        Boolean((conversation.id === conversationId ? elements.input.value : drafts.get(conversation.id))?.trim()),
+      );
       option.setAttribute('aria-current', conversation.id === conversationId ? 'true' : 'false');
       const label = node('span', 'conversation-option-name', kind === 'direct' ? '@' : '# ');
       label.append(
@@ -517,7 +522,10 @@ function renderConversations() {
         if (mentioned) badges.append(mentionBadge(mentioned));
         option.append(badges);
       }
-      option.addEventListener('click', () => selectConversation(conversation.id));
+      option.addEventListener('click', () => {
+        if (view !== 'chat' && workspace.docked()) openConversation(conversation.id);
+        else selectConversation(conversation.id);
+      });
       fragment.append(option);
     }
   }
@@ -541,6 +549,7 @@ function renderConversations() {
   }
   $('conversation-list').replaceChildren(fragment);
   renderChatUnread();
+  workspace.updateSummary();
   if (focused) $('conversation-list').querySelector(`[data-conversation="${focused}"]`)?.focus({ preventScroll: true });
   $('chat-title').textContent = selected ? conversationName(selected) : 'Conversations';
   if (selected?.kind === 'direct') $('chat-title').dataset.agentName = directAgent(selected);
@@ -1103,6 +1112,7 @@ function showView(next) {
     else link.removeAttribute('aria-current');
   }
   $('view-label').textContent = viewLabels[view];
+  workspace.updateView();
   if (chat && state) {
     markConversationRead();
     renderConversations();
@@ -2423,6 +2433,7 @@ function setShowArchived(value) {
   renderConversations();
   refreshBusyAgents();
   visualsView.update();
+  workspace.updateWork();
 }
 
 function revealTask(id) {
@@ -2439,6 +2450,7 @@ function revealTask(id) {
     $('task-list').querySelector('.task-card.revealed')?.classList.remove('revealed');
   }, 2400);
   navigate('workspace');
+  workspace.showTasks();
   if (!visible('tasks', task)) setShowArchived(true);
   if (taskFilter !== 'all' && taskFilter !== task.status) setTaskFilter('all');
   else renderTasks();
@@ -2637,6 +2649,7 @@ function renderMessages(arrivals = new Set()) {
     ? 'Loading messages'
     : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}`;
   if (signature === lastMessageSignature && references === lastReferenceSignature) return;
+  workspace.updateMessages(loading ? [] : messages, conversationId);
   const newMessages = signature !== lastMessageSignature;
   const atBottom = elements.messages.scrollHeight - elements.messages.scrollTop - elements.messages.clientHeight < 70;
   const appending =
@@ -2746,6 +2759,7 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
     if (has('digest')) renderDigest();
   }
   if (has('agents', 'tasks', 'conversations', 'messages', 'visuals')) renderMessages(changes.messages);
+  if (has('tasks', 'visuals', 'waiting', 'reminders', 'activities', 'conversations')) workspace.updateWork();
   // A context's popover names its agent's state too: waiting while the agent finishes a turn, or writing.
   if (has('contexts', 'agents')) messageContexts.refresh();
   if (has('agents', 'tasks', 'visuals')) renderBrag();
@@ -2832,6 +2846,9 @@ function applyBatch(batch) {
 }
 
 function updateInput() {
+  $('conversation-list')
+    .querySelector('.selected')
+    ?.classList.toggle('has-draft', Boolean(elements.input.value.trim()));
   const bytes = messageBytes(elements.input.value);
   $('message-length').textContent = `${bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`} / 64 KiB`;
   showError('message-size-error', bytes > 65536 ? 'This message exceeds the 64 KiB limit.' : '');
@@ -3204,6 +3221,9 @@ $('message-form').addEventListener('submit', async (event) => {
       }),
     });
     drafts.delete(sentConversationId);
+    $('conversation-list')
+      .querySelector(`[data-conversation="${CSS.escape(sentConversationId)}"]`)
+      ?.classList.remove('has-draft');
     if (conversationId === sentConversationId) {
       elements.input.value = '';
       forceScroll = true;
@@ -3353,6 +3373,25 @@ $('room-form').addEventListener('submit', async (event) => {
   }
 });
 
+const workspace = createWorkspace({
+  document,
+  window,
+  macKeyboard,
+  node,
+  getState: () => state,
+  currentConversation,
+  listedConversations,
+  visible,
+  openConversation,
+  revealMessage,
+  revealTask,
+  openVisual,
+  navigate,
+  setTaskFilter,
+  historyLoaded,
+  scrollChat,
+  toast,
+});
 showView(view);
 renderArchiveToggle();
 renderConnection();

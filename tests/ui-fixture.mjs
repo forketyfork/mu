@@ -15,6 +15,7 @@ import { createComposerFiles, createMessageImages } from '../public/images.js';
 import { createMessageFiles } from '../public/files.js';
 import { createMessageContexts } from '../public/message-context.js';
 import { createEvalsView } from '../public/evals-view.js';
+import { createWorkspace } from '../public/workspace.js';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
@@ -165,7 +166,10 @@ export async function fixture(
     animations.push(animation);
     return animation;
   };
-  window.matchMedia = () => preference;
+  window.matchMedia = (query) => {
+    if (!query.includes('width')) return preference;
+    return Object.assign(new window.EventTarget(), { matches: true });
+  };
   Object.defineProperty(window.navigator, 'platform', { value: platform });
   // JSDOM has no popover API; hiding one that is not open does nothing, as in a browser. A shown popover is marked, so a
   // test can tell, and displayed, as the browser displays an open one, so that its controls can take the focus.
@@ -233,6 +237,7 @@ export async function fixture(
     createComposerFiles,
     createMessageContexts,
     createEvalsView,
+    createWorkspace,
     markdownElement(className, source, options) {
       const element = window.document.createElement('div');
       element.className = `markdown-body ${className}`;

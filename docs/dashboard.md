@@ -6,6 +6,16 @@ The left rail switches between the **workspace** (tasks and agents), **chat**, *
 
 The page updates live. When the connection to Mu drops, the header shows **Updates disconnected**; the page reconnects by itself and catches up, also after Mu restarts.
 
+## Reimagined
+
+Turn on **Reimagined** in the top bar. On smaller windows look for the split window icon. Use the same switch to return to Classic. Tabs in this browser share your choice. Switching keeps the current conversation, unsent text and selected files. Reloading the page discards unsent drafts.
+
+- **Today** shows what needs a reply, what you can verify and how much you have to read. Select a count to go straight to that work. The unread count opens the first conversation with unread messages in the list.
+- **My list** puts decisions, focus and reminders together. **Tasks** and **Team** each give one part of the workspace the whole page. Select **Everything** to see them together.
+- On wide screens, open a room or a private chat directly from the sidebar. **Draft** marks an unfinished message. On narrower screens, use **Conversations** in chat.
+- Choose **Jump to…** or press **⌘ K** on a Mac or **Ctrl K** elsewhere. Type part of a name, a task ID or words from a reminder, decision or focus item. Use the arrow keys and Enter to open a result. Escape closes the menu.
+- **Index** in chat shows related tasks and visuals and lists loaded messages, newest first. Filter to your own messages, files or choices, or search by words, sender, file name or message number. Select an entry to see it in context. Close the index for more writing space.
+
 ## The workspace
 
 ![The Mu dashboard: decisions waiting for you, the focus list, and tasks](images/dashboard.webp)

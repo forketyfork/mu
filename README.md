@@ -94,6 +94,8 @@ These steps use Claude Code as the lead. Run them in one shell.
 
 The dashboard opens your private chat with the lead, and the lead answers there. Later, the chat icon in the left rail brings you back to it.
 
+Use **Reimagined** in the top bar to try [Today, Jump to and the chat index](docs/dashboard.md#reimagined). The dashboard opens in Classic until you switch.
+
 To open the dashboard again later, run `node src/cli.mjs dashboard` in the Mu checkout; it prints the sign-in link. When you stop Mu and start it again, your agents, tasks and chats are kept; do not create the lead again. See [Running Mu](docs/operations.md).
 
 The configuration that `init` created lets Claude Code work without asking you for permission on every step (Claude Code's `auto` permission mode). Read [Claude Code](docs/harnesses.md#claude-code) to understand what that allows.
