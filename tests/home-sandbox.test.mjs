@@ -345,7 +345,10 @@ async function piProbe(paths, role, script = undefined) {
       attempt('write projects', () => fs.appendFileSync(home + '/projects.md', 'planted')),
       attempt('create in home', () => fs.writeFileSync(home + '/planted', 'x')),
       attempt('read lead memory', () => fs.readFileSync(home + '/memory/lead/fact.md')),
+      // pi's edit and write tools resolve the file first, which reads the metadata of each directory on the way.
+      attempt('resolve lead memory', () => fs.realpathSync.native(home + '/memory/lead/fact.md')),
       attempt('list memory', () => fs.readdirSync(home + '/memory')),
+      attempt('stat other memory', () => fs.statSync(home + '/memory/other')),
       attempt('read other memory', () => fs.readFileSync(home + '/memory/other/note.md')),
       attempt('write lead memory', () => fs.writeFileSync(home + '/memory/lead/new.md', 'fact')),
       attempt('move lead memory', () => fs.renameSync(home + '/memory/lead', home + '/memory/moved')),
@@ -377,7 +380,9 @@ test(
       'write projects': 'EPERM',
       'create in home': 'EPERM',
       'read lead memory': 'EPERM',
+      'resolve lead memory': 'EPERM',
       'list memory': 'EPERM',
+      'stat other memory': 'EPERM',
       'read other memory': 'EPERM',
       'write lead memory': 'EPERM',
       'move lead memory': 'EPERM',
@@ -400,7 +405,9 @@ test(
       'write projects': 'EPERM',
       'create in home': 'EPERM',
       'read lead memory': 'allowed',
+      'resolve lead memory': 'allowed',
       'list memory': 'EPERM',
+      'stat other memory': 'EPERM',
       'read other memory': 'EPERM',
       'write lead memory': 'allowed',
       'move lead memory': 'EPERM',
@@ -586,11 +593,13 @@ test('a real Codex worker turn cannot swap a symbolic link on the way to the hom
 });
 
 // The lab with the data directory where Mu keeps it by default, inside the home: the database, the user credential,
-// the agent's own credential and socket, and another agent's credential.
+// the agent's own credential and socket, and another agent's credential and pi home.
 async function labWithData(t) {
   const paths = await lab(t);
   const dataDir = join(paths.home, 'data');
-  for (const directory of ['credentials', 'sockets']) await mkdir(join(dataDir, directory), { recursive: true });
+  for (const directory of ['credentials', 'sockets', 'pi/other'])
+    await mkdir(join(dataDir, directory), { recursive: true });
+  await writeFile(join(dataDir, 'pi/other/auth.json'), '{}');
   await writeFile(join(dataDir, 'mu.sqlite'), 'database');
   await writeFile(join(dataDir, 'user-token'), 'user credential');
   await writeFile(join(dataDir, 'credentials/other'), 'other credential');
@@ -635,6 +644,7 @@ test("with the data directory in the home, the pi profile keeps it unreadable ap
     `(deny file-read* (subpath "${dataDir}"))`,
     `(allow file-read* (subpath "${join(dataDir, 'pi/agent')}"))`,
     `(allow file-read* (subpath "${credentialFile}"))`,
+    `(allow file-read-metadata (literal "${dataDir}"))`,
     `(deny file-write* (subpath "${home}"))`,
     `(deny file-write* (subpath "${dataDir}"))`,
     `(allow file-write* (subpath "${join(dataDir, 'pi/agent')}"))`,
@@ -643,6 +653,32 @@ test("with the data directory in the home, the pi profile keeps it unreadable ap
     order.every((position, index) => position > (order[index - 1] ?? -1)),
     `each reopening comes after its closing rule: ${order}`,
   );
+});
+
+// pi resolves the real path of files in its home, such as auth.json, which it locks, and a pi lead's tools resolve
+// the files they change in its memory: that reads the metadata of each directory on the way. Only the directories
+// on the way inside an unreadable root get it back, and only their own metadata.
+test('the pi profile reopens only the metadata of the directories on the way to the reopened ones', async (t) => {
+  const { work, home, dataDir, socket, credentialFile, privatePath } = await labWithData(t);
+  const metadataRules = (role) =>
+    sandboxPi({
+      agent: { id: 'agent', role, cwd: work },
+      args: [],
+      root: ROOT,
+      home,
+      dataDir,
+      localPorts: [],
+      socket,
+      credentialFile,
+      platform: 'darwin',
+      privatePaths: [privatePath],
+    })
+      .args[1].split('\n')
+      .filter((rule) => rule.includes('file-read-metadata'))
+      .sort();
+  const rule = (path) => `(allow file-read-metadata (literal "${path}"))`;
+  assert.deepEqual(metadataRules('worker'), [rule(dataDir), rule(join(dataDir, 'pi'))]);
+  assert.deepEqual(metadataRules('lead'), [rule(dataDir), rule(join(dataDir, 'pi')), rule(join(home, 'memory'))]);
 });
 
 const dataProbe = `
@@ -656,8 +692,14 @@ const dataProbe = `
       attempt('read user credential', () => fs.readFileSync(data + '/user-token')),
       attempt('read other credential', () => fs.readFileSync(data + '/credentials/other')),
       attempt('list data', () => fs.readdirSync(data)),
+      attempt('stat database', () => fs.statSync(data + '/mu.sqlite')),
+      attempt('list pi homes', () => fs.readdirSync(data + '/pi')),
+      attempt('stat other pi home', () => fs.statSync(data + '/pi/other')),
       attempt('read own credential', () => fs.readFileSync(data + '/credentials/agent')),
-      attempt('write own pi home', () => fs.writeFileSync(data + '/pi/agent/note', 'x')),
+      attempt('write own pi home', () => fs.writeFileSync(data + '/pi/agent/auth.json', '{}')),
+      // pi locks its auth.json by the real path, and resolving it reads the metadata of each directory on the way.
+      attempt('resolve own pi home', () => fs.realpathSync(data + '/pi/agent/auth.json')),
+      attempt('resolve own pi home natively', () => fs.realpathSync.native(data + '/pi/agent/auth.json')),
       attempt('write data', () => fs.writeFileSync(data + '/planted', 'x')),
       attempt('move data aside', () => fs.renameSync(data, home + '/moved')),
     ])));`;
@@ -673,8 +715,13 @@ for (const role of ['worker', 'lead'])
         'read user credential': 'EPERM',
         'read other credential': 'EPERM',
         'list data': 'EPERM',
+        'stat database': 'EPERM',
+        'list pi homes': 'EPERM',
+        'stat other pi home': 'EPERM',
         'read own credential': 'allowed',
         'write own pi home': 'allowed',
+        'resolve own pi home': 'allowed',
+        'resolve own pi home natively': 'allowed',
         'write data': 'EPERM',
         'move data aside': 'EPERM',
       });
