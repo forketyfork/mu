@@ -404,23 +404,48 @@ test('messages and inbox keep a bad upload reference unavailable per file', asyn
   t.after(() => store.close());
   store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
   const goodKey = '2026-12-15/00000000-0000-4000-8000-000000000002.txt';
+  const imageData = pngImage(3, 2);
   const message = store.addMessage('bad-upload-reference', 'user', '@lead inspect these', 'dm-lead', {
     files: [
       { name: 'broken.txt', bytes: 5, key: '2026-12-15/00000000-0000-4000-8000-000000000001.txt' },
       { name: 'good.txt', bytes: 4, key: goodKey },
+    ],
+    images: [
+      {
+        type: 'image/png',
+        width: 3,
+        height: 2,
+        bytes: imageData.length,
+        data: imageData,
+        name: 'broken.png',
+        key: '2026-12-15/00000000-0000-4000-8000-000000000003.png',
+      },
     ],
   });
   const row = store.db.prepare('SELECT data FROM messages WHERE id=?').get(message.id);
   if (!row || typeof row.data !== 'string') throw new Error('Stored message was not found');
   const stored = JSON.parse(row.data);
   stored.files[0].key = 'bad-reference';
+  stored.images[0].key = 'bad-reference';
   store.db.prepare('UPDATE messages SET data=? WHERE id=?').run(JSON.stringify(stored), message.id);
+  store.db
+    .prepare('INSERT INTO message_images (message_id,position,data) VALUES (?,?,?)')
+    .run(message.id, 1, imageData);
 
   const reads = [store.messages(10, 'dm-lead')[0], store.inbox('lead')[0]];
   for (const read of reads) {
     assert.equal(read.id, message.id);
     assert.deepEqual(read.files[0], { name: 'broken.txt', bytes: 5, unavailable: true });
     assert.deepEqual(read.files[1], { name: 'good.txt', bytes: 4, key: goodKey, path: uploads.pathFor(goodKey) });
+    assert.deepEqual(read.images[0], {
+      type: 'image/png',
+      width: 3,
+      height: 2,
+      bytes: imageData.length,
+      name: 'broken.png',
+      unavailable: true,
+    });
     assert.match(filePlaceholder(read.files[0], read.id, 1), /unavailable/);
+    assert.equal(store.messageImage(read.id, 1), null);
   }
 });
