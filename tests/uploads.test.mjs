@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { lstat, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, ROOT } from '../src/server.mjs';
-import { UploadStore, MAX_MESSAGE_FILES, MAX_UPLOAD_BYTES, uploadExtension, uploadName } from '../src/uploads.mjs';
+import {
+  UploadStore,
+  MAX_MESSAGE_FILES,
+  MAX_PENDING_AGE_MS,
+  MAX_UPLOAD_BYTES,
+  filePlaceholder,
+  uploadExtension,
+  uploadName,
+} from '../src/uploads.mjs';
+import { Store } from '../src/store.mjs';
 import { MAX_IMAGES } from '../src/images.mjs';
 import { main } from '../src/cli.mjs';
 import { pngImage } from './image-fixture.mjs';
@@ -319,4 +328,99 @@ test('upload staging removes abandoned files on restart, preserves attached file
   await assert.rejects(readFile(abandoned.stagingPath), { code: 'ENOENT' });
   await assert.rejects(() => restarted.readPath(abandoned.stagingPath), { status: 404 });
   assert.equal((await restarted.read(attached.key)).toString(), 'bc');
+});
+
+test('a new upload drops staged files older than an hour before enforcing pending limits', async (t) => {
+  const dataDir = await shortTempDir(t, 'uploads-expiry');
+  const store = new UploadStore(dataDir, { maxPendingUploads: 1, maxPendingBytes: 10 });
+  await store.initialize();
+  const stale = await store.stage(Buffer.from('old'), 'old.txt');
+  const entry = store.pending.get(stale.id);
+  assert.ok(entry);
+  entry.createdAt = Date.now() - MAX_PENDING_AGE_MS - 1;
+
+  const fresh = await store.stage(Buffer.from('new'), 'new.txt');
+
+  assert.deepEqual([...store.pending.keys()], [fresh.id]);
+  assert.equal(store.pendingBytes, 3);
+  await assert.rejects(readFile(stale.stagingPath), { code: 'ENOENT' });
+});
+
+test('a failed post restores staged uploads for a retry', async (t) => {
+  const port = await freePort();
+  const dataDir = await shortTempDir(t, 'uploads-restore');
+  const app = await createApp({
+    home: await temporaryMuHome(t),
+    port,
+    dataDir,
+    chatFactory: (options) => new FakeChat(options),
+    pricing: offlinePricing(),
+    platform: 'darwin',
+  });
+  await app.start();
+  app.runner.paused = true;
+  app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
+  t.after(async () => {
+    app.runner.active.clear();
+    await app.close();
+  });
+  const url = `http://127.0.0.1:${port}`;
+  const user = userHeaders(app);
+  const stagedResponse = await fetch(`${url}/api/uploads`, {
+    method: 'POST',
+    headers: { ...user, 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent('notes.txt') },
+    body: Buffer.from('hello'),
+  });
+  assert.equal(stagedResponse.status, 201);
+  const staged = await stagedResponse.json();
+  const post = (text) =>
+    fetch(`${url}/api/messages`, {
+      method: 'POST',
+      headers: { ...user, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: 'dm-lead', text, uploads: [staged.id] }),
+    });
+  const uploadsDirectory = join(dataDir, 'uploads');
+  const stagingDirectory = join(uploadsDirectory, 'staging');
+
+  const failed = await post('@ghost look');
+  assert.equal(failed.status, 400);
+  assert.deepEqual(await readdir(stagingDirectory), [staged.id]);
+  const dayDirectories = (await readdir(uploadsDirectory)).filter((name) => name !== 'staging');
+  assert.equal(dayDirectories.length, 1);
+  assert.deepEqual(await readdir(join(uploadsDirectory, dayDirectories[0])), []);
+
+  const retried = await post('@lead look');
+  assert.equal(retried.status, 201);
+  const message = await retried.json();
+  assert.deepEqual(await readFile(message.files[0].path), Buffer.from('hello'));
+  assert.deepEqual(await readdir(stagingDirectory), []);
+});
+
+test('messages and inbox keep a bad upload reference unavailable per file', async (t) => {
+  const dataDir = await shortTempDir(t, 'uploads-bad-reference');
+  const uploads = new UploadStore(dataDir);
+  await uploads.initialize();
+  const store = new Store(':memory:', { uploads });
+  t.after(() => store.close());
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
+  const goodKey = '2026-12-15/00000000-0000-4000-8000-000000000002.txt';
+  const message = store.addMessage('bad-upload-reference', 'user', '@lead inspect these', 'dm-lead', {
+    files: [
+      { name: 'broken.txt', bytes: 5, key: '2026-12-15/00000000-0000-4000-8000-000000000001.txt' },
+      { name: 'good.txt', bytes: 4, key: goodKey },
+    ],
+  });
+  const row = store.db.prepare('SELECT data FROM messages WHERE id=?').get(message.id);
+  if (!row || typeof row.data !== 'string') throw new Error('Stored message was not found');
+  const stored = JSON.parse(row.data);
+  stored.files[0].key = 'bad-reference';
+  store.db.prepare('UPDATE messages SET data=? WHERE id=?').run(JSON.stringify(stored), message.id);
+
+  const reads = [store.messages(10, 'dm-lead')[0], store.inbox('lead')[0]];
+  for (const read of reads) {
+    assert.equal(read.id, message.id);
+    assert.deepEqual(read.files[0], { name: 'broken.txt', bytes: 5, unavailable: true });
+    assert.deepEqual(read.files[1], { name: 'good.txt', bytes: 4, key: goodKey, path: uploads.pathFor(goodKey) });
+    assert.match(filePlaceholder(read.files[0], read.id, 1), /unavailable/);
+  }
 });

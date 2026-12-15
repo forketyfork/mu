@@ -35,33 +35,38 @@ export function createMessageFiles({ document, window, fetchFile }) {
       );
       const status = node(document, 'span', 'message-file-error');
       status.setAttribute('role', 'status');
-      const download = /** @type {HTMLButtonElement} */ (
-        node(document, 'button', 'text-button message-file-download', 'Download')
-      );
-      download.type = 'button';
-      download.setAttribute('aria-label', `Download ${file.name}`);
-      const save = async () => {
-        download.disabled = true;
-        status.textContent = '';
-        try {
-          const blob = await fetchFile(`/api/messages/${message.id}/files/${index + 1}`);
-          const url = window.URL.createObjectURL(blob);
-          const link = /** @type {HTMLAnchorElement} */ (node(document, 'a', 'message-file-link'));
-          link.href = url;
-          link.download = file.name;
-          link.hidden = true;
-          document.body.append(link);
-          link.click();
-          link.remove();
-          window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
-        } catch (error) {
-          status.textContent = `Could not download: ${error.message}`;
-        } finally {
-          download.disabled = false;
-        }
-      };
-      download.addEventListener('click', () => void save());
-      item.append(download, status);
+      if (file.unavailable) {
+        status.textContent = 'File unavailable';
+        item.append(status);
+      } else {
+        const download = /** @type {HTMLButtonElement} */ (
+          node(document, 'button', 'text-button message-file-download', 'Download')
+        );
+        download.type = 'button';
+        download.setAttribute('aria-label', `Download ${file.name}`);
+        const save = async () => {
+          download.disabled = true;
+          status.textContent = '';
+          try {
+            const blob = await fetchFile(`/api/messages/${message.id}/files/${index + 1}`);
+            const url = window.URL.createObjectURL(blob);
+            const link = /** @type {HTMLAnchorElement} */ (node(document, 'a', 'message-file-link'));
+            link.href = url;
+            link.download = file.name;
+            link.hidden = true;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+          } catch (error) {
+            status.textContent = `Could not download: ${error.message}`;
+          } finally {
+            download.disabled = false;
+          }
+        };
+        download.addEventListener('click', () => void save());
+        item.append(download, status);
+      }
       list.append(item);
     }
     return list;

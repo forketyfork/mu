@@ -204,7 +204,7 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     await evaluate(
       `[...document.querySelectorAll('#composer-files .composer-file-name')].map((item) => item.textContent)`,
     ),
-    ['green.png', 'notes.md', 'image.png', 'pasted-file-4', 'yellow.png', 'readme.txt'],
+    ['green.png', 'notes.md', 'image.png', 'pasted-image-4.png', 'yellow.png', 'readme.txt'],
   );
   assert.equal(await evaluate(`document.querySelector('#team-chat').classList.contains('dropping')`), false);
   // A file dropped outside the chat leaves the dashboard and its pictures in place instead of being opened.
@@ -245,7 +245,7 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
   );
   assert.deepEqual(
     sent.files.map(({ name }) => name),
-    ['green.png', 'notes.md', 'image.png', 'pasted-file-4', 'yellow.png', 'readme.txt'],
+    ['green.png', 'notes.md', 'image.png', 'pasted-image-4.png', 'yellow.png', 'readme.txt'],
   );
   assert.ok(sent.files.every(({ path }) => path.startsWith(join(dataDir, 'uploads'))));
   assert.match(sent.text, /^Three more\./);

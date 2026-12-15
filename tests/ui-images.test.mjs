@@ -98,6 +98,24 @@ test('a message shows a thumbnail per picture, fetched with the credential, and 
   assert.equal(ui.requests.filter((request) => request.path === '/api/messages/3/images/1').length, 1);
 });
 
+test('a message marks an unavailable upload without hiding its other files', async (t) => {
+  const state = initialState();
+  state.messages.push({
+    ...message(3),
+    files: [
+      { name: 'missing.txt', bytes: 5, unavailable: true },
+      { name: 'available.txt', bytes: 9 },
+    ],
+  });
+  const ui = await fixture(t, { initial: state });
+  await openChat(ui);
+  const files = [...ui.window.document.querySelectorAll('#messages [data-message="3"] .message-file')];
+  assert.equal(files.length, 2);
+  assert.equal(files[0].querySelector('.message-file-error').textContent, 'File unavailable');
+  assert.equal(files[0].querySelector('.message-file-download'), null);
+  assert.equal(files[1].querySelector('.message-file-download').textContent, 'Download');
+});
+
 const file = (window, bytes, name, type) => new window.File([bytes], name, { type });
 
 const strip = (ui) =>
@@ -272,9 +290,22 @@ test('the composer names pasted files that have no browser filename', async (t) 
   Object.defineProperty(event, 'clipboardData', { value: { files: [pasted], types: ['Files'] } });
   ui.$('#message-input').dispatchEvent(event);
   await settle();
-  assert.deepEqual(strip(ui), ['pasted-file-1']);
+  assert.deepEqual(strip(ui), ['pasted-image-1.png']);
   assert.equal(ui.$('#chat-error').textContent, '');
   assert.ok(ui.$('#composer-files .composer-file-picture'));
+});
+
+test('a nameless pasted file gets the extension of its sniffed image type', async (t) => {
+  const ui = await fixture(t);
+  await openChat(ui);
+  const pasted = file(ui.window, BLUE, '', 'image/jpeg');
+  const event = new ui.window.Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { files: [pasted], types: ['Files'] } });
+  ui.$('#message-input').dispatchEvent(event);
+  await settle();
+  assert.deepEqual(strip(ui), ['pasted-image-1.png']);
+  assert.equal(ui.$('#chat-error').textContent, '');
+  assert.equal(ui.$('#composer-files .composer-file-picture'), null);
 });
 
 test('a dashboard reports when the running service does not have the upload endpoint', async (t) => {

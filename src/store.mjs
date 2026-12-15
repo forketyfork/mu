@@ -397,8 +397,16 @@ export class Store extends EventEmitter {
   withUploadPaths(message) {
     if (!this.uploads) return message;
     const withPath = (file) => {
-      const key = this.uploadKey(file);
-      return key ? { ...file, key, path: this.uploads.pathFor(key) } : file;
+      try {
+        const key = this.uploadKey(file);
+        return key ? { ...file, key, path: this.uploads.pathFor(key) } : file;
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        const unavailable = { ...file, unavailable: true };
+        delete unavailable.key;
+        delete unavailable.path;
+        return unavailable;
+      }
     };
     return {
       ...message,
@@ -563,6 +571,7 @@ export class Store extends EventEmitter {
       throw error;
     }
     const image = message?.images?.[position - 1];
+    if (image?.unavailable) return null;
     if (image?.key) {
       if (!this.uploads) throw new Error('UploadStore is required to read uploaded images');
       try {

@@ -9,6 +9,7 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 export const MAX_MESSAGE_FILES = 10;
 export const MAX_PENDING_UPLOADS = 50;
 export const MAX_PENDING_BYTES = 200 * 1024 * 1024;
+export const MAX_PENDING_AGE_MS = 60 * 60 * 1000;
 
 // Reject invisible Unicode data as well as terminal controls and path separators in displayed names.
 const HIDDEN_NAME_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\u{E0100}-\u{E01EF}]/u;
@@ -226,6 +227,7 @@ export class UploadStore {
     if (!this.initialized) throw new Error('UploadStore must be initialized before staging files');
     checkedBytes(data);
     const cleanName = checkedName(name);
+    await this.dropStale();
     if (this.pending.size >= this.maxPendingUploads)
       throw bad(`Mu can stage at most ${this.maxPendingUploads} files; send or remove a staged file first`, 413);
     if (this.pendingBytes + data.length > this.maxPendingBytes)
@@ -239,6 +241,7 @@ export class UploadStore {
       name: cleanName,
       bytes: data.length,
       stagingPath,
+      createdAt: Date.now(),
       ...(image && { image: { type: image.type, width: image.width, height: image.height, bytes: image.bytes } }),
     };
     this.pendingBytes += data.length;
@@ -260,6 +263,16 @@ export class UploadStore {
       throw error;
     }
     return file;
+  }
+
+  async dropStale() {
+    const cutoff = Date.now() - MAX_PENDING_AGE_MS;
+    for (const file of this.pending.values()) {
+      if (file.createdAt > cutoff) continue;
+      await rm(file.stagingPath, { force: true });
+      this.pending.delete(file.id);
+      this.pendingBytes -= file.bytes;
+    }
   }
 
   /** @param {unknown} ids */
@@ -343,13 +356,15 @@ export class UploadStore {
   }
 }
 
-/** @typedef {{id: string, name: string, bytes: number, stagingPath: string, image?: {type: string, width: number, height: number, bytes: number}}} StagedUpload */
+/** @typedef {{id: string, name: string, bytes: number, stagingPath: string, createdAt: number, image?: {type: string, width: number, height: number, bytes: number}}} StagedUpload */
 /** @typedef {{id: string, name: string, bytes: number, key: string, path: string, image?: {type: string, width: number, height: number, bytes: number}}} UploadedFile */
 
-/** @param {{name: string, bytes: number, path: string}} file @param {number} [messageId] @param {number} [position] */
+/** @param {{name: string, bytes: number, path?: string, unavailable?: boolean}} file @param {number} [messageId] @param {number} [position] */
 export const filePlaceholder = (file, messageId, position) =>
-  `[Attached file ${JSON.stringify(file.name)} (${sizeLabel(file.bytes)}): ${JSON.stringify(file.path)}${
-    messageId === undefined || position === undefined
+  `[Attached file ${JSON.stringify(file.name)} (${sizeLabel(file.bytes)}): ${
+    file.unavailable ? 'unavailable' : JSON.stringify(file.path)
+  }${
+    file.unavailable || messageId === undefined || position === undefined
       ? ''
       : `; if this path is not readable, retrieve it with node "$MU_CLI" file --message ${messageId} --index ${position} --out FILE`
   }]`;
