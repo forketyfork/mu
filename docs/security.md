@@ -93,10 +93,18 @@ A flaw in a rendering library would give script inside that frame, which can rea
 
 [Pictures in messages](dashboard.md#chat) come from you or from an agent, so Mu treats their bytes as untrusted:
 
-- Mu reads the format from the bytes and keeps only PNG, JPEG, GIF and WebP stills, of at most 8 MiB and 8000 pixels on a side. It refuses SVG, which can carry script, and it never trusts a file name or a declared type.
+- Mu reads the format from the bytes and uses only PNG, JPEG, GIF and WebP stills, of at most 8 MiB and 8000 pixels on a side, as images. Every other file, including SVG, is a generic attachment and never goes to an image decoder in the dashboard.
 - The API serves a picture with exactly the type that Mu read, with `nosniff`, and with a policy that allows nothing and sandboxes the response. A browser that opens a picture's URL directly cannot be made to run it as a page.
 - Only members of the message's conversation, and you, can fetch a picture. The dashboard fetches it with your credential and shows it from a `blob:` URL of its own.
 - An agent gets the pictures of its own turn only. Codex and pi read them from files that exist only for the turn, in places that other agents' sandboxes cannot read; a service that was killed during a turn removes them when it starts again. See [Architecture](architecture.md#images-in-messages). Like the prompt text, each picture also stays in the session file of the agent's CLI, which Mu does not control: Claude Code keeps a scaled copy, Codex the picture itself.
+
+## Uploaded files
+
+The dashboard accepts any file up to 20 MiB, and a message can carry up to ten files and four supported still images. The original name is checked for controls and paths, shown only as text, and never becomes part of the stored path. Mu writes bytes beneath `uploads/` using a random name, mode 0600, and directories with mode 0700. Messages give the receiving agent the absolute path and display name.
+
+The file endpoint checks the caller's conversation membership and always sends `application/octet-stream` with `Content-Disposition: attachment`, `nosniff` and a sandbox policy. The dashboard downloads through an authenticated request. It does not open the uploaded bytes as a page.
+
+Codex and pi are denied the whole data directory, so they receive the path but cannot read it with the current sandbox. Claude and unsandboxed adapters can read it under the service user's OS permissions. If Codex and pi must read uploads directly, the proposed change is a narrow read-only exception for `data/uploads/` in their sandbox profiles. Mu leaves that user-owned sandbox configuration unchanged.
 
 ## HTML attachments
 

@@ -226,10 +226,18 @@ test('the user posts pictures with a message, and only members of its conversati
     images: [{ data: base64(RED) }, ...Array.from({ length: 3 }, () => ({ data: base64(largest) }))],
   });
   assert.equal(posted.status, 201, JSON.stringify(posted.body).slice(0, 300));
-  assert.deepEqual(posted.body.images, [
-    { type: 'image/png', width: 3, height: 2, bytes: RED.length },
-    ...Array.from({ length: 3 }, () => ({ type: 'image/jpeg', width: 10, height: 10, bytes: MAX_IMAGE_BYTES })),
-  ]);
+  assert.deepEqual(
+    posted.body.images.map(({ type, width, height, bytes }) => ({ type, width, height, bytes })),
+    [
+      { type: 'image/png', width: 3, height: 2, bytes: RED.length },
+      ...Array.from({ length: 3 }, () => ({ type: 'image/jpeg', width: 10, height: 10, bytes: MAX_IMAGE_BYTES })),
+    ],
+  );
+  assert.deepEqual(
+    posted.body.images.map(({ name }) => name),
+    ['Image 1.png', 'Image 2.jpg', 'Image 3.jpg', 'Image 4.jpg'],
+  );
+  assert.ok(posted.body.images.every(({ path }) => path.startsWith(join(app.identity.dataDir, 'uploads'))));
   const id = posted.body.id;
 
   const fetchImage = (path, headers = {}) => fetch(`${url}${path}`, { headers });

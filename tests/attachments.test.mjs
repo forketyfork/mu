@@ -13,6 +13,7 @@ import {
   validateAttachment,
 } from '../src/attachments.mjs';
 import { ATTACHMENT_POLICY } from '../src/browser-policy.mjs';
+import { filePlaceholder } from '../src/uploads.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from './isolation.mjs';
@@ -142,6 +143,31 @@ test('the IRC line of a question carries its choices, and Mu records them apart 
   assert.deepEqual(recorded, [
     { from: 'lead', text: 'Merge it?', conversationId: 'common', meta: { choices: ['Yes', 'No'] } },
   ]);
+});
+
+test('the IRC line carries uploaded file paths, including images without in-memory bytes', async () => {
+  const lines = [];
+  const chat = new Chat({ onMessage: (_id, _from, text) => ({ text }) });
+  chat.state.connected = true;
+  chat.syncConversation = async () => {};
+  chat.getConversation = () => ({ id: 'common', kind: 'common', channel: '#mu', members: ['user'] });
+  chat.getConversations = () => [chat.getConversation()];
+  chat.connect = async () => ({
+    say: (_channel, text, tags) => {
+      lines.push(text);
+      queueMicrotask(() => chat.receive({ nick: 'user', target: '#mu', tags, message: text }));
+    },
+  });
+  const image = { type: 'image/png', width: 3, height: 2, bytes: 42 };
+  const files = [
+    { name: 'chart.png', bytes: 42, path: '/mu/data/uploads/2026-12-15/chart-id', image },
+    { name: 'notes.txt', bytes: 18, path: '/mu/data/uploads/2026-12-15/notes-id' },
+  ];
+  await chat.send('user', 'See these.', 'common', { images: [image], files });
+  assert.equal(
+    lines.join(''),
+    `See these.↵[Image 1 of 1: PNG, 3×2, 42 B; open the message in the Mu dashboard to see it]↵${filePlaceholder(files[0])}↵${filePlaceholder(files[1])}`,
+  );
 });
 
 class FakeChat extends EventEmitter {

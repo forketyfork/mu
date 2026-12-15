@@ -59,7 +59,8 @@ import { rawInput, toolView } from './tools.js';
 import { createPicker, enhanceSelects } from './picker.js';
 import { createVisualsView } from './visuals-view.js';
 import { createAttachments } from './attachments.js';
-import { createComposerImages, createMessageImages } from './images.js';
+import { createComposerFiles, createMessageImages } from './images.js';
+import { createMessageFiles } from './files.js';
 import { createMentionAutocomplete } from './mention-autocomplete.js';
 import { createMessageContexts } from './message-context.js';
 
@@ -333,12 +334,13 @@ async function request(path, options = {}) {
   const body = await response.json();
   if (response.status === 401)
     throw new Error(`This browser's sign-in is not valid for this Mu service. ${signInHelp}`);
-  if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`);
+  if (!response.ok)
+    throw Object.assign(new Error(body.error || `Request failed (${response.status}).`), { status: response.status });
   return body;
 }
 
-// A picture of a message: its bytes on success, and Mu's JSON error otherwise.
-async function requestImage(path) {
+// Bytes of a message file, fetched with the user's credential.
+async function requestBlob(path) {
   if (!userToken) throw new Error(`This browser is not signed in. ${signInHelp}`);
   const response = await fetch(path, { headers: { Authorization: `Bearer ${userToken}` } });
   if (response.ok) return response.blob();
@@ -346,6 +348,30 @@ async function requestImage(path) {
   if (response.status === 401)
     throw new Error(`This browser's sign-in is not valid for this Mu service. ${signInHelp}`);
   throw new Error(body.error || `Request failed (${response.status}).`);
+}
+
+async function uploadFile(file) {
+  if (!userToken) throw new Error(`This browser is not signed in. ${signInHelp}`);
+  const response = await fetch('/api/uploads', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  if (response.status === 404)
+    throw Object.assign(
+      new Error('This Mu service does not support file uploads yet. Restart Mu, then reload this page.'),
+      { status: 404 },
+    );
+  const body = await response.json();
+  if (response.status === 401)
+    throw new Error(`This browser's sign-in is not valid for this Mu service. ${signInHelp}`);
+  if (!response.ok)
+    throw Object.assign(new Error(body.error || `Upload failed (${response.status}).`), { status: response.status });
+  return body;
 }
 
 // The dashboard holds the messages of the conversations it opened, and those that arrived since the page loaded.
@@ -1126,14 +1152,21 @@ function openVisual(id, version = null) {
 }
 
 const attachments = createAttachments({ document, window, request });
-const messageImages = createMessageImages({ document, window, fetchImage: requestImage });
-const composerImages = createComposerImages({
+const messageImages = createMessageImages({ document, window, fetchImage: requestBlob });
+const messageFiles = createMessageFiles({ document, window, fetchFile: requestBlob });
+const composerFiles = createComposerFiles({
   document,
   window,
-  strip: $('composer-images'),
+  strip: $('composer-files'),
   conversation: () => conversationId,
+  upload: uploadFile,
+  discard: (id) => request(`/api/uploads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   onChange: () => renderConnection(),
   onError: (message) => showError('chat-error', message),
+  onProgress: (message) => {
+    $('file-upload-status').textContent = message;
+    $('file-upload-status').hidden = !message;
+  },
 });
 
 const visualsView = createVisualsView({
@@ -2483,6 +2516,8 @@ function messageRow(message, recipients) {
   if (stream) header.append(stream);
   main.append(header, markdown('message-text', message.text, recipients, { archivable: true }));
   if (message.images?.length) main.append(messageImages.element(message));
+  const files = messageFiles.element(message);
+  if (files) main.append(files);
   if (message.attachment) main.append(attachments.element(message));
   if (message.choices) main.append(choicesBlock(message));
   main.append(messageContexts.button(message));
@@ -2562,7 +2597,7 @@ function appendMessageRows(parent, messages) {
 
 // A message that only follows those shown is appended; anything else rebuilds the log.
 function renderMessages(arrivals = new Set()) {
-  composerImages.sync();
+  composerFiles.sync();
   const messages = conversationMessages(state.messages, conversationId);
   const loading = Boolean(conversationId) && !historyLoaded(conversationId);
   const signature = `${conversationId}:${loading ? 'loading' : messages.map((message) => message.id).join(',')}`;
@@ -3122,41 +3157,54 @@ $('message-form').addEventListener('submit', async (event) => {
   const sentConversationId = conversationId;
   sending = true;
   mentionSuggestions.close();
+  composerFiles.setBusy(true);
   renderConnection();
   showError('chat-error', '');
+  let entries = [];
   try {
-    const { entries, images } = await composerImages.payload(sentConversationId);
+    const payload = await composerFiles.payload(sentConversationId);
+    entries = payload.entries;
     const posted = await request('/api/messages', {
       method: 'POST',
-      body: JSON.stringify({ conversationId: sentConversationId, text, ...(images.length && { images }) }),
+      body: JSON.stringify({
+        conversationId: sentConversationId,
+        text,
+        ...(payload.uploads.length && { uploads: payload.uploads.map(({ id }) => id) }),
+      }),
     });
     drafts.delete(sentConversationId);
     if (conversationId === sentConversationId) {
       elements.input.value = '';
       forceScroll = true;
     }
-    // A service started before images existed posts the text and drops the pictures without an error; the pictures
-    // stay in the composer to be sent again.
-    if (images.length && posted.images?.length !== images.length)
+    // Keep local files if a service that predates uploads posted only the text.
+    if (payload.uploads.length && posted.files?.length !== payload.uploads.length)
       showError(
         'chat-error',
-        'Mu posted the message without its pictures: the running service is older than this page. Restart Mu, then send the pictures again.',
+        'Mu posted the message without its files: the running service is older than this page. Restart Mu, then send the files again.',
       );
-    else composerImages.sent(sentConversationId, entries);
+    else {
+      composerFiles.sent(sentConversationId, entries);
+      if (posted.deliveryNoticeError) showError('chat-error', posted.deliveryNoticeError);
+    }
   } catch (error) {
+    if (error.status === 404) composerFiles.forget(entries);
     showError('chat-error', `Message not sent: ${error.message}`);
   } finally {
     sending = false;
+    composerFiles.setBusy(false);
+    $('file-upload-status').hidden = true;
+    $('file-upload-status').textContent = '';
     updateInput();
     elements.input.focus();
   }
 });
 
-// Pictures join the message in the composer from the file picker, a paste, or a drop anywhere on the chat.
-$('attach-images').addEventListener('click', () => $('image-input').click());
-$('image-input').addEventListener('change', () => {
-  composerImages.add($('image-input').files);
-  $('image-input').value = '';
+// Files join the message in the composer from the file picker, a paste, or a drop anywhere on the chat.
+$('attach-files').addEventListener('click', () => $('file-input').click());
+$('file-input').addEventListener('change', () => {
+  composerFiles.add($('file-input').files);
+  $('file-input').value = '';
   elements.input.focus();
 });
 // A copied picture comes alone, while a copy from a document can hold a rendering of its text as a picture beside the
@@ -3166,7 +3214,7 @@ elements.input.addEventListener('paste', (event) => {
   const files = [...(data?.files ?? [])];
   if (!files.length || data.types.includes('text/plain')) return;
   event.preventDefault();
-  composerImages.add(files);
+  composerFiles.add(files);
 });
 const chatPane = $('team-chat');
 const carriesFiles = (event) => event.dataTransfer?.types.includes('Files');
@@ -3183,7 +3231,7 @@ chatPane.addEventListener('drop', (event) => {
   chatPane.classList.remove('dropping');
   if (!carriesFiles(event) || !conversationId) return;
   event.preventDefault();
-  composerImages.add(event.dataTransfer.files);
+  composerFiles.add(event.dataTransfer.files);
   elements.input.focus();
 });
 // A file dropped anywhere else would make the browser open it in place of the dashboard, with every draft.

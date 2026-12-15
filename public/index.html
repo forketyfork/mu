@@ -658,7 +658,8 @@
                     required
                   ></textarea>
                 </div>
-                <ul class="composer-images" id="composer-images" aria-label="Images to send" hidden></ul>
+                <ul class="composer-files" id="composer-files" aria-label="Files to send" hidden></ul>
+                <p class="composer-upload-status" id="file-upload-status" role="status" aria-live="polite" hidden></p>
                 <div class="composer-controls">
                   <div class="mention-controls">
                     <button
@@ -673,22 +674,16 @@
                     ><button
                       class="mention-button attach-button"
                       type="button"
-                      id="attach-images"
-                      aria-label="Attach images"
-                      title="Attach images: PNG, JPEG, GIF or WebP, up to 4. You can also paste or drop them."
+                      id="attach-files"
+                      aria-label="Attach files"
+                      title="Attach files: up to 10 files, 20 MiB each. You can also paste images or drop files."
                     >
                       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                        <rect x="3" y="4" width="14" height="12" rx="2" />
-                        <circle cx="7.5" cy="8.5" r="1.5" />
-                        <path d="M3.5 14.5l4-4 3 3 2-2 4 4" />
+                        <path d="m7.8 10.8 5.3-5.3a3 3 0 0 1 4.2 4.2l-7.5 7.5a5 5 0 0 1-7.1-7.1l7.2-7.2" />
                       </svg></button
-                    ><input
-                      type="file"
-                      id="image-input"
-                      accept="image/png,image/jpeg,image/gif,image/webp"
-                      multiple
-                      hidden
-                    /><span class="composer-identity">Sending as <strong>you</strong></span>
+                    ><input type="file" id="file-input" multiple hidden /><span class="composer-identity"
+                      >Sending as <strong>you</strong></span
+                    >
                   </div>
                   <p class="composer-hint" id="composer-hint">
                     <span class="composer-hint-instruction"

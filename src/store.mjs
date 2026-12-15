@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 
 // Every table keeps its record as JSON text in the data column.
 const parseData = (row) => JSON.parse(/** @type {string} */ (row.data));
@@ -291,12 +292,13 @@ export class Store extends EventEmitter {
     return this.agent(id);
   }
   // `attachment` is a checked HTML attachment, { type, title, html }; see src/attachments.mjs. `images` are checked
-  // pictures, { type, width, height, bytes, data }; see src/images.mjs. `choices` are the
+  // pictures, { type, width, height, bytes, data, path? }; see src/images.mjs. `files` are private upload records
+  // that keep their original display name and generated path; see src/uploads.mjs. `choices` are the
   // labelled answers an agent offers the user; `answers` and `choice` mark the user's message that picked one of them,
   // by the ID of the question. Messages never change, so whether a question is answered is read from its answer.
   addMessage(transportId, from, text, conversationId = 'common', meta = {}) {
-    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: import('./images.mjs').ImageUpload[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
-    const { autoRouted = false, attachment, images, choices, answers, choice, turnConversationId } = meta;
+    /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: {type: string, width: number, height: number, bytes?: number, data?: Buffer, path?: string, name?: string}[], files?: import('./uploads.mjs').UploadedFile[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
+    const { autoRouted = false, attachment, images, files, choices, answers, choice, turnConversationId } = meta;
     const existing = this.db.prepare('SELECT id,data FROM messages WHERE transport_id=?').get(transportId);
     if (existing) return { id: existing.id, ...parseData(existing) };
     const conversation = this.conversation(conversationId);
@@ -314,7 +316,17 @@ export class Store extends EventEmitter {
         attachment: { type: attachment.type, title: attachment.title, bytes: Buffer.byteLength(attachment.html) },
       }),
       ...(images?.length && {
-        images: images.map(({ type, width, height, data }) => ({ type, width, height, bytes: data.length })),
+        images: images.map(({ type, width, height, data, bytes, path, name }) => ({
+          type,
+          width,
+          height,
+          bytes: bytes ?? data?.length,
+          ...(path && { path }),
+          ...(name && { name }),
+        })),
+      }),
+      ...(files?.length && {
+        files: files.map(({ name, bytes, path, image }) => ({ name, bytes, path, ...(image && { image }) })),
       }),
       ...(choices && { choices }),
       ...(answers !== undefined && { answers, choice }),
@@ -335,10 +347,12 @@ export class Store extends EventEmitter {
         .run(message.id, text, conversationId);
       if (attachment)
         this.db.prepare('INSERT INTO attachments (message_id,html) VALUES (?,?)').run(message.id, attachment.html);
-      for (const [index, image] of (images ?? []).entries())
-        this.db
-          .prepare('INSERT INTO message_images (message_id,position,data) VALUES (?,?,?)')
-          .run(message.id, index + 1, image.data);
+      for (const [index, image] of (images ?? []).entries()) {
+        if (!image.path)
+          this.db
+            .prepare('INSERT INTO message_images (message_id,position,data) VALUES (?,?,?)')
+            .run(message.id, index + 1, image.data);
+      }
       for (const agent of this.agents()) {
         const addressed =
           (conversation.kind === 'direct' && from !== 'system') ||
@@ -507,6 +521,9 @@ export class Store extends EventEmitter {
    * @returns {Buffer | null}
    */
   messageImage(messageId, position) {
+    const message = this.message(messageId);
+    const path = message?.images?.[position - 1]?.path;
+    if (path) return readFileSync(path);
     const row = this.db
       .prepare('SELECT data FROM message_images WHERE message_id=? AND position=?')
       .get(messageId, position);

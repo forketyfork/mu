@@ -13,13 +13,18 @@ export const IMAGE_TYPES = Object.freeze({
 });
 export const MAX_IMAGES = 4;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_FILES = 10;
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+// Match the server's display-name checks before a hostile name reaches the composer UI.
+// eslint-disable-next-line no-control-regex -- controls and direction marks can hide or reorder a displayed filename
+const NAME_CONTROLS = /[\0-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
 // The box a thumbnail fits in; the viewer shows the picture as large as the window allows.
 const THUMBNAIL_WIDTH = 320;
 const THUMBNAIL_HEIGHT = 240;
 // The pictures the dashboard keeps after fetching them, so that a rebuilt chat does not fetch them again.
 const CACHE_BYTES = 96 * 1024 * 1024;
 
-/** @typedef {{ type: string, width: number, height: number, bytes: number }} ImageInfo */
+/** @typedef {{ type: string, width: number, height: number, bytes: number, name?: string, path?: string }} ImageInfo */
 
 /** "PNG, 1280×720, 230.4 KiB" @param {ImageInfo} image */
 export const imageLabel = (image) =>
@@ -36,6 +41,46 @@ function node(document, tag, className, text) {
   element.className = className;
   if (text !== undefined) element.textContent = text;
   return element;
+}
+
+/** A declared image type is only a preview hint; match it to the file signature before using an image decoder. */
+/** @param {File} file */
+async function hasImageSignature(file) {
+  const bytes = new Uint8Array(await file.slice(0, 30).arrayBuffer());
+  const startsWith = (offset, value) =>
+    [...value].every((character, index) => bytes[offset + index] === character.charCodeAt(0));
+  switch (file.type) {
+    case 'image/png':
+      return startsWith(0, '\x89PNG\r\n\x1a\n');
+    case 'image/jpeg':
+      return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case 'image/gif':
+      return startsWith(0, 'GIF87a') || startsWith(0, 'GIF89a');
+    case 'image/webp':
+      return startsWith(0, 'RIFF') && startsWith(8, 'WEBP');
+    default:
+      return false;
+  }
+}
+
+/** @param {string} name */
+function validUploadName(name) {
+  return (
+    name.isWellFormed() &&
+    !!name.trim() &&
+    [...name].length <= 255 &&
+    new TextEncoder().encode(name).length <= 1024 &&
+    name !== '.' &&
+    name !== '..' &&
+    !name.includes('/') &&
+    !name.includes('\\') &&
+    !NAME_CONTROLS.test(name)
+  );
+}
+
+/** @param {string} name */
+function visibleFileName(name) {
+  return name.replace(NAME_CONTROLS, (character) => `U+${character.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 /**
@@ -148,6 +193,7 @@ export function createMessageImages({ document, window, fetchImage }) {
       caption,
       button('text-button image-viewer-previous', 'Previous', 'Show the previous image', () => step(-1)),
       button('text-button image-viewer-next', 'Next', 'Show the next image', () => step(1)),
+      button('text-button image-viewer-download', 'Download', 'Download this image', downloadCurrent),
       button('icon-button image-viewer-close', '×', 'Close the image', () => viewer.close()),
     );
     const stage = node(document, 'div', 'image-viewer-stage');
@@ -176,6 +222,33 @@ export function createMessageImages({ document, window, fetchImage }) {
     if (count > 1) open(shown.message, (shown.index + delta + count) % count);
   }
 
+  async function downloadCurrent() {
+    if (!shown) return;
+    const { message, index } = shown;
+    const image = message.images[index];
+    const dialog = viewerElement();
+    const button = /** @type {HTMLButtonElement} */ (dialog.querySelector('.image-viewer-download'));
+    const error = dialog.querySelector('.image-viewer-error');
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      const blob = await picture(message.id, index + 1, image);
+      const url = window.URL.createObjectURL(blob);
+      const link = /** @type {HTMLAnchorElement} */ (node(document, 'a', 'image-viewer-link'));
+      link.href = url;
+      link.download = image.name || `image-${message.id}-${index + 1}`;
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      error.textContent = `The image could not be downloaded: ${failure.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   /**
    * Shows picture `index`, from 0, of `message` in the viewer.
    * @param {any} message
@@ -187,13 +260,15 @@ export function createMessageImages({ document, window, fetchImage }) {
     const count = message.images.length;
     shown = { message, index };
     dialog.querySelector('.image-viewer-caption').textContent =
-      `Image ${index + 1} of ${count} from ${message.from === 'user' ? 'you' : message.from} · ${imageLabel(image)}`;
+      `Image ${index + 1} of ${count} from ${message.from === 'user' ? 'you' : message.from} · ${image.name ? `${image.name} · ` : ''}${imageLabel(image)}`;
+    const download = /** @type {HTMLButtonElement} */ (dialog.querySelector('.image-viewer-download'));
+    download.setAttribute('aria-label', `Download ${image.name || `image ${index + 1}`}`);
     for (const control of dialog.querySelectorAll('.image-viewer-previous, .image-viewer-next'))
       /** @type {HTMLElement} */ (control).hidden = count < 2;
     const img = /** @type {HTMLImageElement} */ (dialog.querySelector('.image-viewer-image'));
     const error = dialog.querySelector('.image-viewer-error');
     img.removeAttribute('src');
-    img.alt = `Image ${index + 1} of message #${message.id}`;
+    img.alt = image.name || `Image ${index + 1} of message #${message.id}`;
     img.width = image.width;
     img.height = image.height;
     error.textContent = '';
@@ -218,7 +293,8 @@ export function createMessageImages({ document, window, fetchImage }) {
       const tile = /** @type {HTMLButtonElement} */ (node(document, 'button', 'message-image'));
       tile.type = 'button';
       tile.dataset.image = `${message.id}/${index + 1}`;
-      const label = `Image ${index + 1} of ${count}: ${imageLabel(image)}`;
+      const name = image.name || `Image ${index + 1}`;
+      const label = `Image ${index + 1} of ${count}: ${name} · ${imageLabel(image)}`;
       tile.setAttribute('aria-label', `Open ${label}`);
       tile.title = label;
       // The thumbnail takes its final size before the picture arrives, so the chat does not jump when it loads.
@@ -227,7 +303,7 @@ export function createMessageImages({ document, window, fetchImage }) {
       img.alt = '';
       img.style.width = `${Math.max(1, Math.round(image.width * scale))}px`;
       img.style.aspectRatio = `${image.width} / ${image.height}`;
-      tile.append(img);
+      tile.append(img, node(document, 'span', 'message-image-name', name));
       tile.addEventListener('click', () => open(message, index));
       whenNear(tile, () =>
         picture(message.id, index + 1, image).then(
@@ -247,38 +323,34 @@ export function createMessageImages({ document, window, fetchImage }) {
 }
 
 /**
- * Reads a file as base64, as a message request carries a picture.
- * @param {Window & typeof globalThis} window
- * @param {Blob} file
- * @returns {Promise<string>}
- */
-function base64(window, file) {
-  return new Promise((resolve, reject) => {
-    const reader = new window.FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      resolve(url.slice(url.indexOf(',') + 1));
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-/**
- * The pictures that the user added to the composer, by conversation, as its draft text is. They stay in this page
- * only, until the message that carries them is sent.
+ * The files that the user added to the composer, by conversation, as its draft text is. They stay in this page only,
+ * until the message that carries them is sent.
  * @param {object} options
  * @param {Document} options.document
  * @param {Window & typeof globalThis} options.window
- * @param {HTMLElement} options.strip The list that previews the pictures of the shown conversation.
+ * @param {HTMLElement} options.strip The list that previews the files of the shown conversation.
  * @param {() => string | null} options.conversation The conversation that the composer writes to.
+ * @param {(file: File) => Promise<{id: string}>} options.upload Stores a file under Mu's uploads directory.
+ * @param {(id: string) => Promise<unknown>} options.discard Removes a staged upload after a failed message.
+ * @param {(message: string) => void} options.onProgress
  * @param {() => void} options.onChange
  * @param {(message: string) => void} options.onError Shows why a file was not added, or clears that with ''.
  */
-export function createComposerImages({ document, window, strip, conversation, onChange, onError }) {
-  /** @type {Map<string, { file: File, url: string }[]>} */
+export function createComposerFiles({
+  document,
+  window,
+  strip,
+  conversation,
+  upload,
+  discard,
+  onChange,
+  onError,
+  onProgress,
+}) {
+  /** @type {Map<string, { file: File, url: string | null, preview: boolean, uploadId?: string }[]>} */
   const pending = new Map();
-  // The conversation whose pictures the strip shows.
+  let busy = false;
+  // The conversation whose files the strip shows.
   /** @type {string | null} */
   let shown = null;
 
@@ -287,26 +359,35 @@ export function createComposerImages({ document, window, strip, conversation, on
     const list = (shown && pending.get(shown)) || [];
     strip.replaceChildren(
       ...list.map((entry, index) => {
-        const item = node(document, 'li', 'composer-image');
-        const img = /** @type {HTMLImageElement} */ (node(document, 'img', 'composer-image-picture'));
-        img.src = entry.url;
-        img.alt = '';
-        const name = entry.file.name || `Image ${index + 1}`;
-        const remove = /** @type {HTMLButtonElement} */ (node(document, 'button', 'composer-image-remove', '×'));
+        const item = node(document, 'li', 'composer-file');
+        if (entry.preview && entry.url) {
+          const img = /** @type {HTMLImageElement} */ (node(document, 'img', 'composer-file-picture'));
+          img.src = entry.url;
+          img.alt = '';
+          item.append(img);
+        } else {
+          const extension = entry.file.name.split('.').at(-1);
+          item.append(
+            node(
+              document,
+              'span',
+              'composer-file-icon',
+              extension && extension !== entry.file.name ? extension.slice(0, 5).toUpperCase() : 'FILE',
+            ),
+          );
+        }
+        const name = entry.file.name || `File ${index + 1}`;
+        const remove = /** @type {HTMLButtonElement} */ (node(document, 'button', 'composer-file-remove', '×'));
         remove.type = 'button';
         remove.setAttribute('aria-label', `Remove ${name}`);
+        remove.disabled = busy;
         remove.addEventListener('click', () => {
           removeEntry(entry);
           strip.closest('form')?.querySelector('textarea')?.focus();
         });
         item.append(
-          img,
-          node(
-            document,
-            'span',
-            'composer-image-name',
-            `${name} · ${IMAGE_TYPES[entry.file.type]} · ${formatBytes(entry.file.size)}`,
-          ),
+          node(document, 'span', 'composer-file-name', name),
+          node(document, 'span', 'composer-file-size', formatBytes(entry.file.size)),
           remove,
         );
         return item;
@@ -318,7 +399,9 @@ export function createComposerImages({ document, window, strip, conversation, on
   function removeEntry(entry) {
     const id = conversation();
     const list = (pending.get(id) ?? []).filter((item) => item !== entry);
-    window.URL.revokeObjectURL(entry.url);
+    if (entry.url) window.URL.revokeObjectURL(entry.url);
+    if (entry.uploadId)
+      discard(entry.uploadId).catch((error) => onError(`Could not remove ${entry.file.name}: ${error.message}`));
     if (list.length) pending.set(id, list);
     else pending.delete(id);
     render();
@@ -326,52 +409,89 @@ export function createComposerImages({ document, window, strip, conversation, on
   }
 
   return {
-    /**
-     * Adds the pictures among `files` to the shown conversation's message; says why it leaves out any other.
-     * @param {Iterable<File>} files
-     */
+    /** Adds files to the shown conversation's message and says why it leaves out any that exceed its limits.
+     * @param {Iterable<File>} files */
     add(files) {
       const id = conversation();
-      if (!id) return;
+      if (!id || busy) return;
       const list = pending.get(id) ?? [];
       const refused = [];
       for (const file of files) {
-        const name = file.name || 'The pasted file';
-        if (!Object.hasOwn(IMAGE_TYPES, file.type)) refused.push(`${name} is not a PNG, JPEG, GIF or WebP image.`);
-        else if (file.size > MAX_IMAGE_BYTES)
-          refused.push(`${name} has ${formatBytes(file.size)}; an image holds at most 8 MiB.`);
-        else if (list.length >= MAX_IMAGES) {
-          refused.push(`A message holds at most ${MAX_IMAGES} images.`);
+        const name = file.name || 'The file';
+        if (!validUploadName(file.name))
+          refused.push(
+            `${visibleFileName(name)} has a name Mu cannot use; names cannot contain paths or control characters, and must be 1–255 visible characters.`,
+          );
+        else if (file.size > MAX_FILE_BYTES)
+          refused.push(`${name} has ${formatBytes(file.size)}; a file holds at most 20 MiB.`);
+        else if (list.length >= MAX_FILES) {
+          refused.push(`A message holds at most ${MAX_FILES} files.`);
           break;
-        } else list.push({ file, url: window.URL.createObjectURL(file) });
+        } else {
+          const entry = { file, preview: false, url: null };
+          list.push(entry);
+          if (Object.hasOwn(IMAGE_TYPES, file.type) && file.size <= MAX_IMAGE_BYTES) {
+            hasImageSignature(file)
+              .then((matches) => {
+                if (!matches || !(pending.get(id) ?? []).includes(entry)) return;
+                entry.preview = true;
+                entry.url = window.URL.createObjectURL(file);
+                if (conversation() === id) render();
+              })
+              .catch((error) => {
+                if ((pending.get(id) ?? []).includes(entry)) onError(`Could not check ${name}: ${error.message}`);
+              });
+          }
+        }
       }
       if (list.length) pending.set(id, list);
       render();
       onError(refused.join(' '));
       onChange();
     },
-    /** Shows the pictures of the composer's conversation, after a switch to another one. */
+    /** Shows the files of the composer's conversation, after a switch to another one. */
     sync() {
       if (conversation() !== shown) render();
     },
     /**
-     * The pictures of a conversation's message as the message request carries them, and the entries they come from,
-     * which `sent` takes once the message is posted. Pictures added meanwhile stay for the next message.
+     * The uploads of a conversation's message and the entries they come from, which `sent` takes once the message is
+     * posted. Files added meanwhile stay for the next message.
      * @param {string} id
      */
     async payload(id) {
       const entries = [...(pending.get(id) ?? [])];
-      const images = await Promise.all(entries.map(async ({ file }) => ({ data: await base64(window, file) })));
-      return { entries, images };
+      /** @type {{id: string}[]} */
+      const uploads = [];
+      for (const [index, entry] of entries.entries()) {
+        onProgress(`Uploading file ${index + 1} of ${entries.length}…`);
+        if (!entry.uploadId) entry.uploadId = (await upload(entry.file)).id;
+        uploads.push({ id: entry.uploadId });
+      }
+      if (uploads.length) onProgress('Sending message…');
+      return { entries, uploads };
+    },
+    /** A service restart may have cleared staged IDs while a file stayed in this page. @param {{file: File, url: string | null, preview: boolean, uploadId?: string}[]} entries */
+    forget(entries) {
+      for (const entry of entries) delete entry.uploadId;
+    },
+    /** Prevents edits to the files while a message is being uploaded. @param {boolean} value */
+    setBusy(value) {
+      busy = value;
+      for (const button of strip.querySelectorAll('.composer-file-remove'))
+        /** @type {HTMLButtonElement} */ (button).disabled = busy;
+      const picker = /** @type {HTMLInputElement | null} */ (document.querySelector('#file-input'));
+      if (picker) picker.disabled = busy;
+      const attach = /** @type {HTMLButtonElement | null} */ (document.querySelector('#attach-files'));
+      if (attach) attach.disabled = busy;
     },
     /**
-     * Drops the pictures that a posted message carried.
+     * Drops the files that a posted message carried.
      * @param {string} id
-     * @param {{ file: File, url: string }[]} entries
+     * @param {{ file: File, url: string | null, preview: boolean }[]} entries
      */
     sent(id, entries) {
       const list = (pending.get(id) ?? []).filter((entry) => !entries.includes(entry));
-      for (const { url } of entries) window.URL.revokeObjectURL(url);
+      for (const { url } of entries) if (url) window.URL.revokeObjectURL(url);
       if (list.length) pending.set(id, list);
       else pending.delete(id);
       render();
