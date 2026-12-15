@@ -52,3 +52,24 @@ test('a message link into another conversation opens it and highlights the messa
   assert.ok(target.classList.contains('revealed'));
   assert.equal(scrolls.at(-1).element, target);
 });
+
+test('a task ID links with or without backticks, in the chat and in the places that render Markdown', async (t) => {
+  const initial = stateWithText('Done: `task-1a2b3c4d` and task-1a2b3c4d, not task-ffffffff.');
+  initial.tasks.push({
+    ...initial.tasks[0],
+    id: 'task-1a2b3c4d',
+    title: 'Ship the fix',
+    description: 'Same as task-1a2b3c4d.',
+  });
+  const { $, click } = await fixture(t, { initial });
+  const body = $('#messages .message:last-child .message-text');
+  assert.deepEqual(
+    [...body.querySelectorAll('a.task-ref')].map((item) => item.textContent),
+    ['Ship the fix', 'Ship the fix'],
+  );
+  assert.match(body.textContent, /not task-ffffffff\./);
+  click('#messages .task-ref');
+  await settle();
+  assert.ok($('[data-task="task-1a2b3c4d"]'), 'a bare ID reveals the task like a backticked one');
+  assert.ok($('[data-task="task-1a2b3c4d"] .task-description a.task-ref'), 'task text links too');
+});
