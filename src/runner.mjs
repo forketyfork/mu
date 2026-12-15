@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -48,6 +49,8 @@ const MAX_CARRIED_DIRECT_MESSAGE_CHARS = 400;
 const MAX_CARRIED_DIGEST_ITEMS = 20;
 // A digest item is one result that the user may answer, so it is carried far longer than a message.
 const MAX_CARRIED_DIGEST_ITEM_CHARS = 1000;
+// The monitor callback can run after queued child-process events have already settled turns following a wake.
+const RECENT_TURN_RETENTION_MS = 15 * 60_000;
 // An explanation is a short answer from what the session already knows. A turn that runs longer has gone astray, and it
 // keeps the agent from its chat messages, so it is ended.
 export const EXPLAIN_TIMEOUT_MS = 10 * 60_000;
@@ -60,6 +63,7 @@ const MU_COMMAND_RULE = (root) =>
 
 /** @typedef {{tasks: Array<{id: string, title: string, status: string, agentIds: string[]}>, waiting: Array<{id: string, text: string, taskId: string|null}>}} LeadTaskContext */
 /** @typedef {{items: Array<{roomId: string, roomName: string, text: string, postedIn: number|null}>, omitted: boolean, cursor: number}} HeldForDigest */
+/** @typedef {{agentId: string, conversationId: string, messageIds: number[], startedAt: number, outcomeAt: number, finishedAt: number, outcome: 'error'|'no-reply', error?: string, shutdown?: boolean}} RecentTurn */
 
 const describeMessages = (ids) =>
   ids.length === 1 ? `message #${ids[0]}` : `messages ${ids.map((id) => '#' + id).join(', ')}`;
@@ -230,6 +234,7 @@ export class Runner {
     serviceCode = async () => ({ state: 'current', message: '' }),
     heldForDigest = (_conversationId, after) => ({ items: [], omitted: false, cursor: after }),
     explainTimeoutMs = EXPLAIN_TIMEOUT_MS,
+    now = () => performance.now(),
   }) {
     if (!identity) throw new Error('The runner needs the identity service that issues turn credentials');
     if (!home) throw new Error('The runner needs the initialized Mu home');
@@ -257,9 +262,12 @@ export class Runner {
     /** @type {(conversationId: string, after: number, limit: number) => HeldForDigest} */
     this.heldForDigest = heldForDigest;
     this.explainTimeoutMs = explainTimeoutMs;
+    this.now = now;
     // The chat turns that run now, by agent. What reads this map takes each entry for a chat turn: the turn that a
     // message, a visual or a restart came from, or the work that keeps a worker from being stopped.
     this.active = new Map();
+    /** @type {RecentTurn[]} */
+    this.recentTurns = [];
     // The explanations that run now, by agent; see kickExplanations(). They are kept apart from the chat turns, so that
     // nothing takes one for a chat turn. An agent runs one process at a time, either one.
     this.explaining = new Map();
@@ -314,17 +322,33 @@ export class Runner {
       const batch = this.batch(agent);
       if (batch.length) {
         const entry = {
+          agentId: agent.id,
           child: null,
           stopped: false,
           conversationId: batch[0].conversationId || 'common',
           // What the turn works on; a visual shows it on the comments that these messages carried.
           messageIds: batch.map((message) => message.id),
+          startedAt: this.now(),
         };
         this.active.set(agent.id, entry);
         // Settles once the turn has ended: its reply is posted and its messages acknowledged, or its failure recorded.
         entry.done = this.turn(agent, batch, entry)
-          .catch((error) => this.failed(agent, batch, entry, error))
+          .then(() => {
+            if (!entry.outcome) {
+              entry.outcome = entry.stopped ? 'no-reply' : 'normal';
+              entry.outcomeAt = this.now();
+            }
+          })
+          .catch((error) => {
+            // Record when the turn failed, before its failure notice can wait on chat delivery across a later gap.
+            entry.outcome = entry.stopped ? 'no-reply' : 'error';
+            entry.outcomeAt = this.now();
+            entry.error = error.message;
+            return this.failed(agent, batch, entry, error);
+          })
           .finally(() => {
+            entry.finishedAt = this.now();
+            this.rememberFinishedTurn(entry);
             if (entry.shutdown) this.markInterrupted(agent.id);
             this.active.delete(agent.id);
             // The dashboard shows the process ID of a running turn, which lives here and not in the agent's record.
@@ -333,6 +357,27 @@ export class Runner {
           });
       }
     }
+  }
+  rememberFinishedTurn(entry) {
+    if (entry.outcome !== 'error' && entry.outcome !== 'no-reply') return;
+    const cutoff = this.now() - RECENT_TURN_RETENTION_MS;
+    this.recentTurns = this.recentTurns.filter((turn) => turn.finishedAt >= cutoff);
+    this.recentTurns.push({
+      agentId: entry.agentId,
+      conversationId: entry.conversationId,
+      messageIds: [...entry.messageIds],
+      startedAt: entry.startedAt,
+      outcomeAt: entry.outcomeAt,
+      finishedAt: entry.finishedAt,
+      outcome: entry.outcome,
+      ...(entry.error && { error: entry.error }),
+      ...(entry.shutdown && { shutdown: entry.shutdown }),
+    });
+  }
+  turnRecords() {
+    const cutoff = this.now() - RECENT_TURN_RETENTION_MS;
+    this.recentTurns = this.recentTurns.filter((turn) => turn.finishedAt >= cutoff);
+    return [...this.active.values(), ...this.recentTurns];
   }
   // An explanation the user asked for runs before the agent's next chat turn: the user waits for it with the popover
   // open, and it takes a minute. It waits for a turn in progress, because one agent runs one process at a time.
