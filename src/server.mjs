@@ -641,7 +641,7 @@ export async function createApp({
           typeof file.key !== 'string'
         )
           throw bad(`A file on message ${messageId} is not available`, 404);
-        uploads.resolve(file.key);
+        const path = uploads.resolve(file.key);
         if (seen.has(file.key)) throw bad('A stored file can be attached only once');
         seen.add(file.key);
         const image = source.images?.find((candidate) => candidate.key === file.key);
@@ -649,6 +649,7 @@ export async function createApp({
           name: file.name,
           bytes: file.bytes,
           key: file.key,
+          path,
           ...(image && {
             image: { type: image.type, width: image.width, height: image.height, bytes: image.bytes },
           }),
@@ -1032,16 +1033,6 @@ export async function createApp({
               files.push(genericFile);
             } else files.push(file);
           }
-          for (const file of forwarded) {
-            if (file.image && imageCount < MAX_IMAGES) {
-              imageCount += 1;
-              files.push(file);
-              messageImages.push({ ...file.image, key: file.key, name: file.name });
-            } else if (file.image) {
-              const { image: _image, ...genericFile } = file;
-              files.push(genericFile);
-            } else files.push(file);
-          }
           for (const [index, image] of images.entries()) {
             const file = await uploads.write(image.data, `Image ${index + 1}.${IMAGE_TYPES[image.type].extension}`);
             generatedImageFiles.push(file);
@@ -1053,6 +1044,16 @@ export async function createApp({
               const { image: _image, ...genericFile } = file;
               files.push(genericFile);
             }
+          }
+          for (const file of forwarded) {
+            if (file.image && imageCount < MAX_IMAGES) {
+              imageCount += 1;
+              files.push(file);
+              messageImages.push({ ...file.image, key: file.key, path: file.path, name: file.name });
+            } else if (file.image) {
+              const { image: _image, ...genericFile } = file;
+              files.push(genericFile);
+            } else files.push(file);
           }
           /** @type {Record<string, any>} */
           let meta = {

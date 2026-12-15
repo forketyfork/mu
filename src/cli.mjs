@@ -634,7 +634,7 @@ export async function main(
         },
       });
       // A service started before images existed posts the text and drops the pictures without an error.
-      if (images && sent.images?.length !== images.length)
+      if (images && (sent.images?.length ?? 0) < images.length)
         throw new Error(
           `Mu posted message #${sent.id} without its images: the running service is older than this CLI. Restart Mu, then send the images again.`,
         );
@@ -647,7 +647,7 @@ export async function main(
         throw new Error(
           `Mu posted message #${sent.id} without its choices: the running service is older than this CLI. Restart Mu, then ask again.`,
         );
-      if (attachFrom.length && (sent.files?.length ?? 0) < attachFrom.length)
+      if (attachFrom.length && (sent.files?.length ?? 0) < (images?.length ?? 0) + attachFrom.length)
         throw new Error(
           `Mu posted message #${sent.id} without the forwarded files: the running service is older than this CLI. Restart Mu, then send the files again.`,
         );

@@ -358,7 +358,7 @@ export class UploadStore {
 
 /** @typedef {{id: string, name: string, bytes: number, stagingPath: string, createdAt: number, image?: {type: string, width: number, height: number, bytes: number}}} StagedUpload */
 /** @typedef {{id: string, name: string, bytes: number, key: string, path: string, image?: {type: string, width: number, height: number, bytes: number}}} UploadedFile */
-/** @typedef {{name: string, bytes: number, key: string, image?: {type: string, width: number, height: number, bytes: number}}} StoredUploadReference */
+/** @typedef {{name: string, bytes: number, key: string, path: string, image?: {type: string, width: number, height: number, bytes: number}}} StoredUploadReference */
 
 /** @param {{name: string, bytes: number, path?: string, unavailable?: boolean}} file @param {number} [messageId] @param {number} [position] */
 export const filePlaceholder = (file, messageId, position) =>

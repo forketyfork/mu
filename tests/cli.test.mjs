@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { main } from '../src/cli.mjs';
 import { MAX_HTML_BYTES } from '../src/attachments.mjs';
+import { pngImage } from './image-fixture.mjs';
 import { listenLocal, shortTempDir } from './isolation.mjs';
 
 /** @param {unknown} [response] */
@@ -107,6 +108,25 @@ test('say --attach-from forwards stored file references and detects an older ser
   await assert.rejects(
     main(['say', '--attach-from', '123', 'Forward this file'], old.env),
     /posted message #22 without the forwarded files: the running service is older than this CLI/,
+  );
+
+  const imagePath = join(await shortTempDir(t, 'cli-forward-image'), 'image.png');
+  await writeFile(imagePath, pngImage(2, 2));
+  const current = await fixture(t, {
+    id: 23,
+    images: [{}, {}],
+    files: [{ name: 'Image 1.png' }, { name: 'chart.png' }],
+  });
+  await main(['say', '--image', imagePath, '--attach-from', '123', 'Keep both images'], current.env);
+
+  const oldWithImage = await fixture(t, {
+    id: 24,
+    images: [{}],
+    files: [{ name: 'Image 1.png' }],
+  });
+  await assert.rejects(
+    main(['say', '--image', imagePath, '--attach-from', '123', 'Forward beside this image'], oldWithImage.env),
+    /without the forwarded files: the running service is older than this CLI/,
   );
 });
 

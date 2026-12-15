@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lstat, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { lstat, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { plainMessageText } from '../src/attachments.mjs';
 import { createApp, ROOT } from '../src/server.mjs';
 import {
   UploadStore,
@@ -63,9 +64,17 @@ test('uploads are private, attached to member-visible messages and served as ine
     platform: 'darwin',
   });
   await app.start();
+  /** @type {string[]} */
+  const outboundFilePaths = [];
+  const send = app.chat.send.bind(app.chat);
+  app.chat.send = (from, text, conversationId, meta = {}) => {
+    for (const file of meta.files ?? []) outboundFilePaths.push(String(file.path));
+    return send(from, text, conversationId, meta);
+  };
   app.runner.paused = true;
   app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
   app.store.createAgent({ id: 'worker', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
+  app.store.createAgent({ id: 'source-only', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
   app.store.createAgent({ id: 'outsider', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
   app.store.createConversation({ id: 'worker-room', kind: 'room', name: 'Worker room', members: ['lead', 'worker'] });
   t.after(async () => {
@@ -75,6 +84,7 @@ test('uploads are private, attached to member-visible messages and served as ine
   const url = `http://127.0.0.1:${port}`;
   const user = userHeaders(app);
   const workerHeaders = { Authorization: `Bearer ${app.identity.issue('worker')}` };
+  const sourceOnlyHeaders = { Authorization: `Bearer ${app.identity.issue('source-only')}` };
   const outsiderHeaders = { Authorization: `Bearer ${app.identity.issue('outsider')}` };
   const call = (path, { method = 'GET', headers = user, body = undefined } = {}) =>
     fetch(`${url}${path}`, { method, headers, body });
@@ -152,6 +162,30 @@ test('uploads are private, attached to member-visible messages and served as ine
   );
   assert.equal((await call(`/api/messages/${message.id}/files/1`, { headers: agentHeaders })).status, 200);
   assert.equal((await call(`/api/messages/${message.id}`, { headers: workerHeaders })).status, 404);
+  const sourceOnlyUpload = await (await sendUpload('source-only.txt', bytes)).json();
+  const sourceOnlyMessageResponse = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...user, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'dm-source-only',
+      text: '@source-only This file is visible to its direct agent',
+      uploads: [sourceOnlyUpload.id],
+    }),
+  });
+  assert.equal(sourceOnlyMessageResponse.status, 201);
+  const sourceOnlyMessage = await sourceOnlyMessageResponse.json();
+  const targetMessageCount = app.store.messages(100, 'worker-room').length;
+  const unauthorizedTargetForward = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...sourceOnlyHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@worker This sender cannot post to the target',
+      attachFrom: [{ messageId: sourceOnlyMessage.id }],
+    }),
+  });
+  assert.equal(unauthorizedTargetForward.status, 403);
+  assert.equal(app.store.messages(100, 'worker-room').length, targetMessageCount);
   const unauthorizedForward = await call('/api/messages', {
     method: 'POST',
     headers: { ...workerHeaders, 'Content-Type': 'application/json' },
@@ -162,6 +196,17 @@ test('uploads are private, attached to member-visible messages and served as ine
     }),
   });
   assert.equal(unauthorizedForward.status, 404);
+  const outOfRangeForward = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...agentHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@worker The file index is out of range',
+      attachFrom: [{ messageId: message.id, index: 2 }],
+    }),
+  });
+  assert.equal(outOfRangeForward.status, 404);
+  assert.equal(app.store.messages(100, 'worker-room').length, targetMessageCount);
   const forwardedResponse = await call('/api/messages', {
     method: 'POST',
     headers: { ...agentHeaders, 'Content-Type': 'application/json' },
@@ -174,6 +219,14 @@ test('uploads are private, attached to member-visible messages and served as ine
   assert.equal(forwardedResponse.status, 201);
   const forwardedMessage = await forwardedResponse.json();
   assert.deepEqual(forwardedMessage.files, [message.files[0]]);
+  assert.equal(outboundFilePaths.at(-1), message.files[0].path);
+  const ircLine = plainMessageText({
+    id: forwardedMessage.id,
+    text: forwardedMessage.text,
+    files: forwardedMessage.files.map((file) => ({ ...file, path: outboundFilePaths.at(-1) })),
+  });
+  assert.match(ircLine, /uploads/);
+  assert.doesNotMatch(ircLine, /undefined/);
   assert.deepEqual(app.store.inbox('worker').at(-1).files, forwardedMessage.files);
   const forwardedFile = await call(`/api/messages/${forwardedMessage.id}/files/1`, { headers: workerHeaders });
   assert.equal(forwardedFile.status, 200);
@@ -194,6 +247,31 @@ test('uploads are private, attached to member-visible messages and served as ine
     new RegExp(`Saved file 1 of message #${forwardedMessage.id} \\(quarter plan\\.txt, ${bytes.length} B\\)`),
   );
   assert.deepEqual(await readFile(downloadedForward), bytes);
+
+  const missingUpload = await (await sendUpload('missing.txt', bytes)).json();
+  const missingSourceResponse = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...user, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'dm-lead',
+      text: '@lead This file will disappear',
+      uploads: [missingUpload.id],
+    }),
+  });
+  assert.equal(missingSourceResponse.status, 201);
+  const missingSource = await missingSourceResponse.json();
+  await rm(missingSource.files[0].path);
+  const missingForward = await call('/api/messages', {
+    method: 'POST',
+    headers: { ...agentHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'worker-room',
+      text: '@worker The missing file cannot be forwarded',
+      attachFrom: [{ messageId: missingSource.id }],
+    }),
+  });
+  assert.equal(missingForward.status, 404);
+  assert.equal(app.store.messages(100, 'worker-room').length, targetMessageCount + 1);
   const downloadedFile = join(dataDir, 'downloaded-file.txt');
   assert.match(
     await main(['file', '--message', String(message.id), '--out', downloadedFile], {
@@ -268,14 +346,19 @@ test('uploads are private, attached to member-visible messages and served as ine
       conversationId: 'worker-room',
       text: '@worker Here is the image',
       attachFrom: [{ messageId: attachedImageMessage.id, index: 1 }],
+      images: [{ data: image.toString('base64') }],
     }),
   });
   assert.equal(forwardedImageResponse.status, 201);
   const forwardedImageMessage = await forwardedImageResponse.json();
-  assert.equal(forwardedImageMessage.files[0].key, attachedImageMessage.files[0].key);
-  assert.equal(forwardedImageMessage.images[0].name, 'chart.png');
-  assert.deepEqual(app.store.messageImage(forwardedImageMessage.id, 1), image);
-  const forwardedImage = await call(`/api/messages/${forwardedImageMessage.id}/images/1`, { headers: workerHeaders });
+  assert.equal(forwardedImageMessage.files[0].name, 'Image 1.png');
+  assert.equal(forwardedImageMessage.files[1].key, attachedImageMessage.files[0].key);
+  assert.deepEqual(
+    forwardedImageMessage.images.map(({ name }) => name),
+    ['Image 1.png', 'chart.png'],
+  );
+  assert.deepEqual(app.store.messageImage(forwardedImageMessage.id, 2), image);
+  const forwardedImage = await call(`/api/messages/${forwardedImageMessage.id}/images/2`, { headers: workerHeaders });
   assert.deepEqual(Buffer.from(await forwardedImage.arrayBuffer()), image);
 
   const manyImageUploads = await Promise.all(
