@@ -53,7 +53,7 @@ export default tseslint.config(
     languageOptions: { ...n.configs['flat/recommended-module'].languageOptions, globals: globals.node },
     rules: {
       ...n.configs['flat/recommended-module'].rules,
-      // node:sqlite is a release candidate in the Node.js 24 that Mu requires.
+      // eslint-plugin-n still marks node:sqlite experimental for the minimum supported Node version.
       'n/no-unsupported-features/node-builtins': ['error', { allowExperimental: true }],
       // The CLI, the service and the npm scripts end with an exit code on purpose; launchd reads the service's.
       'n/no-process-exit': 'off',
