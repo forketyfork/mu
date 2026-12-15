@@ -212,6 +212,9 @@ test('a final reply offers choices on a last line `Choices: A | B`', () => {
   );
   assert.deepEqual(splitChoices('Nothing runs (the release waits for you.)\nChoices: A | B').choices, ['A', 'B']);
   assert.deepEqual(splitChoices('Go ahead!\nChoices: Go | Wait').choices, ['Go', 'Wait']);
+  // A sentence that ends in an abbreviation of its own still ends.
+  assert.deepEqual(splitChoices('It covers config, docs, etc.\nChoices: Go | Wait').choices, ['Go', 'Wait']);
+  assert.deepEqual(splitChoices('Merge it at 5 p.m.\nChoices: Go | Wait').choices, ['Go', 'Wait']);
 });
 
 test('a reply that merely looks like it offers choices stays text', () => {
@@ -238,6 +241,12 @@ test('a reply that merely looks like it offers choices stays text', () => {
     'Write the final line as:\nChoices: Yes | No',
     'Write the final line as\n\nChoices: Yes | No',
     'Is this the line to write? Then use\nChoices: Yes | No',
+    // An abbreviation that leads on ends in a full stop but not the sentence.
+    'Use the shorter command, e.g.\nChoices: Yes | No',
+    'Answer with the labels, i.e.\nChoices: Yes | No',
+    'Answer with the labels (i. e.\nChoices: Yes | No',
+    'Compare the old format, cf.\nChoices: Yes | No',
+    'A short list, **e.g.**\nChoices: Yes | No',
     'Run it:\n```sh\nnpm test\n```\nChoices: Yes | No',
     // No words above it.
     'Choices: Yes | No',
