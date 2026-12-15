@@ -228,9 +228,68 @@ test('lead direct chat carries shortened messages from other sessions and does n
   assert.doesNotMatch(prompts[2], /Direct response 2/);
 });
 
-// A digest is a message from Mu, so the direct-chat session learns its results from the digest itself; the user's
-// message that posts a digest early starts the session's turn before the digest is posted.
+// Digest messages are from Mu, not a session. The direct-chat prompt therefore carries the held items itself, and a
+// NO_REPLY leaves them for the window-end digest.
 test('lead direct chat carries the results held for the digest once, whether or not they are posted yet', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  store.createConversation({ id: 'soc2', kind: 'room', name: 'SOC2 export', members: ['lead'] });
+  let room = 'soc2';
+  let now = Date.parse('2026-12-11T13:20:00Z');
+  const digest = createDigest({
+    store,
+    chat: {
+      state: { connected: true },
+      on() {},
+      off() {},
+      send: async (from, text, conversationId, meta) =>
+        store.addMessage(meta.transportId, from, text, conversationId, meta),
+    },
+    clock: { now: () => now, setTimeout: () => null, clearTimeout: () => {} },
+    turnConversation: () => room,
+    log: () => {},
+  });
+  const { runner } = await runnerFor(t, store, { heldForDigest: digest.heldAfter });
+  await digest.start();
+  t.after(() => digest.stop());
+  const prompts = [];
+  runner.execute = async (command, _agent, _message, prompt) => {
+    prompts.push(prompt);
+    return leadOutput(command.format, 'NO_REPLY');
+  };
+  const section = /Routine results from your other sessions for this chat[^\n]*\n((?:- .*\n)*)/;
+
+  digest.add({ text: 'PR 54 is ready for your merge.' }, 'lead');
+  digest.add({ text: `Long result ${'x'.repeat(1500)}` }, 'lead');
+  await turn(runner, store, 'answer-to-digest', 'Merged 54, go on');
+  const first = prompts[0].match(section)?.[1] ?? '';
+  assert.match(first, /^- SOC2 export \(soc2\), (not posted yet|posted in #\d+): PR 54 is ready for your merge\.$/m);
+  assert.match(first, new RegExp(`Long result ${'x'.repeat(900)}`));
+  assert.doesNotMatch(first, /x{1000}/);
+  assert.equal(digest.list().length, 2, 'NO_REPLY leaves unposted results held');
+
+  await digest.settled();
+  await turn(runner, store, 'next-direct-message', 'Anything else?');
+  assert.doesNotMatch(prompts[1], section, 'a result is carried once');
+
+  room = 'dm-lead';
+  digest.add({ text: 'The nightly build is green.' }, 'lead');
+  now = Date.parse(digest.list().at(-1).dueAt);
+  await digest.deliverDue();
+  store.addMessage('another-message', 'user', 'And now?', 'dm-lead');
+  await digest.settled();
+  const posted = store.messages(300, 'dm-lead').find((message) => message.text.startsWith('Digest:'));
+  assert.ok(posted);
+  assert.match(posted.text, /^Digest: /);
+  runner.kick();
+  await until(() => prompts.length === 3 && !runner.active.size && store.agent('lead').status === 'idle');
+  assert.equal(
+    prompts[2].match(section)?.[1],
+    `- This chat (dm-lead), posted in #${posted.id}: The nightly build is green.\n`,
+  );
+});
+
+test('a direct reply folds only the held results carried into its prompt', async (t) => {
   const store = new Store();
   store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
   store.createConversation({ id: 'soc2', kind: 'room', name: 'SOC2 export', members: ['lead'] });
@@ -247,41 +306,77 @@ test('lead direct chat carries the results held for the digest once, whether or 
     turnConversation: () => room,
     log: () => {},
   });
-  const { runner } = await runnerFor(t, store, { heldForDigest: digest.heldAfter });
+  const { runner } = await runnerFor(t, store, {
+    heldForDigest: digest.heldAfter,
+    foldDigestItems: (conversationId, ids, messageId) => digest.foldItems(conversationId, ids, messageId),
+  });
   await digest.start();
   t.after(() => digest.stop());
   const prompts = [];
   runner.execute = async (command, _agent, _message, prompt) => {
     prompts.push(prompt);
-    return leadOutput(command.format, 'NO_REPLY');
+    digest.add({ text: 'Arrived while the reply was running.' }, 'lead');
+    return leadOutput(command.format, 'PR 54 is ready, and the date fix passed.');
   };
-  const section = /Routine results that your other sessions held for the digest[^\n]*\n((?:- .*\n)*)/;
 
   digest.add({ text: 'PR 54 is ready for your merge.' }, 'lead');
-  digest.add({ text: `Long result ${'x'.repeat(1500)}` }, 'lead');
-  await turn(runner, store, 'answer-to-digest', 'Merged 54, go on');
-  const first = prompts[0].match(section)?.[1] ?? '';
-  assert.match(first, /^- SOC2 export \(soc2\), (not posted yet|posted in #\d+): PR 54 is ready for your merge\.$/m);
-  assert.match(first, new RegExp(`Long result ${'x'.repeat(900)}`));
-  assert.doesNotMatch(first, /x{1000}/);
-
-  await digest.settled();
-  await turn(runner, store, 'next-direct-message', 'Anything else?');
-  assert.doesNotMatch(prompts[1], section, 'a result is carried once');
-
   room = 'dm-lead';
-  digest.add({ text: 'The nightly build is green.' }, 'lead');
-  await digest.deliverDue();
-  store.addMessage('another-message', 'user', 'And now?', 'dm-lead');
-  await digest.settled();
-  const posted = store.messages(1, 'dm-lead').at(-1);
-  assert.match(posted.text, /^Digest: /);
-  runner.kick();
-  await until(() => prompts.length === 3 && !runner.active.size && store.agent('lead').status === 'idle');
-  assert.equal(
-    prompts[2].match(section)?.[1],
-    `- This chat (dm-lead), posted in #${posted.id}: The nightly build is green.\n`,
+  await turn(runner, store, 'fold-digest', 'Anything for me?');
+
+  assert.match(prompts[0], /PR 54 is ready for your merge/);
+  const reply = store.messages(1, 'dm-lead').at(-1);
+  assert.equal(reply.from, 'lead');
+  assert.match(reply.text, /PR 54 is ready/);
+  assert.equal(digest.heldAfter('dm-lead', 0, 20).items[0].foldedIn, reply.id);
+  assert.deepEqual(
+    digest.list().map((item) => item.text),
+    ['Arrived while the reply was running.'],
   );
+});
+
+test('a failed direct turn leaves its results for the window-end digest', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  let now = Date.parse('2026-12-11T13:20:00Z');
+  const clock = { now: () => now, setTimeout: () => null, clearTimeout: () => {} };
+  const sent = [];
+  const digest = createDigest({
+    store,
+    chat: {
+      state: { connected: true },
+      on() {},
+      off() {},
+      send: async (from, text, conversationId, meta) => {
+        sent.push(text);
+        return store.addMessage(meta.transportId, from, text, conversationId, meta);
+      },
+    },
+    clock,
+    log: () => {},
+  });
+  const { runner } = await runnerFor(t, store, {
+    heldForDigest: digest.heldAfter,
+    foldDigestItems: (conversationId, ids, messageId) => digest.foldItems(conversationId, ids, messageId),
+  });
+  await digest.start();
+  t.after(() => digest.stop());
+  runner.execute = async () => {
+    throw new Error('test failure');
+  };
+
+  digest.add({ text: 'The smoke test passed.' }, 'lead');
+  store.addMessage('failed-digest-turn', 'user', 'Anything for me?', 'dm-lead');
+  runner.kick();
+  await until(() => !runner.active.size && store.agent('lead').status === 'error');
+  assert.deepEqual(
+    digest.list().map((item) => item.text),
+    ['The smoke test passed.'],
+  );
+
+  now = Date.parse('2026-12-11T14:00:00Z');
+  await digest.deliverDue();
+  assert.match(sent.at(-1), /The smoke test passed\./);
+  assert.deepEqual(digest.list(), []);
 });
 
 test('lead direct chat counts its own reply when limiting messages from other sessions', async (t) => {

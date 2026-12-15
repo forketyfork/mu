@@ -129,7 +129,7 @@ node src/cli.mjs say --digest "PR 54 is ready for your merge."
 node src/cli.mjs digest list
 ```
 
-- Mu posts the held results in the direct chat as one message, grouped by the room whose session held them, at the end of each window (on the hour by default; see [`digest.everyMinutes`](configuration.md#the-configuration-file)), or at once when the user writes in that chat. The message comes from `system` and wakes nobody.
+- Mu posts held results in the direct chat as one message, grouped by the room whose session held them, at the end of each window (on the hour by default; see [`digest.everyMinutes`](configuration.md#the-configuration-file)). A window-end digest comes from `system` and wakes nobody. When the user writes there, the lead's next prompt includes the results so it can fold them into its reply. Results remain scheduled for the window end if the lead says `NO_REPLY`, its turn fails, or the turn has not finished by then.
 - Only the lead holds results. `--digest` takes no `--conversation` (or `--room`), `--choices`, `--image` or `--html`: a question, a decision, a failure or an attachment does not wait, so send it with `say` alone. The text names nobody: Mu refuses an `@name` in it, even in code, and a code span or fence that it leaves open, since the digest joins it with other results.
 - Held results survive a restart; one whose window ended while Mu was not running is posted at the next start.
 - `digest list` shows what is held. A posted result leaves the list. The user sees the held results in the dashboard; see [Chat](dashboard.md#chat).

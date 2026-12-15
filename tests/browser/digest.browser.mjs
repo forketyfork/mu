@@ -1,5 +1,5 @@
 // A check of the digest in a real browser: the note in the header of the direct chat with the lead and its dropdown,
-// the room links in it, and that a message typed in the chat posts what is held, so the note leaves. It starts a
+// the room links in it, and that a typed message gives held results to the lead's reply, so the note leaves. It starts a
 // throwaway Mu app with a fake chat and a fake clock and drives headless Chrome over the DevTools protocol; the
 // screenshots go to the directory in SHOTS, when it is set.
 import test from 'node:test';
@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, ROOT } from '../../src/server.mjs';
+import { readTurn } from '../../src/adapters.mjs';
 import { offlinePricing } from '../offline-pricing.mjs';
 import { userHeaders } from '../identity-fixture.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from '../isolation.mjs';
@@ -14,7 +15,7 @@ import { FakeChat, startBrowser, until } from './support.mjs';
 
 const SHOTS = process.env.SHOTS;
 
-test('held results show in the direct chat header, and a typed message posts them', async (t) => {
+test('held results show in the direct chat header, and a typed message folds them into the lead reply', async (t) => {
   const clock = { now: () => Date.parse('2026-12-11T13:20:00Z'), setTimeout: () => null, clearTimeout: () => {} };
   const port = await freePort();
   const app = await createApp({
@@ -49,6 +50,15 @@ test('held results show in the direct chat header, and a typed message posts the
   await call('POST', '/api/digest', { text: 'PR 55 is ready for your merge.\nIt fixes the date column.' }, lead);
   app.runner.active.delete('lead');
   await call('POST', '/api/digest', { text: 'The nightly build is green.' }, lead);
+  app.store.updateAgent('lead', { adapter: 'claude' });
+  let prompt = '';
+  app.runner.execute = async (command, _agent, _message, value) => {
+    prompt = value;
+    return readTurn(
+      command.format,
+      JSON.stringify({ type: 'result', result: 'PR 54 is ready; PR 55 fixes the date; the nightly build is green.' }),
+    );
+  };
 
   const browser = await startBrowser(t);
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
@@ -132,7 +142,10 @@ test('held results show in the direct chat header, and a typed message posts the
     return value.open && value.expanded === 'true' && value;
   });
   assert.ok(opened.belowNote && opened.inside, 'it opens under the note and inside the window');
-  assert.equal(opened.hint, `Mu posts them here as one message at ${at}, or as soon as you write in this chat.`);
+  assert.equal(
+    opened.hint,
+    `The lead can include them in its reply if you write here; Mu posts any still held at ${at}.`,
+  );
   assert.deepEqual(opened.rows, [
     'SOC2 export PR 54 is ready for your merge.',
     'SOC2 export PR 55 is ready for your merge. It fixes the date column.',
@@ -156,15 +169,15 @@ test('held results show in the direct chat header, and a typed message posts the
   await click('#message-input');
   await browser.send('Input.insertText', { text: 'Anything for me?' }, sessionId);
   await press('Enter', 'Enter', 13);
-  await until('the note to leave', async () => (await note()).hidden);
-  const posted = await until('the posted digest', () =>
+  const reply = await until('the lead reply to include the held results', () =>
     evaluate(
-      `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.innerText).find((text) => text.includes('Digest:')) ?? ''`,
+      `[...document.querySelectorAll('#messages .message-text, #messages [class*="message-body"]')].map((item) => item.innerText).find((text) => text.includes('PR 54 is ready;')) ?? ''`,
     ),
   );
-  assert.match(posted, /^Digest: 3 routine updates from the lead\./);
-  assert.match(posted, /SOC2 export · soc2\n/);
-  assert.match(posted, /PR 55 is ready for your merge\.\nIt fixes the date column\./);
+  await until('the held-results note to leave', async () => (await note()).hidden);
+  assert.match(reply, /PR 55 fixes the date/);
+  assert.match(reply, /nightly build is green/);
+  assert.match(prompt, /PR 54 is ready for your merge/);
   assert.deepEqual(app.digestWindow.list(), []);
-  await shot('posted');
+  await shot('folded');
 });

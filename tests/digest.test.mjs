@@ -212,7 +212,7 @@ test('held results go out as one message at the end of the window, grouped by ro
   assert.equal(digests(app).length, 1, 'an empty window posts nothing');
 });
 
-test('a message of the user in the direct chat posts what is held at once', async (t) => {
+test('a direct chat message leaves held results for the lead turn and the window-end fallback', async (t) => {
   const { app, lead, user, clock } = await team(t);
   await hold(app, lead, 'soc2', 'PR 54 is ready for your merge.');
   await user('POST', '/api/messages', { conversationId: 'soc2', text: '@lead which PR?' });
@@ -222,14 +222,18 @@ test('a message of the user in the direct chat posts what is held at once', asyn
   const asked = await user('POST', '/api/messages', { conversationId: 'dm-lead', text: 'Anything for me?' });
   assert.equal(asked.status, 201);
   await app.digestWindow.settled();
+  assert.deepEqual(digests(app), [], 'the held results go to the lead prompt first');
+  assert.equal((await user('GET', '/api/digest')).body.length, 1);
+
+  await clock.advance(40 * MINUTE, app.digestWindow);
   const [message] = digests(app);
   assert.ok(message.id > asked.body.id);
   assert.match(message.text, /^Digest: 1 routine update from the lead/);
   assert.deepEqual((await user('GET', '/api/digest')).body, []);
 
   const later = await hold(app, lead, 'soc2', 'PR 56 is ready for your merge.');
-  assert.equal(later.body.dueAt, '2026-12-11T14:00:00.000Z');
-  await clock.advance(40 * MINUTE, app.digestWindow);
+  assert.equal(later.body.dueAt, '2026-12-11T15:00:00.000Z');
+  await clock.advance(60 * MINUTE, app.digestWindow);
   assert.equal(digests(app).length, 2, 'an item held after the early post waits for its window');
   assert.match(digests(app)[1].text, /PR 56/);
 });
@@ -493,7 +497,7 @@ test('the direct chat shows what is held in a note beside the message count, wit
   assert.equal(note.getAttribute('popovertarget'), 'conversation-digest-list');
   assert.equal(
     ui.$('#conversation-digest-hint').textContent,
-    `Mu posts them here as one message at ${at}, or as soon as you write in this chat.`,
+    `The lead can include them in its reply if you write here; Mu posts any still held at ${at}.`,
   );
   const rows = () =>
     [...ui.window.document.querySelectorAll('#conversation-digest-rows .reminder-row')].map((row) => [
