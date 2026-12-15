@@ -26,9 +26,9 @@ One test starts a probe script with `python3`, so the tests need it on `PATH`.
 
 The tests can run inside a Codex agent's sandbox. There, the tests that start a Seatbelt sandbox and those that need Docker are skipped with the reason, because macOS cannot start a sandbox inside another and the sandbox cannot reach Docker.
 
-The unit and HTTP tests also run on a system other than macOS, such as Linux. There, the tests of what only macOS has are skipped with the reason (`macOSOnly` in `tests/isolation.mjs`): launchd, the Seatbelt sandbox that the pi adapter needs, the signal that macOS refuses to the group of an exited, unreaped process, and a custom adapter's prompt of 128 KiB or more, which Linux refuses as an environment variable. Continuous integration runs them on macOS.
+The unit and HTTP tests also run on a system other than macOS, such as Linux. There, tests of what only macOS has are skipped with the reason (`macOSOnly` in `tests/isolation.mjs`): launchd, the Seatbelt sandbox that the pi adapter needs, the signal that macOS refuses to the group of an exited, unreaped process, and a custom adapter's prompt of 128 KiB or more, which Linux refuses as an environment variable. Checks of macOS firmlinks and case-only path aliases also skip on Linux. Continuous integration runs the full unit suite on macOS with Node 24, so these checks still run on every pull request; it runs the suite on Linux with Node 26 as well. The tests that need an installed Codex still skip because GitHub's runners do not have Codex.
 
-The browser check cannot run there: Chrome aborts at launch, because Codex allows a fixed set of system services and Chrome needs others, such as LaunchServices and the window server, and asking Codex to run the command outside the sandbox does not help ([why](harnesses.md#escalation-outside-the-sandbox)). The check fails and says so instead of being skipped, because a skip would read as a pass. Run `npm run test:browser` from a Claude agent or your own shell; continuous integration runs it on every pull request.
+The browser check cannot run inside a Codex sandbox: Chrome aborts at launch, because Codex allows a fixed set of system services and Chrome needs others, such as LaunchServices and the window server, and asking Codex to run the command outside the sandbox does not help ([why](harnesses.md#escalation-outside-the-sandbox)). The check fails and says so instead of being skipped, because a skip would read as a pass. Run `npm run test:browser` from a Claude agent or your own shell. Continuous integration runs it on every pull request in Google Chrome on Ubuntu; the workflow sets `CHROME` to the runner's installed browser. The screenshots are diagnostic artifacts uploaded on failure, not pixel baselines. The browser check still asserts the rendered layout and behavior on Ubuntu.
 
 The `demo` adapter exercises routing and process handling without a model; see [The demo adapter](harnesses.md#the-demo-adapter). Runs with real models also depend on each CLI's account, configuration, permissions and version.
 
@@ -76,12 +76,13 @@ Every pull request into `main` runs the workflow in `.github/workflows/ci.yml`, 
 | --- | --- | --- |
 | Type check, lint and format | Ubuntu | `npm run check` |
 | Lint workflows | Ubuntu | [actionlint](https://github.com/rhysd/actionlint), with ShellCheck on the `run` scripts |
-| Unit and HTTP tests | macOS, Node 24 and 26 | `npm run test:unit` |
+| Unit and HTTP tests | macOS, Node 24 | `npm run test:unit`, including tests of macOS-only behavior |
+| Unit and HTTP tests | Ubuntu, Node 26 | `npm run test:unit`; macOS-only tests skip with a reason |
 | Integration tests | Ubuntu | `npm run test:integration`, against a throwaway Ergo container |
-| Browser check | macOS | `npm run test:browser` in the runner's Google Chrome; screenshots are uploaded when it fails |
+| Browser check | Ubuntu | `npm run test:browser` in the runner's Google Chrome; screenshots are uploaded when it fails |
 | Merge gate | Ubuntu | passes when every other job passed |
 
-The unit tests and the browser check run on macOS because Mu does: elsewhere the tests of launchd, Seatbelt and process groups are skipped. GitHub's macOS runners have no Docker, so the integration tests run on Linux, where they need nothing from macOS. The pre-commit hook leaves out the integration tests and the browser check, so continuous integration is the only place where they run. The runners have no Codex, so the tests that need an installed Codex skip there.
+The Node 24 unit job runs on macOS because Mu uses launchd and Seatbelt, and some process and filesystem behavior differs there. The Node 26 unit job runs on Ubuntu; its macOS-only cases skip with a reason, while the full Node 24 run keeps those cases in continuous integration. GitHub's macOS runners have no Docker, so the integration tests run on Linux, where they need nothing from macOS. The browser check uses Chrome's DevTools protocol and runs on Ubuntu. The pre-commit hook leaves out the integration tests and the browser check, so continuous integration is the only place where they run. The runners have no Codex, so the tests that need an installed Codex skip there.
 
 The actions are pinned to commits, and Dependabot (`.github/dependabot.yml`) proposes new pins every week.
 
