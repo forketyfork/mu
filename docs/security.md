@@ -100,7 +100,7 @@ A flaw in a rendering library would give script inside that frame, which can rea
 
 ## Uploaded files
 
-The dashboard accepts any file up to 20 MiB, and a message can carry up to ten files and four supported still images. Pending uploads are limited to 50 files and 200 MiB in total. The original name is checked for hidden characters and paths, shown only as text, and never becomes part of the stored path. Mu writes bytes beneath `uploads/` using a random name, mode 0600, and directories with mode 0700. Messages give the receiving agent the absolute path and display name. Unattached files are staged with limits and removed at startup; attaching moves them into the dated upload directory.
+The dashboard accepts any file up to 20 MiB, and a message can carry up to ten files and four supported still images. Pending uploads are limited to 50 files and 200 MiB in total. Staged files older than an hour are removed before a new upload is checked against those limits; startup clears any staged files that remain. The original name is checked for hidden characters and paths, shown only as text, and never becomes part of the stored path. Mu writes bytes beneath `uploads/` using a random name, mode 0600, and directories with mode 0700. Messages give the receiving agent the absolute path and display name. Attaching moves staged files into the dated upload directory.
 
 The file endpoint checks the caller's conversation membership and always sends `application/octet-stream` with `Content-Disposition: attachment`, `nosniff` and a sandbox policy. The dashboard downloads through an authenticated request. It does not open the uploaded bytes as a page.
 

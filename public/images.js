@@ -11,6 +11,12 @@ export const IMAGE_TYPES = Object.freeze({
   'image/gif': 'GIF',
   'image/webp': 'WebP',
 });
+const IMAGE_EXTENSIONS = Object.freeze({
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+});
 export const MAX_IMAGES = 4;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_FILES = 10;
@@ -42,24 +48,18 @@ function node(document, tag, className, text) {
   return element;
 }
 
-/** A declared image type is only a preview hint; match it to the file signature before using an image decoder. */
-/** @param {File} file */
-async function hasImageSignature(file) {
+/** @typedef {'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'} SniffedImageType */
+
+/** Identify supported image bytes before using an image decoder or naming a nameless paste. @param {File} file @returns {Promise<SniffedImageType | null>} */
+async function sniffImageType(file) {
   const bytes = new Uint8Array(await file.slice(0, 30).arrayBuffer());
   const startsWith = (offset, value) =>
     [...value].every((character, index) => bytes[offset + index] === character.charCodeAt(0));
-  switch (file.type) {
-    case 'image/png':
-      return startsWith(0, '\x89PNG\r\n\x1a\n');
-    case 'image/jpeg':
-      return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    case 'image/gif':
-      return startsWith(0, 'GIF87a') || startsWith(0, 'GIF89a');
-    case 'image/webp':
-      return startsWith(0, 'RIFF') && startsWith(8, 'WEBP');
-    default:
-      return false;
-  }
+  if (startsWith(0, '\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (startsWith(0, 'GIF87a') || startsWith(0, 'GIF89a')) return 'image/gif';
+  if (startsWith(0, 'RIFF') && startsWith(8, 'WEBP')) return 'image/webp';
+  return null;
 }
 
 /** @param {string} name */
@@ -348,7 +348,7 @@ export function createComposerFiles({
   onError,
   onProgress,
 }) {
-  /** @type {Map<string, { file: File, url: string | null, preview: boolean, uploadId?: string }[]>} */
+  /** @type {Map<string, { file: File, url: string | null, preview: boolean, uploadId?: string, ready?: Promise<void> }[]>} */
   const pending = new Map();
   let busy = false;
   // The conversation whose files the strip shows.
@@ -418,7 +418,8 @@ export function createComposerFiles({
       const list = pending.get(id) ?? [];
       const refused = [];
       for (const file of files) {
-        const name = file.name || `pasted-file-${list.length + 1}`;
+        const index = list.length + 1;
+        const name = file.name || `pasted-file-${index}`;
         const namedFile = file.name
           ? file
           : new window.File([file], name, { type: file.type, lastModified: file.lastModified });
@@ -434,12 +435,18 @@ export function createComposerFiles({
         } else {
           const entry = { file: namedFile, preview: false, url: null };
           list.push(entry);
-          if (Object.hasOwn(IMAGE_TYPES, file.type) && file.size <= MAX_IMAGE_BYTES) {
-            hasImageSignature(file)
-              .then((matches) => {
-                if (!matches || !(pending.get(id) ?? []).includes(entry)) return;
-                entry.preview = true;
-                entry.url = window.URL.createObjectURL(file);
+          if (!file.name || (Object.hasOwn(IMAGE_TYPES, file.type) && file.size <= MAX_IMAGE_BYTES)) {
+            entry.ready = sniffImageType(file)
+              .then((type) => {
+                if (!(pending.get(id) ?? []).includes(entry)) return;
+                if (!file.name && type) {
+                  const imageName = `pasted-image-${index}.${IMAGE_EXTENSIONS[type]}`;
+                  entry.file = new window.File([file], imageName, { type: file.type, lastModified: file.lastModified });
+                }
+                if (type === file.type && file.size <= MAX_IMAGE_BYTES) {
+                  entry.preview = true;
+                  entry.url = window.URL.createObjectURL(file);
+                }
                 if (conversation() === id) render();
               })
               .catch((error) => {
@@ -464,6 +471,7 @@ export function createComposerFiles({
      */
     async payload(id) {
       const entries = [...(pending.get(id) ?? [])];
+      await Promise.all(entries.map((entry) => entry.ready));
       /** @type {{id: string}[]} */
       const uploads = [];
       for (const [index, entry] of entries.entries()) {
