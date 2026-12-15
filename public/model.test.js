@@ -6,6 +6,7 @@ import {
   agentRuntime,
   archivedItems,
   codeReference,
+  splitTaskIds,
   conversationActivity,
   conversationMessages,
   defaultConversationId,
@@ -899,4 +900,24 @@ test('a new snapshot replaces every context that is not written, and keeps the w
   const snapshot = [record(3, 'failed'), record(6, 'pending'), record(4, 'pending')];
   assert.deepEqual(contextsAfterSnapshot(held, snapshot), [...snapshot, held[0]]);
   assert.deepEqual(contextsAfterSnapshot([], snapshot), snapshot);
+});
+
+test('splitTaskIds finds a whole task ID in text and leaves longer names and mentions alone', () => {
+  assert.deepEqual(splitTaskIds('See task-1a2b3c4d, (task-00ff00ff).'), [
+    { text: 'See ', taskId: false },
+    { text: 'task-1a2b3c4d', taskId: true },
+    { text: ', (', taskId: false },
+    { text: 'task-00ff00ff', taskId: true },
+    { text: ').', taskId: false },
+  ]);
+  for (const text of [
+    'task-1a2b3c4',
+    'task-1a2b3c4d5',
+    'task-1A2B3C4D',
+    'task-1a2b3c4d-x',
+    '@task-1a2b3c4d',
+    'mytask-1a2b3c4d',
+    'task_1a2b3c4d',
+  ])
+    assert.deepEqual(splitTaskIds(text), [{ text, taskId: false }], text);
 });

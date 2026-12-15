@@ -1,4 +1,4 @@
-import { splitMentions } from './model.js';
+import { splitMentions, splitTaskIds } from './model.js';
 
 export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
   return sanitize(parse(source, { gfm: true, breaks: true }), {
@@ -40,7 +40,8 @@ export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
 }
 
 // Adds application-built decorations to sanitized Markdown. Code blocks and links stay literal, so a decoration
-// never nests a control inside another control. `resolveCode` returns an element for a known identifier or null.
+// never nests a control inside another control. `resolveCode` returns an element for a known identifier or null; it
+// also resolves a task ID written in plain text, so that an ID that lost its backticks still links.
 export function decorateMarkdown(root, { recipients = [], resolveCode = undefined } = {}) {
   const document = root.ownerDocument;
   for (const link of root.querySelectorAll('a[href]')) {
@@ -72,5 +73,20 @@ export function decorateMarkdown(root, { recipients = [], resolveCode = undefine
     if (code.closest('pre, a')) continue;
     const reference = resolveCode(code.textContent);
     if (reference) code.replaceWith(reference);
+  }
+  const plain = document.createTreeWalker(root, document.defaultView.NodeFilter.SHOW_TEXT);
+  const plainNodes = [];
+  while (plain.nextNode()) {
+    if (!plain.currentNode.parentElement.closest('pre, code, a')) plainNodes.push(plain.currentNode);
+  }
+  for (const text of plainNodes) {
+    const fragment = document.createDocumentFragment();
+    let linked = false;
+    for (const part of splitTaskIds(text.textContent)) {
+      const reference = part.taskId ? resolveCode(part.text) : null;
+      if (reference) linked = true;
+      fragment.append(reference ?? document.createTextNode(part.text));
+    }
+    if (linked) text.replaceWith(fragment);
   }
 }
