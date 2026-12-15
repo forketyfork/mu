@@ -1,8 +1,8 @@
 # The merge gate for pull requests into main. Branch protection requires only the "Merge gate" job, which passes
 # when every other job has passed, so adding or renaming a job here never needs a change to the protection rules.
 #
-# Mu runs on macOS (launchd, Seatbelt), so the unit tests and the browser check run there. GitHub's macOS runners
-# have no Docker, so the integration tests, which start a throwaway Ergo container, run on Linux.
+# Pull request checks run on Ubuntu. The macOS-only unit cases run after a push to main in ci-macos.yml.
+# GitHub's macOS runners have no Docker, so the integration tests, which start a throwaway Ergo container, run on Linux.
 name: CI
 
 on:
@@ -62,20 +62,16 @@ jobs:
           ./actionlint -color
 
   unit:
-    name: Unit and HTTP tests (macOS, Node ${{ matrix.node }})
-    runs-on: macos-latest
+    name: Unit and HTTP tests (Linux, Node 26)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['24', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '26'
           cache: npm
       - run: npm ci
       - run: npm run test:unit
@@ -99,8 +95,8 @@ jobs:
       - run: npm run test:integration
 
   browser:
-    name: Browser check (macOS, Chrome)
-    runs-on: macos-latest
+    name: Browser check (Linux, Chrome)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,11 +107,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
-      # The runner image has Google Chrome at the path that tests/browser/support.mjs uses by default.
+      # Use the Linux runner's Chrome; the browser helper's default path is for macOS.
       - name: Run the browser check
         env:
           SHOTS: ${{ runner.temp }}/shots
         run: |
+          CHROME="$(command -v google-chrome)"
+          export CHROME
           mkdir -p "$SHOTS"
           npm run test:browser
       - name: Upload screenshots
