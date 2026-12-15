@@ -5,7 +5,9 @@ import { themeFixture } from './theme-fixture.mjs';
 import { fixture, settle } from './ui-fixture.mjs';
 import { themeValue } from '../public/motion.js';
 
-const styles = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+const styles = ['styles', 'workspace']
+  .map((name) => readFileSync(new URL(`../public/${name}.css`, import.meta.url), 'utf8'))
+  .join('\n');
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 // The visual frame is a page of its own; the dashboard sends it the theme's tokens.
 const frameStyles = readFileSync(new URL('../public/visual/frame.css', import.meta.url), 'utf8');
