@@ -207,6 +207,10 @@ new file mode 100644
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await click('.pr-diff-tab');
+  const matchingFiles = () =>
+    evaluate("Array.from(document.querySelectorAll('.pr-file-link:not([hidden]) strong'), node => node.textContent)");
   await type('.pr-files input', 'storage');
-  assert.equal(await evaluate("document.querySelectorAll('.pr-file-link:not([hidden])').length"), 1);
+  assert.deepEqual(await matchingFiles(), ['storage.sql', 'docs/storage.md']);
+  await type('.pr-files input', '.sql');
+  assert.deepEqual(await matchingFiles(), ['storage.sql']);
 });
