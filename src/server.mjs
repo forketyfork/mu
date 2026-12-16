@@ -21,7 +21,7 @@ import { createWaiting } from './waiting.mjs';
 import { createReminders, systemClock } from './reminders.mjs';
 import { createDigest, DEFAULT_EVERY_MINUTES, checkedEveryMinutes } from './digest.mjs';
 import { matchExpression, searchInstant, searchLimit } from './search.mjs';
-import { answerText, validChoices } from './choices.mjs';
+import { answerText, choiceReplyId, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createContexts } from './contexts.mjs';
 import { createPause, sweepPausedProcesses } from './pause.mjs';
@@ -1152,6 +1152,17 @@ export async function createApp({
             // The user answers by a click, and only an agent asks; the user's own message is already the answer.
             if (from === 'user') throw bad('Only an agent offers choices; they ask the user');
             meta = { ...meta, choices: validChoices(input.choices) };
+          }
+          if (from === 'user') {
+            const questionId = choiceReplyId(input.text);
+            const question = questionId === null ? null : store.message(questionId);
+            if (
+              question?.choices &&
+              question.conversationId === conversation.id &&
+              !answering.has(questionId) &&
+              !store.answerTo(question)
+            )
+              meta = { ...meta, answers: questionId };
           }
           const posted = await postMessage(from, input.text, conversation, { attachment, meta });
           uploads.consume(staged.map((file) => file.id));

@@ -164,8 +164,8 @@ export function conversationMessages(messages, conversationId) {
   return messages.filter((message) => message.conversationId === conversationId);
 }
 
-// The user's message that picked one of a question's choices. It follows the question in its conversation, so a
-// dashboard that holds the question holds its answer too.
+// The user's message that answered a question's choices, by button or in words. It follows the question in its
+// conversation, so a dashboard that holds the question holds its answer too.
 export function choiceAnswer(messages, question) {
   return (
     messages.find(
