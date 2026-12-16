@@ -12,8 +12,11 @@ import { createPause, readProcessIdentity, sweepPausedProcesses } from '../src/p
 import { main } from '../src/cli.mjs';
 import { testIdentity, userHeaders } from './identity-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
-import { freePort, removeAtExit, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { freePort, processInspectionSkip, removeAtExit, shortTempDir, temporaryMuHome } from './isolation.mjs';
 import { until } from './wait.mjs';
+
+// A test that reads process state with ps.
+const needsPs = { skip: processInspectionSkip };
 
 const TICKS = 25;
 // A turn that writes a line every 40 ms, TICKS times, and then replies with its process ID. It records each run and
@@ -70,35 +73,39 @@ const closeRunner = async (runner, store) => {
   store.close();
 };
 
-test('Pause freezes a running turn at once, and Continue lets the same process finish the same turn', async (t) => {
-  const { files, sent, store, runner, pause } = await fixture(t);
-  t.after(() => closeRunner(runner, store));
-  store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
-  const trigger = store.addMessage('task', 'user', '@worker Tick');
-  runner.kick();
-  await until(async () => (await lines(files.ticks)).length >= 3, 'the turn to start ticking');
-  const pid = runner.running('worker').child.pid;
+test(
+  'Pause freezes a running turn at once, and Continue lets the same process finish the same turn',
+  needsPs,
+  async (t) => {
+    const { files, sent, store, runner, pause } = await fixture(t);
+    t.after(() => closeRunner(runner, store));
+    store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
+    const trigger = store.addMessage('task', 'user', '@worker Tick');
+    runner.kick();
+    await until(async () => (await lines(files.ticks)).length >= 3, 'the turn to start ticking');
+    const pid = runner.running('worker').child.pid;
 
-  assert.deepEqual(pause.pause({ agents: ['worker'] }, 'user'), { paused: ['worker'] });
-  assert.match(processState(pid), /T/);
-  await until(() => store.agent('worker').paused?.process, 'the paused process to be recorded');
-  assert.equal(store.agent('worker').paused.process.pid, pid);
-  assert.equal(store.agent('worker').paused.process.pgid, pid);
-  assert.equal(store.agent('worker').paused.by, 'user');
-  const frozen = (await lines(files.ticks)).length;
-  await sleep(400);
-  assert.equal((await lines(files.ticks)).length, frozen, 'a paused turn does nothing');
-  assert.ok(frozen < TICKS);
+    assert.deepEqual(pause.pause({ agents: ['worker'] }, 'user'), { paused: ['worker'] });
+    assert.match(processState(pid), /T/);
+    await until(() => store.agent('worker').paused?.process, 'the paused process to be recorded');
+    assert.equal(store.agent('worker').paused.process.pid, pid);
+    assert.equal(store.agent('worker').paused.process.pgid, pid);
+    assert.equal(store.agent('worker').paused.by, 'user');
+    const frozen = (await lines(files.ticks)).length;
+    await sleep(400);
+    assert.equal((await lines(files.ticks)).length, frozen, 'a paused turn does nothing');
+    assert.ok(frozen < TICKS);
 
-  assert.deepEqual(pause.resume({ agents: ['worker'] }, 'user'), { continued: ['worker'] });
-  await until(() => !runner.active.size, 'the turn to finish');
-  assert.equal(store.agent('worker').status, 'idle', store.agent('worker').lastError);
-  assert.equal(store.agent('worker').paused, null);
-  assert.deepEqual(await lines(files.runs), [String(pid)], 'one process ran the whole turn');
-  assert.deepEqual(sent, [{ from: 'worker', text: `@user\n\ndone ${pid}`, conversationId: 'common' }]);
-  assert.equal(store.inbox('worker').length, 0);
-  assert.equal(store.message(trigger.id).id, trigger.id);
-});
+    assert.deepEqual(pause.resume({ agents: ['worker'] }, 'user'), { continued: ['worker'] });
+    await until(() => !runner.active.size, 'the turn to finish');
+    assert.equal(store.agent('worker').status, 'idle', store.agent('worker').lastError);
+    assert.equal(store.agent('worker').paused, null);
+    assert.deepEqual(await lines(files.runs), [String(pid)], 'one process ran the whole turn');
+    assert.deepEqual(sent, [{ from: 'worker', text: `@user\n\ndone ${pid}`, conversationId: 'common' }]);
+    assert.equal(store.inbox('worker').length, 0);
+    assert.equal(store.message(trigger.id).id, trigger.id);
+  },
+);
 
 test('A paused agent starts no turn until Continue', async (t) => {
   const { files, sent, store, runner, pause } = await fixture(t);
@@ -132,7 +139,7 @@ test('An explanation asked of an agent that is paused before it starts fails, so
   assert.deepEqual(await lines(files.runs), []);
 });
 
-test('An agent paused while its turn is being prepared stops as soon as its process exists', async (t) => {
+test('An agent paused while its turn is being prepared stops as soon as its process exists', needsPs, async (t) => {
   const { files, store, runner, pause } = await fixture(t);
   t.after(() => closeRunner(runner, store));
   store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
@@ -151,7 +158,7 @@ test('An agent paused while its turn is being prepared stops as soon as its proc
   assert.equal((await lines(files.ticks)).length, TICKS);
 });
 
-test('Stopping a paused agent ends its process by its own SIGTERM handler and clears the pause', async (t) => {
+test('Stopping a paused agent ends its process by its own SIGTERM handler and clears the pause', needsPs, async (t) => {
   const { files, store, runner, pause } = await fixture(t);
   t.after(() => closeRunner(runner, store));
   store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
@@ -170,35 +177,39 @@ test('Stopping a paused agent ends its process by its own SIGTERM handler and cl
   assert.equal(store.agent('worker').paused, null);
 });
 
-test('A shutdown ends a paused turn by its handler, and the pause holds across the restart until Continue', async (t) => {
-  const first = await fixture(t, { filename: 'state.sqlite' });
-  const { files, store, runner, pause } = first;
-  store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
-  const trigger = store.addMessage('task', 'user', '@worker Tick');
-  runner.kick();
-  await until(async () => (await lines(files.ticks)).length >= 1, 'the turn to start ticking');
-  pause.pause({ agents: ['worker'] }, 'user');
-  await until(() => store.agent('worker').paused?.process, 'the paused process to be recorded');
-  runner.close();
-  await until(() => !runner.active.size, 'the shutdown to end the turn');
-  assert.equal((await lines(files.terms)).length, 1, 'the paused turn ended by its SIGTERM handler');
-  assert.equal(store.agent('worker').interruptedMessageId, trigger.id);
-  assert.equal(store.agent('worker').paused.process, undefined, 'a process that ended is no longer recorded');
-  store.close();
+test(
+  'A shutdown ends a paused turn by its handler, and the pause holds across a restart until Continue',
+  needsPs,
+  async (t) => {
+    const first = await fixture(t, { filename: 'state.sqlite' });
+    const { files, store, runner, pause } = first;
+    store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
+    const trigger = store.addMessage('task', 'user', '@worker Tick');
+    runner.kick();
+    await until(async () => (await lines(files.ticks)).length >= 1, 'the turn to start ticking');
+    pause.pause({ agents: ['worker'] }, 'user');
+    await until(() => store.agent('worker').paused?.process, 'the paused process to be recorded');
+    runner.close();
+    await until(() => !runner.active.size, 'the shutdown to end the turn');
+    assert.equal((await lines(files.terms)).length, 1, 'the paused turn ended by its SIGTERM handler');
+    assert.equal(store.agent('worker').interruptedMessageId, trigger.id);
+    assert.equal(store.agent('worker').paused.process, undefined, 'a process that ended is no longer recorded');
+    store.close();
 
-  const reopened = new Store(join(first.directory, 'state.sqlite'));
-  const second = first.open(reopened);
-  t.after(() => closeRunner(second.runner, reopened));
-  assert.equal(reopened.agent('worker').paused.by, 'user');
-  second.runner.kick();
-  await sleep(300);
-  assert.equal(second.runner.running('worker'), null);
-  assert.equal((await lines(files.runs)).length, 1);
-  second.pause.resume({ agents: ['worker'] }, 'user');
-  await until(async () => (await lines(files.runs)).length === 2, 'the interrupted message to run after Continue');
-  await until(() => !second.runner.active.size, 'the turn to finish');
-  assert.equal(reopened.inbox('worker').length, 0);
-});
+    const reopened = new Store(join(first.directory, 'state.sqlite'));
+    const second = first.open(reopened);
+    t.after(() => closeRunner(second.runner, reopened));
+    assert.equal(reopened.agent('worker').paused.by, 'user');
+    second.runner.kick();
+    await sleep(300);
+    assert.equal(second.runner.running('worker'), null);
+    assert.equal((await lines(files.runs)).length, 1);
+    second.pause.resume({ agents: ['worker'] }, 'user');
+    await until(async () => (await lines(files.runs)).length === 2, 'the interrupted message to run after Continue');
+    await until(() => !second.runner.active.size, 'the turn to finish');
+    assert.equal(reopened.inbox('worker').length, 0);
+  },
+);
 
 test('A run counts only the time it is not paused against its deadline', async (t) => {
   // The runner's clock follows the mocked one below.
@@ -251,60 +262,68 @@ test('A run counts only the time it is not paused against its deadline', async (
   }
 });
 
-test('The start ends a process left paused by a crash, and leaves a process that only reuses its ID alone', async (t) => {
-  const directory = await shortTempDir(t, 'sweep');
-  const marker = join(directory, 'terminated');
-  // The process reports that its SIGTERM handler is in place, since a stop before that would let SIGTERM kill it.
-  const orphan = async (name) => {
-    const ready = join(directory, name);
-    const child = spawn(
-      process.execPath,
-      [
-        '-e',
-        `const fs = require('fs'); process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'term'); process.exit(0); }); fs.writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000);`,
-      ],
-      { detached: true, stdio: 'ignore' },
-    );
-    t.after(() => {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        // It has ended already.
-      }
+test(
+  'The start ends a process a crash left paused, and leaves one that only reuses its ID alone',
+  needsPs,
+  async (t) => {
+    const directory = await shortTempDir(t, 'sweep');
+    const marker = join(directory, 'terminated');
+    // The process reports that its SIGTERM handler is in place, since a stop before that would let SIGTERM kill it.
+    const orphan = async (name) => {
+      const ready = join(directory, name);
+      const child = spawn(
+        process.execPath,
+        [
+          '-e',
+          `const fs = require('fs'); process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'term'); process.exit(0); }); fs.writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000);`,
+        ],
+        { detached: true, stdio: 'ignore' },
+      );
+      t.after(() => {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // It has ended already.
+        }
+      });
+      await until(() => existsSync(ready), 'the process to start');
+      return child;
+    };
+    const store = new Store();
+    t.after(() => store.close());
+
+    const crashed = await orphan('crashed');
+    process.kill(-crashed.pid, 'SIGSTOP');
+    store.createAgent({ id: 'paused-one', role: 'worker', adapter: 'claude', cwd: ROOT, task: '' });
+    store.updateAgent('paused-one', {
+      paused: { at: new Date().toISOString(), by: 'user', process: await readProcessIdentity(crashed.pid) },
     });
-    await until(() => existsSync(ready), 'the process to start');
-    return child;
-  };
-  const store = new Store();
-  t.after(() => store.close());
 
-  const crashed = await orphan('crashed');
-  process.kill(-crashed.pid, 'SIGSTOP');
-  store.createAgent({ id: 'paused-one', role: 'worker', adapter: 'claude', cwd: ROOT, task: '' });
-  store.updateAgent('paused-one', {
-    paused: { at: new Date().toISOString(), by: 'user', process: await readProcessIdentity(crashed.pid) },
-  });
+    const other = await orphan('other');
+    const identity = await readProcessIdentity(other.pid);
+    store.createAgent({ id: 'reused', role: 'worker', adapter: 'claude', cwd: ROOT, task: '' });
+    store.updateAgent('reused', {
+      paused: {
+        at: new Date().toISOString(),
+        by: 'user',
+        process: { ...identity, started: 'Mon Jan  1 00:00:00 2001' },
+      },
+    });
 
-  const other = await orphan('other');
-  const identity = await readProcessIdentity(other.pid);
-  store.createAgent({ id: 'reused', role: 'worker', adapter: 'claude', cwd: ROOT, task: '' });
-  store.updateAgent('reused', {
-    paused: { at: new Date().toISOString(), by: 'user', process: { ...identity, started: 'Mon Jan  1 00:00:00 2001' } },
-  });
-
-  const logged = [];
-  await sweepPausedProcesses({ store, log: (line) => logged.push(line) });
-  assert.equal(await readFile(marker, 'utf8'), 'term', 'the stopped orphan ended by its own handler');
-  await until(async () => (await readProcessIdentity(crashed.pid)) === null, 'the orphan to be gone');
-  assert.equal(processState(other.pid).includes('T'), false);
-  assert.notEqual(await readProcessIdentity(other.pid), null, 'a process that only reuses the ID is not signalled');
-  assert.equal(logged.length, 1);
-  assert.match(logged[0], /@paused-one/);
-  for (const id of ['paused-one', 'reused']) {
-    assert.equal(store.agent(id).paused.process, undefined);
-    assert.equal(store.agent(id).paused.by, 'user', 'the pause itself holds');
-  }
-});
+    const logged = [];
+    await sweepPausedProcesses({ store, log: (line) => logged.push(line) });
+    assert.equal(await readFile(marker, 'utf8'), 'term', 'the stopped orphan ended by its own handler');
+    await until(async () => (await readProcessIdentity(crashed.pid)) === null, 'the orphan to be gone');
+    assert.equal(processState(other.pid).includes('T'), false);
+    assert.notEqual(await readProcessIdentity(other.pid), null, 'a process that only reuses the ID is not signalled');
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /@paused-one/);
+    for (const id of ['paused-one', 'reused']) {
+      assert.equal(store.agent(id).paused.process, undefined);
+      assert.equal(store.agent(id).paused.by, 'user', 'the pause itself holds');
+    }
+  },
+);
 
 class FakeChat extends EventEmitter {
   constructor(options) {
