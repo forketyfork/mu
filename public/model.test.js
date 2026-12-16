@@ -7,6 +7,9 @@ import {
   archivedItems,
   codeReference,
   splitTaskIds,
+  splitLocalPaths,
+  localPathOfCode,
+  localPathName,
   conversationActivity,
   conversationMessages,
   defaultConversationId,
@@ -944,4 +947,38 @@ test('splitTaskIds finds a whole task ID in text and leaves longer names and men
     'task_1a2b3c4d',
   ])
     assert.deepEqual(splitTaskIds(text), [{ text, taskId: false }], text);
+});
+
+test('splitLocalPaths finds absolute and home paths and leaves URLs, relative paths and prose alone', () => {
+  const found = (text) =>
+    splitLocalPaths(text)
+      .filter((part) => part.path)
+      .map((part) => part.text);
+  assert.deepEqual(found('Video /Users/x/proj/.tmp/demo/a-b_c.mp4.'), ['/Users/x/proj/.tmp/demo/a-b_c.mp4']);
+  assert.deepEqual(found('(/tmp/a), ~/dev/x; "/etc/hosts"!'), ['/tmp/a', '~/dev/x', '/etc/hosts']);
+  assert.deepEqual(found('at /src/app.js:12:3 and /Users/é/ü.txt'), ['/src/app.js', '/Users/é/ü.txt']);
+  assert.deepEqual(found('/a/b/'), ['/a/b/']);
+  assert.deepEqual(
+    found('https://example.com/a/b ftp://host/x and/or a/b/c ./rel/x ../up/x file:///tmp/x a / b ~/ / @lead/x C:/x'),
+    [],
+  );
+  assert.equal(
+    splitLocalPaths('see /a/b, ok')
+      .map((part) => part.text)
+      .join(''),
+    'see /a/b, ok',
+    'the parts rebuild the text',
+  );
+});
+
+test('localPathOfCode takes a whole code span that is a path, spaces included', () => {
+  assert.equal(localPathOfCode('/Users/x/My Folder/read me.md'), '/Users/x/My Folder/read me.md');
+  assert.equal(localPathOfCode('~/dev/x'), '~/dev/x');
+  for (const text of ['/', '~/', 'cat /tmp/x', 'a/b', '', '/tmp/x\ny']) assert.equal(localPathOfCode(text), null, text);
+});
+
+test('localPathName is the last segment, without a trailing slash', () => {
+  assert.equal(localPathName('/Users/x/final/demo.mp4'), 'demo.mp4');
+  assert.equal(localPathName('/Users/x/final/'), 'final');
+  assert.equal(localPathName('/'), '/');
 });

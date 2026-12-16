@@ -24,6 +24,7 @@ import { matchExpression, searchInstant, searchLimit } from './search.mjs';
 import { answerText, choiceReplyId, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createContexts } from './contexts.mjs';
+import { createLocalFiles } from './local-files.mjs';
 import { createPause, sweepPausedProcesses } from './pause.mjs';
 import { createPulls } from './pulls.mjs';
 import { createVisuals } from './visuals.mjs';
@@ -164,6 +165,11 @@ export async function createApp({
   codexSandbox = /** @type {import('./sandbox.mjs').CodexSandbox} */ ({}),
   privatePaths = null,
   platform = process.platform,
+  // What a local file link expands `~/` to, the program that opens it and the one that names a type's application;
+  // tests replace all three.
+  localFileHome = undefined,
+  runOpen = undefined,
+  defaultApp = undefined,
   chatFactory = null,
   database = null,
   pricingEnabled = true,
@@ -313,6 +319,13 @@ export async function createApp({
   });
   const contexts = createContexts({ store, runner });
   const pause = createPause({ store, runner });
+  const localFiles = createLocalFiles({
+    platform,
+    home: localFileHome,
+    run: runOpen,
+    directory: join(dataDir, 'local-open'),
+    defaultApp,
+  });
   const visuals = createVisuals({
     store,
     runner,
@@ -1424,6 +1437,7 @@ export async function createApp({
       if (await digestWindow.handle({ request, response, pathname, body, send, actor })) return;
       if (await contexts.handle({ request, response, pathname, body, send, actor })) return;
       if (await pause.handle({ request, response, pathname, body, send, actor })) return;
+      if (await localFiles.handle({ request, response, pathname, body, send, userOnly })) return;
       if (await visuals.handle({ request, response, pathname, body, send, actor })) return;
       const match = pathname.match(/^\/api\/agents\/([a-z][a-z0-9-]{0,23})(?:\/(stop|inbox|ack))?$/);
       if (match) {

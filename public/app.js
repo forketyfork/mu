@@ -52,6 +52,7 @@ import {
   snippet,
   unreadMentions,
 } from './model.js';
+import { createLocalFileLinks } from './local-files.js';
 import { markdownElement } from './markdown.js';
 import { emptyMessages, groupBrag } from './brag.js';
 import { bragSections } from './brag-view.js';
@@ -223,10 +224,12 @@ function referenceSignature() {
   return `${state.agents.map((agent) => agent.id).join(',')}|${titled(state.tasks ?? [])}|${titled(state.visuals)}|${archivedVisuals}`;
 }
 
+// Local file chips, like archiving, belong to the text of a chat message.
 function markdown(className, source, recipients, { archivable = false } = {}) {
   return markdownElement(className, source, {
     recipients,
     resolveCode: (text) => codeReferenceElement(text, archivable),
+    ...(archivable && { resolvePath: localFileLinks.resolvePath }),
   });
 }
 
@@ -343,6 +346,11 @@ async function request(path, options = {}) {
 }
 
 // Bytes of a message file, fetched with the user's credential.
+const localFileLinks = createLocalFileLinks({
+  request,
+  onError: (message) => showError('chat-error', message),
+});
+
 async function requestBlob(path) {
   if (!userToken) throw new Error(`This browser is not signed in. ${signInHelp}`);
   const response = await fetch(path, { headers: { Authorization: `Bearer ${userToken}` } });

@@ -114,6 +114,18 @@ The file endpoint checks the caller's conversation membership and always sends `
 
 Codex and pi are denied the whole data directory, so they receive the path but cannot read it with the current sandbox. A read-only exception for `data/uploads/` would let every Codex or pi agent list and read uploads from every conversation, including private conversations where it is not a member. Mu does not change the user's sandbox configuration. Instead, the prompt names `file --message ID --index N --out FILE`; that command downloads through the membership-checked file endpoint, so an agent can save only files from conversations it can read. A member can explicitly share an existing upload with another conversation by attaching it to a new message with `say --attach-from MESSAGE_ID[:INDEX]`. Mu checks the sender's access to the source message and reuses the upload reference without copying bytes; members of the target conversation can then fetch it through the new message. A message cannot be edited to revoke that share, and a member of the target conversation can forward it again to another conversation they can write to. Claude and unsandboxed adapters can also read the absolute path under the service user's OS permissions.
 
+## Local file links
+
+A path in a message can be clicked in the dashboard, and the click makes the service run `open` as you, outside any agent's sandbox. Agents write the messages, so a path is an agent's suggestion and the service treats it as one:
+
+- The endpoints take the user credential and an `Origin` of the dashboard, so no agent credential gets through. The `Origin` check keeps the CLI and scripts from opening a file by accident; it is not a boundary against a client that holds the user credential, which can send any origin and already has full authority. An agent can still write a path; it cannot press the button.
+- The service judges the path again at each click and never trusts what the page says: absolute path only, no control or formatting characters, resolved to its real path, an existing file or folder, no `open` option can be injected, no shell is involved.
+- Name clicks open only folders without an extension and non-executable files of a closed list of display-only types. Anything that could run code, including every script type, application and package, disk image, link file, web page and macro document, can only be revealed in Finder, which selects it and runs nothing.
+- A file that an agent can write must not choose what runs: it can be swapped for a link to an application, carry a binding to Terminal in its extended attributes, or be made executable after the check. So Mu opens it with `open -a` and the application that the type has by default, read for a probe of Mu's own, never for the file, and only from an applications folder; and it hands the application a hard link that Mu made to the file it checked, because editors open a folder as a project and the path could be made a folder in time. A folder is shown by revealing its first item. See [Architecture](architecture.md#local-file-links).
+- A message cannot make the service stall: paths are looked up in bounded number and time, without blocking the event loop.
+- What remains is what a double click in Finder would do with a file of a listed type: the default viewer parses bytes that an agent may have written. A path outside the agent's workspace is no safer than one inside; the chip is a convenience for the files you would open anyway.
+- The feature is off on systems other than macOS.
+
 ## HTML attachments
 
 An [HTML attachment](dashboard.md#chat) is a page an agent wrote, with its own script, so the dashboard treats it as hostile code:
