@@ -336,11 +336,12 @@ export function foldUsage(format, usage, event) {
 
 export const NO_REPLY = 'NO_REPLY';
 
-const LOCAL_GATEWAY_FAILURE = 'local proxy: upstream request failed';
+// The status sits next to the proxy's phrase in what each CLI prints: "API Error: 502 local proxy: ...", "unexpected
+// status 502 Bad Gateway: local proxy: ..." and "502 local proxy: ...".
+const LOCAL_GATEWAY_5XX = /\b5\d\d(?: [A-Za-z ]+:)? local proxy: upstream request failed/;
 
 function localGateway5xx(messages) {
-  const diagnostic = messages.filter((message) => typeof message === 'string').join('\n');
-  return /\b5\d\d\b/.test(diagnostic) && diagnostic.includes(LOCAL_GATEWAY_FAILURE);
+  return LOCAL_GATEWAY_5XX.test(messages.filter((message) => typeof message === 'string').join('\n'));
 }
 
 // These fields are the adapter's own failure events. The runner also requires that the process exited by itself before retrying.
@@ -393,7 +394,8 @@ function hasCodexOutput(event) {
   const type = String(event.item?.type || '')
     .toLowerCase()
     .replaceAll('_', '');
-  return Boolean(type && !['usermessage', 'contextcompaction'].includes(type));
+  // An error item is a warning the CLI prints, such as missing model metadata; it is neither output nor a tool call.
+  return Boolean(type && !['usermessage', 'contextcompaction', 'error'].includes(type));
 }
 
 function hasPiOutput(event) {

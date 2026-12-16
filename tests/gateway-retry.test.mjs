@@ -59,6 +59,15 @@ const adapters = [
     format: 'codex',
     start: '',
     failureCode: 1,
+    // A warning that the CLI prints as an item before the turn starts, as for a model that it has no metadata for.
+    warning: line({
+      type: 'item.completed',
+      item: {
+        id: 'item_0',
+        type: 'error',
+        message: 'Model metadata for `gpt-5` not found. Defaulting to fallback metadata.',
+      },
+    }),
     failure: `${line({ type: 'turn.started' })}${line({ type: 'error', message: codexApiError })}${line({
       type: 'turn.failed',
       error: { message: codexApiError },
@@ -303,6 +312,67 @@ for (const adapter of adapters) {
     assert.match(sent.at(-1).text, /retried this turn 3 times after model gateway 5xx errors/);
   });
 }
+
+test('codex retries after a warning item, which is neither output nor a tool call', async (t) => {
+  const adapter = adapters.find((item) => item.format === 'codex');
+  const { store, runs, start, complete } = await fixture(t, adapter, [
+    failed(adapter, { prefix: adapter.warning }),
+    { stdout: adapter.success, code: 0 },
+  ]);
+  start();
+  await complete();
+  assert.deepEqual(await runs(), ['run', 'run']);
+  assert.equal(store.agent('worker').status, 'idle', store.agent('worker').lastError);
+});
+
+test('a status code elsewhere in the text does not make a 401 a gateway 5xx', async (t) => {
+  const adapter = adapters[0];
+  const text = 'API Error: 401 local proxy: upstream request failed (10.0.0.1:500)';
+  const { store, logs, runs, start, complete } = await fixture(t, adapter, [
+    {
+      stdout: line({ type: 'result', is_error: true, result: text }),
+      code: 1,
+    },
+  ]);
+  start();
+  await complete();
+  assert.deepEqual(await runs(), ['run']);
+  assert.equal(logs.length, 0);
+  assert.equal(store.agent('worker').status, 'error');
+});
+
+test('stopping during the retry wait signals no process group and leaves no process ID on the agent', async (t) => {
+  const adapter = adapters[0];
+  const { store, logs, runner, runs, start, complete } = await fixture(t, adapter, [failed(adapter)], {
+    delays: [60_000, 60_000, 60_000],
+  });
+  const kill = process.kill;
+  const groupSignals = [];
+  t.mock.method(process, 'kill', (pid, signal) => {
+    if (pid < 0) groupSignals.push([pid, signal]);
+    return kill(pid, signal);
+  });
+  start();
+  await until(() => logs.length === 1, 'the retry to be scheduled');
+  assert.equal(runner.running('worker').child, null, 'the exited process is not kept');
+  runner.stop('worker');
+  await complete();
+  assert.deepEqual(groupSignals, [], 'the exited process group gets no signal');
+  assert.deepEqual(await runs(), ['run']);
+  assert.equal(store.agent('worker').status, 'stopped');
+});
+
+test('one retry followed by another failure is reported in the notice and the last error', async (t) => {
+  const adapter = adapters[0];
+  const { store, sent, start, complete } = await fixture(t, adapter, [
+    failed(adapter),
+    { stdout: line({ type: 'result', is_error: true, result: 'API Error: 401 unauthorized' }), code: 1 },
+  ]);
+  start();
+  await complete();
+  assert.match(sent.at(-1).text, /Mu retried this turn 1 time after model gateway 5xx errors\./);
+  assert.match(store.agent('worker').lastError, /401 unauthorized\nMu retried this turn 1 time after/);
+});
 
 test('a retry backoff waits for Continue when the agent is paused', async (t) => {
   const adapter = adapters[0];

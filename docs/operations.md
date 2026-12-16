@@ -55,7 +55,7 @@ A pause of more than five minutes triggers a check of the turns that were in pro
   node src/cli.mjs status --id worker-one --status idle
   ```
 
-- **A CLI that failed**: Claude Code, Codex and pi turns may get up to three automatic retries when the local proxy reports an upstream failure with a 5xx status before the stream shows assistant text or a tool call. Mu waits 1, 2 and 4 seconds between retries, pauses the wait while the agent is paused, and shows each retry on the agent card. If the retries run out, the failure notice says how many it tried and the messages stay pending. Other CLI failures are not retried. Fix the cause, inspect any partial work, then set the agent idle as above.
+- **A CLI that failed**: Claude Code, Codex and pi turns may get up to three automatic retries when the local proxy reports an upstream failure with a 5xx status before the stream shows assistant text or a tool call. Mu waits 30, 60 and 120 seconds before the retries, on top of the CLI's own retries of the request, pauses the wait while the agent is paused, and shows each retry on the agent card. If the retries run out, the failure notice and the agent's last error say how many it tried and the messages stay pending. Other CLI failures are not retried. Fix the cause, inspect any partial work, then set the agent idle as above.
 - **A reply that could not be posted**: Mu saves an agent's answer before it posts it. Setting the agent idle posts the saved answer without running the turn again.
 
 Running a turn again can repeat what the first attempt already did, for example a commit or a comment.
