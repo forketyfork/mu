@@ -17,12 +17,15 @@ node src/cli.mjs agents                          # every agent, retired ones inc
 node src/cli.mjs agents --status working,idle
 node src/cli.mjs agents --id worker-one,reviewer
 node src/cli.mjs stop --id worker-one
+node src/cli.mjs pause --id worker-one,reviewer  # or --all
+node src/cli.mjs continue --id worker-one,reviewer  # or --all
 node src/cli.mjs status --id worker-one --status idle
 node src/cli.mjs configure --id worker-one --model sonnet --effort high
 ```
 
 - `spawn` and `register` both create an agent and send it its initial task; `register` does not require `--task`, which suits a manual agent or an agent that waits for work. Both take `--id`, `--adapter`, `--cwd`, `--task`, and optionally `--model`, `--effort`, `--role` and `--conversation`. The task text is at most 1800 characters; post a longer brief with `say --file` first and point to its message.
 - A worker that gets initial work needs a tracked task: `--task-id` for an existing task, or `--task-title` to create one in the chosen room.
+- `pause` freezes the named agents where they are, in the middle of a turn if they run one, and `continue` lets them go on from the same point. A paused agent starts no turn; its messages wait. `--all` pauses every agent you control that Mu runs turns of and that is not stopped, and continues every paused one. You pause any such agent; the lead pauses and continues workers, but never itself or a PR analysis worker. See [Pause](dashboard.md#pause).
 - `status --status idle` lets a stopped or failed agent take its queued messages again. The statuses are `idle`, `working`, `blocked`, `done`, `stopped` and `error`.
 - `configure` changes a stopped or failed agent: `--adapter`, `--cwd`, `--model` (or `default`), `--effort` (or `default`), and `--new-session` to forget its sessions. Only you can run it. See [The lead](lead.md#model-effort-and-context) and [Model and effort per agent](harnesses.md#model-and-effort-per-agent).
 

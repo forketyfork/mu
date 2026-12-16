@@ -13,6 +13,7 @@ import {
   filterAgents,
   filterVisuals,
   agentLifecycleActions,
+  pauseControls,
   isAgentBusy,
   baselineViewed,
   applyChanges,
@@ -247,9 +248,31 @@ test('total unread sums agent messages after each conversation read marker', () 
 
 test('a stopped agent is offered a resume in place of a stop; a failed one both', () => {
   assert.deepEqual(agentLifecycleActions({ status: 'stopped' }), ['resume']);
-  assert.deepEqual(agentLifecycleActions({ status: 'error' }), ['resume', 'stop']);
+  assert.deepEqual(agentLifecycleActions({ status: 'error' }), ['resume', 'pause', 'stop']);
   for (const status of ['idle', 'working', 'blocked', 'done'])
-    assert.deepEqual(agentLifecycleActions({ status }), ['stop']);
+    assert.deepEqual(agentLifecycleActions({ status }), ['pause', 'stop']);
+});
+
+test('a paused agent offers Continue in place of Pause, and a manual agent neither', () => {
+  assert.deepEqual(agentLifecycleActions({ status: 'working', paused: { at: 'x' } }), ['continue', 'stop']);
+  assert.deepEqual(agentLifecycleActions({ status: 'error', paused: { at: 'x' } }), ['resume', 'continue', 'stop']);
+  assert.deepEqual(agentLifecycleActions({ status: 'idle', adapter: 'manual' }), ['stop']);
+  assert.deepEqual(agentLifecycleActions({ status: 'stopped', paused: { at: 'x' } }), ['resume']);
+});
+
+test('the buttons at the top offer Pause all while a managed agent runs unpaused, and Continue while any is paused', () => {
+  const agent = (overrides) => ({ adapter: 'claude', status: 'idle', paused: null, ...overrides });
+  assert.deepEqual(pauseControls([]), { pause: false, resume: false });
+  assert.deepEqual(pauseControls([agent({})]), { pause: true, resume: false });
+  assert.deepEqual(pauseControls([agent({ paused: { at: 'x' } })]), { pause: false, resume: true });
+  assert.deepEqual(pauseControls([agent({ paused: { at: 'x' } }), agent({ status: 'working' })]), {
+    pause: true,
+    resume: true,
+  });
+  assert.deepEqual(pauseControls([agent({ adapter: 'manual' }), agent({ status: 'stopped' })]), {
+    pause: false,
+    resume: false,
+  });
 });
 
 test('an agent is busy while it reports working or a managed turn is still running', () => {

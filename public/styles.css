@@ -1330,6 +1330,10 @@ h1 {
   white-space: nowrap;
 }
 
+.paused-note {
+  font-weight: var(--font-weight-600);
+}
+
 .agent-actions {
   display: flex;
   gap: var(--space-4px);
@@ -1372,6 +1376,10 @@ h1 {
 
 .glyph-stop {
   --glyph: url('icons/stop.svg');
+}
+
+.glyph-pause {
+  --glyph: url('icons/pause.svg');
 }
 
 .glyph-context {
@@ -4470,7 +4478,7 @@ kbd {
   }
 }
 
-@media (width <= 1280px) {
+@media (width <= 1400px) {
   .main-pane,
   .brag-pane,
   .visuals-index {
@@ -4769,6 +4777,12 @@ kbd {
 
   .topbar-right .button {
     margin-right: var(--space-14px);
+  }
+
+  /* Icon-only at this width, so they take less room than the labelled button beside them. */
+  .topbar-right :is(#pause-all, #continue-all) {
+    padding-inline: var(--space-10px);
+    margin-right: var(--space-8px);
   }
 
   .connection-badge {
@@ -5070,6 +5084,27 @@ kbd {
 @media (width <= 480px) {
   #view-label {
     display: none;
+  }
+}
+
+/* Pause all and Continue keep their words only where the longest page name still fits beside them. */
+@media (width <= 1400px) {
+  #pause-all .button-label,
+  #continue-all .button-label {
+    display: none;
+  }
+}
+
+/* Only the box tells the archive here, which leaves room for Pause all and Continue; the words stay for assistive
+   technology and its title. */
+@media (width <= 700px) {
+  .archive-toggle span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 

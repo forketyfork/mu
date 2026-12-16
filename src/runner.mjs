@@ -26,6 +26,7 @@ import { CodexRollouts } from './codex-rollout.mjs';
 import { codexAccess, commandPath, piHome, privateUserPaths, realPath } from './sandbox.mjs';
 import { LAUNCHD_VARIABLES, withoutVariables } from './service.mjs';
 import { filePlaceholder } from './uploads.mjs';
+import { readProcessIdentity } from './pause.mjs';
 
 const LIVE_USAGE_INTERVAL_MS = 5000;
 // A text adapter's whole stdout is its reply, which chat caps at 64 KiB anyway.
@@ -239,6 +240,7 @@ export class Runner {
     foldDigestItems = (_conversationId, _ids, _messageId) => 0,
     explainTimeoutMs = EXPLAIN_TIMEOUT_MS,
     now = () => performance.now(),
+    processIdentity = readProcessIdentity,
   }) {
     if (!identity) throw new Error('The runner needs the identity service that issues turn credentials');
     if (!home) throw new Error('The runner needs the initialized Mu home');
@@ -269,6 +271,8 @@ export class Runner {
     this.foldDigestItems = foldDigestItems;
     this.explainTimeoutMs = explainTimeoutMs;
     this.now = now;
+    /** @type {(pid: number) => Promise<import('./pause.mjs').ProcessIdentity|null>} */
+    this.processIdentity = processIdentity;
     // The chat turns that run now, by agent. What reads this map takes each entry for a chat turn: the turn that a
     // message, a visual or a restart came from, or the work that keeps a worker from being stopped.
     this.active = new Map();
@@ -278,8 +282,9 @@ export class Runner {
     // nothing takes one for a chat turn. An agent runs one process at a time, either one.
     this.explaining = new Map();
     this.closed = false;
-    // A scheduled restart pauses new turns: one started now would only be interrupted.
-    this.paused = false;
+    // A scheduled restart holds new turns: one started now would only be interrupted. The user's Pause is another
+    // thing: it is kept per agent, in the agent's record (see pauseTurn).
+    this.holdTurns = false;
     this.repricing = null;
     pricing?.on('update', () => this.reprice());
   }
@@ -319,12 +324,18 @@ export class Runner {
   }
 
   kick() {
-    if (this.closed || this.paused) return;
+    if (this.closed || this.holdTurns) return;
     // An explanation posts nothing to the chat, so it runs while the chat is down; a chat turn waits for the chat.
     this.kickExplanations();
     if (!this.chat.state.connected) return;
     for (const agent of this.store.agents()) {
-      if (agent.adapter === 'manual' || ['error', 'stopped'].includes(agent.status) || this.running(agent.id)) continue;
+      if (
+        agent.adapter === 'manual' ||
+        agent.paused ||
+        ['error', 'stopped'].includes(agent.status) ||
+        this.running(agent.id)
+      )
+        continue;
       const batch = this.batch(agent);
       if (batch.length) {
         const entry = {
@@ -354,6 +365,7 @@ export class Runner {
           })
           .finally(() => {
             entry.finishedAt = this.now();
+            this.forgetPausedProcess(agent.id, entry);
             this.rememberFinishedTurn(entry);
             if (entry.shutdown) this.markInterrupted(agent.id);
             this.active.delete(agent.id);
@@ -400,7 +412,8 @@ export class Runner {
         });
         continue;
       }
-      if (this.running(agent.id)) continue;
+      // A paused agent explains after Continue; the request stays pending until then.
+      if (agent.paused || this.running(agent.id)) continue;
       const message = this.store.message(context.messageId);
       const entry = {
         child: null,
@@ -421,6 +434,7 @@ export class Runner {
           }),
         )
         .finally(() => {
+          this.forgetPausedProcess(agent.id, entry);
           this.explaining.delete(agent.id);
           this.store.changed(['agents', agent.id]);
           this.kick();
@@ -1199,17 +1213,32 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         failure = error;
         this.terminate(entry);
       };
-      // A run past its deadline fails even when it exits 0: a CLI that handles SIGTERM may still print a reply.
-      const deadline =
-        timeoutMs &&
-        setTimeout(
+      // A run past its deadline fails even when it exits 0: a CLI that handles SIGTERM may still print a reply. Only the
+      // time the run is not paused counts.
+      let deadline = null,
+        remaining = timeoutMs,
+        armedAt = 0;
+      const arm = () => {
+        armedAt = Date.now();
+        deadline = setTimeout(
           () =>
             fail(
               Object.assign(new Error(`${command.command} did not finish within ${timeoutMs} ms`), { timedOut: true }),
             ),
-          timeoutMs,
+          remaining,
         );
-      if (deadline) deadline.unref();
+        deadline.unref();
+      };
+      if (timeoutMs) {
+        arm();
+        entry.onPause = () => {
+          clearTimeout(deadline);
+          remaining = Math.max(0, remaining - (Date.now() - armedAt));
+        };
+        entry.onContinue = arm;
+      }
+      // An agent paused while its run was being prepared stops as soon as its process exists.
+      if (this.store.agent(agent.id)?.paused) this.pauseTurn(agent.id);
       const handle = (text, report = fail) => {
         if (!text.trim()) return;
         let event;
@@ -1280,7 +1309,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       });
       child.on('close', (code, signal) => {
         if (entry.killTimer) clearTimeout(entry.killTimer);
-        if (deadline) clearTimeout(deadline);
+        clearTimeout(deadline);
         if (entry.stopped) return resolve(null);
         const reject = (/** @type {Error} */ error) =>
           rejectRun(Object.assign(error, { turn: command.format === 'text' ? null : turn }));
@@ -1325,8 +1354,13 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     }
   }
   // SIGKILL follows SIGTERM unless the process exits first, so a process that ignores SIGTERM cannot keep its turn running.
+  // A stopped process holds SIGTERM until it continues, so a paused one continues after it, to end by its own handler.
   terminate(entry) {
     this.signal(entry, 'SIGTERM');
+    if (entry.paused) {
+      entry.paused = false;
+      this.signal(entry, 'SIGCONT');
+    }
     entry.killTimer ??= setTimeout(() => this.signal(entry, 'SIGKILL'), KILL_DELAY_MS);
     entry.killTimer.unref();
   }
@@ -1336,9 +1370,44 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       entry.stopped = true;
       this.terminate(entry);
     }
-    return this.store.updateAgent(id, { status: 'stopped', activeMessageId: null });
+    // A stopped agent runs again only when it is resumed, so it is not left paused as well.
+    return this.store.updateAgent(id, { status: 'stopped', activeMessageId: null, paused: null });
   }
-  // Shutdown terminates running turns without pausing their agents; the next service start resumes the interrupted message.
+  // Pause freezes the process of the agent's turn or explanation with SIGSTOP, which it cannot catch: the CLI and what
+  // shares its process group (Claude Code's stdio MCP servers) stop at once, and no model call or tool call starts. The
+  // CLIs run each shell command in a session of its own, so a command that already runs, such as a test or a push,
+  // finishes, and the agent sees its result after Continue. See "Pause" in docs/architecture.md. The agent's record
+  // keeps the pause, which kick() honors; the process is recorded there too, so that a start after a crash can end it.
+  pauseTurn(id) {
+    const entry = this.running(id);
+    if (!entry?.child?.pid || entry.paused || entry.child.exitCode !== null || entry.child.signalCode !== null) return;
+    this.signal(entry, 'SIGSTOP');
+    entry.paused = true;
+    entry.onPause?.();
+    const pid = entry.child.pid;
+    void this.processIdentity(pid)
+      .then((identity) => {
+        if (!identity || !entry.paused || entry.child.pid !== pid) return;
+        const paused = this.store.agent(id)?.paused;
+        if (paused) this.store.updateAgent(id, { paused: { ...paused, process: identity } });
+      })
+      .catch((error) => console.error(`Could not record the paused process ${pid} of @${id}: ${error.message}`));
+  }
+  continueTurn(id) {
+    const entry = this.running(id);
+    if (!entry?.paused) return;
+    entry.paused = false;
+    this.signal(entry, 'SIGCONT');
+    entry.onContinue?.();
+  }
+  // The record of a paused process lasts only as long as the process.
+  forgetPausedProcess(id, entry) {
+    const paused = this.store.agent(id)?.paused;
+    if (!paused?.process || paused.process.pid !== entry.child?.pid) return;
+    const { process: _process, ...rest } = paused;
+    this.store.updateAgent(id, { paused: rest });
+  }
+  // Shutdown terminates running turns without stopping their agents; the next service start resumes the interrupted message.
   // Every running turn is terminated even when one signal fails, so that each is recorded as interrupted and resumes.
   close() {
     this.closed = true;

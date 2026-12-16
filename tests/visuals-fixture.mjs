@@ -71,7 +71,7 @@ export async function team(t) {
     });
   for (const id of ['worker', 'outsider']) app.store.updateAgent(id, { status: 'stopped' });
   // A message can wake the worker, and the claude CLI must not start in a test: its turns are recorded by startTurn.
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   const task = (
     await user('POST', '/api/tasks', { title: 'Plan', conversationId: 'work', agentIds: ['worker'], from: 'lead' })
   ).body;

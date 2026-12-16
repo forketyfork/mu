@@ -106,6 +106,9 @@ Usage: node src/cli.mjs COMMAND [options]
                   (user; stopped or failed agents. default: the model or effort that the configuration or the CLI selects.
                    --new-session: forget the agent's native sessions, so its next turn starts from an empty context)
   stop            [--id ID]
+  pause           --id ID,ID | --all  (user and lead; the lead pauses workers, never itself. Freezes each agent's running
+                  turn at once and holds its next turns; a command the turn already started finishes)
+  continue        --id ID,ID | --all  (user and lead; the paused turn goes on where it stopped, then queued messages run)
   agents          [--id ID,ID] [--status STATUS,STATUS]
   state
   chat            [--to AGENT | --conversation ID]
@@ -201,6 +204,8 @@ const commandOptions = {
   status: ['id', 'status', 'task'],
   configure: ['id', 'adapter', 'model', 'cwd', 'effort', 'new-session'],
   stop: ['id'],
+  pause: ['id', 'all'],
+  continue: ['id', 'all'],
   agents: ['id', 'status'],
   state: [],
   chat: ['to', 'conversation', 'room'],
@@ -1012,6 +1017,15 @@ export async function main(
       });
     case 'stop':
       return request(url, `/api/agents/${id()}/stop`, { method: 'POST', body: { from: env.MU_AGENT_ID ?? 'user' } });
+    case 'pause':
+    case 'continue': {
+      if (Boolean(values.all) === (values.id !== undefined)) throw new Error(`${command} takes --id ID,ID or --all`);
+      const agents = values.all ? undefined : values.id.split(',').map((agent) => agent.trim());
+      return request(url, `/api/${command}`, {
+        method: 'POST',
+        body: { from: env.MU_AGENT_ID ?? 'user', ...(agents ? { agents } : { all: true }) },
+      });
+    }
     case 'configure':
       if (
         [values.adapter, values.model, values.cwd, values.effort, values['new-session']].every(

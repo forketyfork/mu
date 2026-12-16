@@ -71,7 +71,7 @@ test('uploads are private, attached to member-visible messages and served as ine
     for (const file of meta.files ?? []) outboundFilePaths.push(String(file.path));
     return send(from, text, conversationId, meta);
   };
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
   app.store.createAgent({ id: 'worker', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
   app.store.createAgent({ id: 'source-only', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
@@ -520,7 +520,7 @@ test('a failed post restores staged uploads for a retry', async (t) => {
     platform: 'darwin',
   });
   await app.start();
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: ROOT, task: '' });
   t.after(async () => {
     app.runner.active.clear();

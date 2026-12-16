@@ -39,11 +39,13 @@ export function createPulls({ store, runner, github, register, post, workspaces,
     const busy = agent.status === 'working' || Boolean(agent.pending);
     const status = ['error', 'stopped', 'blocked'].includes(agent.status)
       ? agent.status
-      : busy
-        ? 'working'
-        : run.complete
-          ? 'complete'
-          : 'incomplete';
+      : agent.paused
+        ? 'paused'
+        : busy
+          ? 'working'
+          : run.complete
+            ? 'complete'
+            : 'incomplete';
     return { id: run.id, created: run.created, complete: Boolean(run.complete), status, error: agent.lastError };
   };
   const list = () =>

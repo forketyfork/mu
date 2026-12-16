@@ -10,6 +10,7 @@ export function explainerError(agent, id) {
   if (agent.adapter === 'manual') return `@${agent.id} is a manual agent, whose turns Mu does not run`;
   if (agent.status === 'stopped') return `@${agent.id} is stopped`;
   if (agent.status === 'error') return `@${agent.id} has failed and runs no turn until it is resumed`;
+  if (agent.paused) return `@${agent.id} is paused`;
   return null;
 }
 

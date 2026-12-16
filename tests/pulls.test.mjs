@@ -140,6 +140,9 @@ test('the shipped guide runs through the CLI, updates the guide and keeps Q&A in
   assert.deepEqual(result.steps, await sampleSteps());
   assert.deepEqual(result.read, [1, 2, 3]);
   assert.deepEqual((await user(path + '?after=4')).body.steps, [result.steps.at(-1)]);
+  app.store.updateAgent(id, { paused: { at: new Date().toISOString(), by: 'user' } });
+  assert.equal((await user(path)).body.status, 'paused');
+  app.store.updateAgent(id, { paused: null });
   assert.equal(result.messages[0].text, 'Ready ＠lead ＠all');
   assert.deepEqual(app.store.messages(1, 'dm-' + id)[0].mentions, []);
   assert.ok(turns[0].command.args.includes('approval_policy="never"'));
@@ -163,7 +166,7 @@ test('the shipped guide runs through the CLI, updates the guide and keeps Q&A in
 
 test('analysis turns are isolated from team chat, other PRs, tasks and user-only tools', async (t) => {
   const { app, open, user, agent } = await pullFixture(t);
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   const { snapshot } = await open();
   const request = { snapshot, adapter: 'codex' };
   const [

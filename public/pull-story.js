@@ -229,7 +229,9 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
           ? ''
           : data.status === 'incomplete'
             ? 'Analysis incomplete. Ask to continue or analyze again.'
-            : data.status);
+            : data.status === 'paused'
+              ? 'Analysis paused. Continue it from its card in the workspace.'
+              : data.status);
     if (status.textContent !== message) status.textContent = message;
     if (!data.steps.length) return;
     const live = !firstStep && (log.length > 0 || data.status === 'working');

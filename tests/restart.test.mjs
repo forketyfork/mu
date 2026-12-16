@@ -273,7 +273,7 @@ test('a lead restart waits for the requesting turn, acknowledges it, and the nex
   const pending = await first.call('GET', '/api/service');
   assert.equal(pending.body.pid, process.pid);
   assert.equal(pending.body.restart.requestedBy, 'lead');
-  assert.equal(first.app.runner.paused, true);
+  assert.equal(first.app.runner.holdTurns, true);
   const queued = await first.call('POST', '/api/messages', {
     conversationId: 'ops',
     text: '@lead queued while the restart waits',
@@ -331,7 +331,7 @@ test('a failing start check refuses the restart, and Mu keeps running turns', as
     /^Restart refused: The start check .* failed while starting: it exited 3 before it announced readiness; Mu keeps running the code of its last start\.\nOutput of the checked process:\nbroken main: cannot start$/,
   );
   assert.deepEqual(exits, []);
-  assert.equal(app.runner.paused, false);
+  assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
 });
 
@@ -356,7 +356,7 @@ test('outdated packages refuse the restart with what to run, and Mu keeps runnin
     `Restart refused: The packages in ${join(root, 'node_modules')} are not the ones of package-lock.json: 1 is missing or in another version (diagrams 12.3.0). Run \`npm ci\` in ${root}.`,
   );
   assert.deepEqual(exits, []);
-  assert.equal(app.runner.paused, false);
+  assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
 });
 
@@ -398,7 +398,7 @@ test('a restart after a package-manager upgrade of node is refused with how to l
     `Restart refused: The start check passed, but Node.js changed since Mu started: ${node.path} is now ${node.cellar('26.14.0_2')}, and Mu started from ${node.cellar('26.14.0_1')}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout gui/$(id -u)/test.mu; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/test.mu.plist (see docs/launchd.md).`,
   );
   assert.deepEqual(exits, []);
-  assert.equal(app.runner.paused, false);
+  assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
 });
 
@@ -449,7 +449,7 @@ test('a code change after the start check cancels the restart and resumes turns'
   );
   assert.equal(JSON.parse((await readFile(results, 'utf8')).trim()).scheduled, true);
   assert.deepEqual(exits, []);
-  assert.equal(app.runner.paused, false);
+  assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
   // Turns run again: the lead handles the cancellation notice.
   await until(() => !app.store.inbox('lead').length);
@@ -495,7 +495,7 @@ test('a requesting turn that outlives the wait limit cancels the restart and res
     /^@lead Mu did not restart: the requesting turn did not end within 0.3 seconds\./,
   );
   assert.deepEqual(exits, []);
-  assert.equal(app.runner.paused, false);
+  assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
   // The requesting turn ends once released, and the lead then handles the cancellation notice in a turn of its own.
   await writeFile(join(directory, 'release'), '');

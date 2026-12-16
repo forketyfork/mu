@@ -18,6 +18,7 @@ import {
   formatBytes,
   initials,
   agentLifecycleActions,
+  pauseControls,
   isAgentBusy,
   advanceViewed,
   baselineViewed,
@@ -1444,6 +1445,7 @@ function createAgentCard(agent) {
   const runtime = agentRuntime(agent);
   const chips = [harnessChip(agent.adapter, runtime.harness), ...runtime.indicators.map(runtimeIndicator)];
   if (agent.pending > 0) chips.push(node('span', 'agent-note', `${agent.pending} queued`));
+  if (agent.paused) chips.push(node('span', 'agent-note paused-note', 'Paused'));
   if (agent.pid) chips.push(node('span', 'agent-note', `PID ${agent.pid}`));
   if (agent.sessionId) card.title = `Session ${agent.sessionId}`;
   const actions = node('div', 'agent-actions');
@@ -1453,7 +1455,16 @@ function createAgentCard(agent) {
     const button =
       action === 'resume'
         ? iconButton('play', 'Resume', `Resume ${agent.id}: set it idle so that it takes its queued messages`, 'resume')
-        : iconButton('stop', 'Stop', `Stop ${agent.id}`, 'stop');
+        : action === 'pause'
+          ? iconButton('pause', 'Pause', `Pause ${agent.id}: freeze its turn now and hold its next turns`, 'pause')
+          : action === 'continue'
+            ? iconButton(
+                'play',
+                'Continue',
+                `Continue ${agent.id}: its paused turn goes on, then its queued messages`,
+                'resume',
+              )
+            : iconButton('stop', 'Stop', `Stop ${agent.id}`, 'stop');
     button.dataset.action = action;
     return button;
   });
@@ -1742,6 +1753,31 @@ function agentCard(agent) {
     agentCards.set(agent, card);
   }
   return card;
+}
+
+function renderPauseControls() {
+  const offered = pauseControls(state.agents);
+  $('pause-all').hidden = !offered.pause;
+  $('continue-all').hidden = !offered.resume;
+}
+
+// Pause or Continue for some agents (`{ agents }`) or every one (`{ all: true }`).
+async function pauseAgents(action, target, button, label) {
+  button.disabled = true;
+  showError('page-error', '');
+  try {
+    const result = await request(`/api/${action}`, { method: 'POST', body: JSON.stringify(target) });
+    const ids = action === 'pause' ? result.paused : result.continued;
+    toast(
+      label
+        ? `${label} ${action === 'pause' ? 'paused' : 'continues'}.`
+        : `${ids.length} ${ids.length === 1 ? 'agent' : 'agents'} ${action === 'pause' ? 'paused' : 'continue'}.`,
+    );
+  } catch (error) {
+    showError('page-error', `Could not ${action} ${label ?? 'the agents'}: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderAgents() {
@@ -2772,6 +2808,7 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   if (has('agents', 'tasks')) renderMetrics();
   if (has('tasks', 'activities', 'conversations', 'visuals')) renderTasks();
   if (has('agents', 'tasks')) renderAgents();
+  if (has('agents')) renderPauseControls();
   if (has('agents', 'tasks')) renderStatusMotion(changes);
   if (has('agents', 'tasks', 'conversations', 'messages')) renderConversations();
   else {
@@ -3068,6 +3105,12 @@ $('agent-search').addEventListener('input', () => {
 });
 $('show-archived').addEventListener('change', () => setShowArchived($('show-archived').checked));
 $('new-agent').addEventListener('click', openAgentDialog);
+$('pause-all').addEventListener('click', (event) =>
+  pauseAgents('pause', { all: true }, /** @type {HTMLButtonElement} */ (event.currentTarget)),
+);
+$('continue-all').addEventListener('click', (event) =>
+  pauseAgents('continue', { all: true }, /** @type {HTMLButtonElement} */ (event.currentTarget)),
+);
 $('empty-new-agent').addEventListener('click', openAgentDialog);
 $('close-dialog').addEventListener('click', () => elements.dialog.close());
 $('cancel-dialog').addEventListener('click', () => elements.dialog.close());
@@ -3200,6 +3243,10 @@ elements.grid.addEventListener('click', async (event) => {
   }
   if (button.dataset.action === 'transcript') {
     openTranscript(id);
+    return;
+  }
+  if (['pause', 'continue'].includes(button.dataset.action)) {
+    await pauseAgents(button.dataset.action, { agents: [id] }, button, id);
     return;
   }
   const resume = button.dataset.action === 'resume';
