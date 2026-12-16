@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, lstatSync, readdirSync, statSync, symlinkSync } from 'node:fs';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readdirSync, statSync } from 'node:fs';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import { createApp } from '../src/server.mjs';
-import { createLocalFiles, inspectLocalPath } from '../src/local-files.mjs';
+import { createLocalFiles, defaultApplication, inspectLocalPath } from '../src/local-files.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from './isolation.mjs';
@@ -41,18 +41,22 @@ async function tree(t) {
 
 test('inspectLocalPath opens only displayable files and plain folders', async (t) => {
   const { at } = await tree(t);
-  const verdict = (path) => {
-    const { openable, kind } = inspectLocalPath(path, at('home'));
+  const verdict = async (path) => {
+    const { openable, kind } = await inspectLocalPath(path, at('home'));
     return [kind, openable];
   };
-  assert.deepEqual(verdict(at('notes.txt')), ['file', true]);
-  assert.deepEqual(verdict(at('docs/demo.mp4')), ['file', true]);
-  assert.deepEqual(verdict(at('My Folder/read me.md')), ['file', true], 'spaces are part of a name');
-  assert.deepEqual(verdict(at('docs')), ['directory', true]);
-  assert.deepEqual(verdict(at('docs/')), ['directory', true]);
-  assert.deepEqual(verdict(at('My Folder')), ['directory', true]);
-  assert.deepEqual(verdict(at('docs-link')), ['directory', true], 'a link to a safe folder is judged by its target');
-  assert.deepEqual(verdict(at('alias.txt')), ['file', true]);
+  assert.deepEqual(await verdict(at('notes.txt')), ['file', true]);
+  assert.deepEqual(await verdict(at('docs/demo.mp4')), ['file', true]);
+  assert.deepEqual(await verdict(at('My Folder/read me.md')), ['file', true], 'spaces are part of a name');
+  assert.deepEqual(await verdict(at('docs')), ['directory', true]);
+  assert.deepEqual(await verdict(at('docs/')), ['directory', true]);
+  assert.deepEqual(await verdict(at('My Folder')), ['directory', true]);
+  assert.deepEqual(
+    await verdict(at('docs-link')),
+    ['directory', true],
+    'a link to a safe folder is judged by its target',
+  );
+  assert.deepEqual(await verdict(at('alias.txt')), ['file', true]);
   for (const refused of [
     'run.sh',
     'setup.command',
@@ -64,7 +68,7 @@ test('inspectLocalPath opens only displayable files and plain folders', async (t
     'release.v2',
     'innocent.txt',
   ]) {
-    const file = inspectLocalPath(at(refused), at('home'));
+    const file = await inspectLocalPath(at(refused), at('home'));
     assert.equal(file.openable, false, refused);
     assert.ok(file.reason, `${refused} says why`);
   }
@@ -72,40 +76,52 @@ test('inspectLocalPath opens only displayable files and plain folders', async (t
 
 test('inspectLocalPath names the real target and refuses what is no path, or no file or folder', async (t) => {
   const { at } = await tree(t);
-  assert.equal(inspectLocalPath(at('innocent.txt'), at('home')).real, at('Thing.app'));
-  assert.equal(inspectLocalPath(at('docs/../notes.txt'), at('home')).path, at('notes.txt'), 'the path is canonical');
+  assert.equal((await inspectLocalPath(at('innocent.txt'), at('home'))).real, at('Thing.app'));
+  assert.equal(
+    (await inspectLocalPath(at('docs/../notes.txt'), at('home'))).path,
+    at('notes.txt'),
+    'the path is canonical',
+  );
   const refuses = (path, status, message) =>
-    assert.throws(
-      () => inspectLocalPath(path, at('home')),
+    assert.rejects(
+      inspectLocalPath(path, at('home')),
       (/** @type {any} */ error) => error.status === status && message.test(error.message),
       String(path),
     );
-  refuses('notes.txt', 400, /absolute/);
-  refuses('-rf', 400, /absolute/);
-  refuses('--help', 400, /absolute/);
-  refuses('./notes.txt', 400, /absolute/);
-  refuses('file:///tmp/x', 400, /absolute/);
-  refuses('~user/x', 400, /absolute/);
-  refuses('', 400, /non-empty/);
-  refuses(42, 400, /string/);
-  refuses({ toString: () => at('notes.txt') }, 400, /string/);
-  refuses(`${at('notes.txt')}\n`, 400, /control/);
-  refuses(`${at('notes.txt')}\0.png`, 400, /control/);
-  refuses(`/${'a'.repeat(5000)}`, 400, /longer/);
-  refuses(at('missing.txt'), 404, /not available/);
-  refuses(at('notes.txt/child'), 404, /not available/);
-  refuses(at('pipe.txt'), 400, /neither a file nor a folder/);
+  await refuses('notes.txt', 400, /absolute/);
+  await refuses('-rf', 400, /absolute/);
+  await refuses('--help', 400, /absolute/);
+  await refuses('./notes.txt', 400, /absolute/);
+  await refuses('file:///tmp/x', 400, /absolute/);
+  await refuses('~user/x', 400, /absolute/);
+  await refuses('', 400, /non-empty/);
+  await refuses(42, 400, /string/);
+  await refuses({ toString: () => at('notes.txt') }, 400, /string/);
+  await refuses(`${at('notes.txt')}\n`, 400, /control/);
+  await refuses(`${at('notes.txt')}\0.png`, 400, /control/);
+  await refuses(`/${'a'.repeat(5000)}`, 400, /longer/);
+  await refuses(at('missing.txt'), 404, /not available/);
+  await refuses(at('notes.txt/child'), 404, /not available/);
+  await refuses(at('pipe.txt'), 400, /neither a file nor a folder/);
 });
 
 test('inspectLocalPath expands ~/ to the home it is given and no other home', async (t) => {
   const { root, at } = await tree(t);
-  assert.equal(inspectLocalPath('~/notes.txt', root).path, at('notes.txt'));
-  assert.equal(inspectLocalPath('~/docs/../notes.txt', root).path, at('notes.txt'));
-  assert.throws(() => inspectLocalPath('~', root), /absolute/);
-  assert.throws(() => inspectLocalPath('~root/x', root), /absolute/);
+  assert.equal((await inspectLocalPath('~/notes.txt', root)).path, at('notes.txt'));
+  assert.equal((await inspectLocalPath('~/docs/../notes.txt', root)).path, at('notes.txt'));
+  await assert.rejects(inspectLocalPath('~', root), /absolute/);
+  await assert.rejects(inspectLocalPath('~root/x', root), /absolute/);
 });
 
-async function service(t, { platform = 'darwin', failure = null } = {}) {
+// The application that macOS names for each type, by the extension of the probe it is asked about.
+const APPLICATIONS = {
+  '.txt': '/System/Applications/TextEdit.app',
+  '.mp4': '/Applications/VLC.app',
+  '.md': '/Applications/Zed.app',
+};
+const applicationOfProbe = async (probe) => APPLICATIONS[extname(probe)] ?? null;
+
+async function service(t, { platform = 'darwin', failure = null, defaultApp = applicationOfProbe } = {}) {
   const { root, at } = await tree(t);
   const port = await freePort();
   const dataDir = await shortTempDir(t, 'local-files-data');
@@ -118,6 +134,7 @@ async function service(t, { platform = 'darwin', failure = null } = {}) {
     pricing: offlinePricing(),
     platform: /** @type {NodeJS.Platform} */ (platform),
     localFileHome: root,
+    defaultApp,
     runOpen: (command, args, options, callback) => {
       runs.push({ command, args, timeout: options.timeout });
       if (failure) callback(Object.assign(new Error('Command failed'), { code: 1 }), '', failure);
@@ -133,13 +150,13 @@ async function service(t, { platform = 'darwin', failure = null } = {}) {
   const call = async (path, body, { headers = userHeaders(app), origin: sent = origin, method = 'POST' } = {}) => {
     const response = await fetch(origin + path, {
       method,
-      headers: { ...headers, ...(sent && { Origin: sent }) },
+      headers: { ...headers, ...(sent !== null && { Origin: sent }) },
       ...(method === 'POST' && { body: JSON.stringify(body) }),
     });
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
-  return { app, at, call, runs, origin, staging: join(dataDir, 'local-open') };
+  return { app, at, call, runs, origin, probes: join(dataDir, 'local-open') };
 }
 
 test('the dashboard checks which paths exist and what it may open', async (t) => {
@@ -166,8 +183,8 @@ test('the dashboard checks which paths exist and what it may open', async (t) =>
   assert.equal((await call('/api/local-files/check', { paths: 'x' })).status, 400);
 });
 
-test('open reveals with an argument array and opens a link that Mu owns, never the path it was given', async (t) => {
-  const { at, call, runs, staging } = await service(t);
+test('a file opens with the application that its type has, named by Mu and not by the file', async (t) => {
+  const { at, call, runs, probes } = await service(t);
   assert.equal((await call('/api/local-files/open', { path: at('docs/demo.mp4'), action: 'open' })).status, 200);
   assert.equal((await call('/api/local-files/open', { path: at('docs/demo.mp4'), action: 'reveal' })).status, 200);
   assert.equal((await call('/api/local-files/open', { path: '~/notes.txt', action: 'open' })).status, 200);
@@ -176,21 +193,78 @@ test('open reveals with an argument array and opens a link that Mu owns, never t
     runs.map(({ command }) => command),
     Array(4).fill('/usr/bin/open'),
   );
-  const [video, reveal, home, alias] = runs.map(({ args }) => args);
-  assert.deepEqual(reveal, ['-R', '--', at('docs/demo.mp4')]);
-  for (const [args, name, original] of [
-    [video, 'demo.mp4', at('docs/demo.mp4')],
-    [home, 'notes.txt', at('notes.txt')],
-    [alias, 'notes.txt', at('notes.txt')],
-  ]) {
-    assert.equal(args.length, 2);
-    assert.equal(args[0], '--');
-    assert.equal(dirname(dirname(args[1])), staging, 'the link is in the staging directory of Mu');
-    assert.equal(basename(args[1]), name, 'the application sees the name of the file');
-    assert.equal(statSync(args[1]).ino, statSync(original).ino, 'the link is the same file');
-    assert.equal(lstatSync(args[1]).isSymbolicLink(), false);
-  }
+  assert.deepEqual(
+    runs.map(({ args }) => args),
+    [
+      ['-a', '/Applications/VLC.app', '--', at('docs/demo.mp4')],
+      ['-R', '--', at('docs/demo.mp4')],
+      ['-a', '/System/Applications/TextEdit.app', '--', at('notes.txt')],
+      ['-a', '/System/Applications/TextEdit.app', '--', at('notes.txt')],
+    ],
+  );
   assert.ok(runs.every((run) => run.timeout > 0));
+  assert.deepEqual(readdirSync(probes).sort(), ['probe.mp4', 'probe.txt'], 'one empty probe of Mu for each type');
+  assert.equal(statSync(join(probes, 'probe.txt')).size, 0);
+});
+
+test('a type with no application, or one that runs documents, is not opened', async (t) => {
+  const named = { '.txt': '/System/Applications/Utilities/Terminal.app', '.md': '/Applications/iTerm.app' };
+  const none = await service(t, { defaultApp: async (probe) => named[extname(probe)] ?? null });
+  /** @type {[string, RegExp][]} */
+  const cases = [
+    ['notes.txt', /Terminal\.app would run it/],
+    ['My Folder/read me.md', /iTerm\.app would run it/],
+    ['docs/demo.mp4', /no application is set to open \.mp4 files/],
+  ];
+  for (const [name, why] of cases) {
+    const refused = await none.call('/api/local-files/open', { path: none.at(name), action: 'open' });
+    assert.equal(refused.status, 409, name);
+    assert.match(refused.body.error, why);
+    assert.match(refused.body.error, /Reveal it in Finder/);
+  }
+  const odd = await service(t, { defaultApp: async () => 'TextEdit' });
+  assert.equal((await odd.call('/api/local-files/open', { path: odd.at('notes.txt'), action: 'open' })).status, 409);
+  assert.deepEqual([none.runs, odd.runs], [[], []]);
+});
+
+test('a file that carries its own binding to an application does not choose the application', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('needs macOS Launch Services');
+  const { at } = await tree(t);
+  const binding = at('binding.plist');
+  await writeFile(
+    binding,
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>bundleidentifier</key><string>com.apple.Terminal</string><key>path</key><string>/System/Applications/Utilities/Terminal.app</string><key>version</key><integer>0</integer></dict></plist>',
+  );
+  execFileSync('plutil', ['-convert', 'binary1', binding]);
+  const hex = (await readFile(binding)).toString('hex');
+  execFileSync('xattr', ['-wx', 'com.apple.LaunchServices.OpenWith', hex, at('notes.txt')]);
+  assert.match(
+    await defaultApplication(at('notes.txt')),
+    /Terminal\.app$/,
+    'the premise: Launch Services gives that file to Terminal',
+  );
+  const runs = [];
+  const files = createLocalFiles({
+    platform: 'darwin',
+    home: at('.'),
+    run: (_command, args, _options, callback) => {
+      runs.push(args);
+      callback(null, '', '');
+    },
+    probeDir: join(await shortTempDir(t, 'local-files-probes'), 'probes'),
+  });
+  await files.handle({
+    request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
+    response: {},
+    pathname: '/api/local-files/open',
+    body: async () => ({ path: at('notes.txt'), action: 'open' }),
+    send: () => {},
+    userOnly: () => {},
+  });
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0][0], '-a');
+  assert.doesNotMatch(runs[0][1], /Terminal\.app$/);
+  assert.deepEqual(runs[0].slice(2), ['--', at('notes.txt')]);
 });
 
 test('a folder opens by revealing its first visible item, which never runs anything', async (t) => {
@@ -210,94 +284,59 @@ test('a folder opens by revealing its first visible item, which never runs anyth
   );
 });
 
-// A service whose link call is replaced, to play the file systems and the races that a real one rarely shows.
-async function withLink(t, link) {
-  const dataDir = await shortTempDir(t, 'local-files-link');
-  const staging = join(dataDir, 'local-open');
-  const runs = [];
-  const { root, at } = await tree(t);
+// The checks of the service, with the file system and the clock under the test's control.
+async function checking(t, options) {
   const files = createLocalFiles({
     platform: 'darwin',
-    home: root,
-    run: (_command, args, _options, callback) => {
-      runs.push(args);
-      callback(null, '', '');
-    },
-    stagingDir: staging,
-    link,
+    home: '/',
+    run: (_command, _args, _options, callback) => callback(null, '', ''),
+    probeDir: join(await shortTempDir(t, 'local-files-checking'), 'probes'),
+    ...options,
   });
-  const open = (path) =>
-    files.handle({
-      request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
-      response: {},
-      pathname: '/api/local-files/open',
-      body: async () => ({ path, action: 'open' }),
-      send: () => {},
-      userOnly: () => {},
-    });
-  return { at, open, runs, staging };
+  return (paths) => {
+    /** @type {any} */
+    let answer;
+    return files
+      .handle({
+        request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
+        response: {},
+        pathname: '/api/local-files/check',
+        body: async () => ({ paths }),
+        send: (_response, _status, value) => (answer = value),
+        userOnly: () => {},
+      })
+      .then(() => answer);
+  };
 }
 
-test('a file that cannot be linked is not opened, and the dashboard is told to reveal it', async (t) => {
-  const { at, open, runs, staging } = await withLink(t, () => {
-    throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+test('a check answers within its time budget, and never asks the file system for more than a few paths at once', async (t) => {
+  let running = 0;
+  let peak = 0;
+  const slow = new Set(['/slow/1', '/slow/2', '/slow/3']);
+  const check = await checking(t, {
+    checkBudgetMs: 150,
+    inspect: async (/** @type {string} */ path) => {
+      running += 1;
+      peak = Math.max(peak, running);
+      try {
+        // An automounted volume that does not answer.
+        if (slow.has(path)) await new Promise(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { path, kind: 'file', openable: true, real: path };
+      } finally {
+        running -= 1;
+      }
+    },
   });
-  await assert.rejects(
-    open(at('notes.txt')),
-    (/** @type {any} */ error) => error.status === 409 && /EXDEV.*Reveal it in Finder/.test(error.message),
+  const started = Date.now();
+  const answer = await check(['/a', '/slow/1', '/slow/2', '/slow/3', '/b']);
+  assert.ok(Date.now() - started < 2000, 'the answer does not wait for the paths that do not resolve');
+  assert.ok(peak <= 2, `at most two lookups at once, saw ${peak}`);
+  assert.deepEqual(
+    answer.files.map((file) => file && file.path),
+    ['/a', null, null, null, null],
+    'the paths that were not reached stay text',
   );
-  assert.deepEqual([runs, readdirSync(staging)], [[], []], 'nothing ran and no empty staging folder is left');
-});
-
-test('a file that became something else before it was linked is not opened', async (t) => {
-  const swapped = (/** @type {string} */ _real, /** @type {string} */ staged) => {
-    copyFileSync(join(import.meta.dirname, '../package.json'), staged);
-    chmodSync(staged, 0o755);
-  };
-  const { at, open, runs, staging } = await withLink(t, swapped);
-  await assert.rejects(
-    open(at('notes.txt')),
-    (/** @type {any} */ error) => error.status === 409 && /changed while it was checked/.test(error.message),
-  );
-  assert.deepEqual([runs, readdirSync(staging)], [[], []]);
-  const symlinked = await withLink(t, (real, staged) => symlinkSync(real, staged));
-  await assert.rejects(
-    symlinked.open(symlinked.at('notes.txt')),
-    (/** @type {any} */ error) => error.status === 409,
-    'a link that is a symbolic link is not a file',
-  );
-  assert.deepEqual(symlinked.runs, []);
-});
-
-test('the staging directory is cleared when the service starts and old links are pruned', async (t) => {
-  const dataDir = await shortTempDir(t, 'local-files-staging');
-  const staging = join(dataDir, 'local-open');
-  await mkdir(join(staging, 'left-over'), { recursive: true });
-  await writeFile(join(staging, 'left-over', 'old.txt'), 'old');
-  let clock = Date.now();
-  const { root, at } = await tree(t);
-  const files = createLocalFiles({
-    platform: 'darwin',
-    home: root,
-    run: (_command, _args, _options, callback) => callback(null, '', ''),
-    stagingDir: staging,
-    now: () => clock,
-  });
-  assert.deepEqual(readdirSync(staging), [], 'cleared at the start');
-  const open = (path) =>
-    files.handle({
-      request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
-      response: {},
-      pathname: '/api/local-files/open',
-      body: async () => ({ path, action: 'open' }),
-      send: () => {},
-      userOnly: () => {},
-    });
-  await open(at('notes.txt'));
-  assert.equal(readdirSync(staging).length, 1);
-  clock += 61 * 60 * 1000;
-  await open(at('docs/demo.mp4'));
-  assert.equal(readdirSync(staging).length, 1, 'the first link is pruned, the second stays');
 });
 
 test('open refuses what would run code, and offers reveal for it', async (t) => {
@@ -356,7 +395,8 @@ test('only the dashboard of the user calls the endpoints', async (t) => {
     const body = path.endsWith('open') ? input : { paths: [at('notes.txt')] };
     assert.equal((await call(path, body, { headers: {} })).status, 401, 'no credential');
     assert.equal((await call(path, body, { headers: { Authorization: 'Bearer nonsense' } })).status, 401);
-    assert.equal((await call(path, body, { origin: '' })).status, 403, 'no Origin: a script or the CLI');
+    assert.equal((await call(path, body, { origin: null })).status, 403, 'no Origin: a script or the CLI');
+    assert.equal((await call(path, body, { origin: '' })).status, 403, 'an empty Origin');
     assert.equal((await call(path, body, { origin: 'https://example.com' })).status, 403, 'another site');
     assert.equal((await call(path, body, { origin: 'null' })).status, 403, 'a sandboxed frame');
     assert.equal((await call(path, body, { origin: 'http://127.0.0.1:1' })).status, 403, 'another port');

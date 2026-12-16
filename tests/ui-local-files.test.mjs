@@ -149,3 +149,13 @@ test('a refused click shows the reason in the chat', async (t) => {
   await settle();
   assert.match($('#chat-error').textContent, /Could not open auto-merge-demo-music\.mp4: Mu does not open it/);
 });
+
+test('only the first paths of a message are looked up, so that one message cannot flood the service', async (t) => {
+  const { calls, route } = service();
+  const paths = Array.from({ length: 30 }, (_, index) => `/tmp/file-${index}.txt`);
+  const { $ } = await fixture(t, { initial: withText(paths.join(' ')), route });
+  await settle();
+  assert.equal(calls.checks.flat().length, 20);
+  assert.equal(body($).querySelectorAll('.local-file-pending').length, 0);
+  assert.match(body($).textContent.trim(), /\/tmp\/file-29\.txt$/);
+});

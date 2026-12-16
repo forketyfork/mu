@@ -118,11 +118,12 @@ Codex and pi are denied the whole data directory, so they receive the path but c
 
 A path in a message can be clicked in the dashboard, and the click makes the service run `open` as you, outside any agent's sandbox. Agents write the messages, so a path is an agent's suggestion and the service treats it as one:
 
-- Only the dashboard calls the endpoints: they take the user credential and an `Origin` of the dashboard, which no agent credential, the CLI or another site has. An agent can still write a path; it cannot press the button.
-- The service judges the path again at each click and never trusts what the page says: absolute path only, no control characters, resolved to its real path, an existing file or folder, no `open` option can be injected, no shell is involved.
+- The endpoints take the user credential and an `Origin` of the dashboard, so no agent credential gets through. The `Origin` check keeps the CLI and scripts from opening a file by accident; it is not a boundary against a client that holds the user credential, which can send any origin and already has full authority. An agent can still write a path; it cannot press the button.
+- The service judges the path again at each click and never trusts what the page says: absolute path only, no control or formatting characters, resolved to its real path, an existing file or folder, no `open` option can be injected, no shell is involved.
 - Name clicks open only folders without an extension and non-executable files of a closed list of display-only types. Anything that could run code, including every script type, application and package, disk image, link file, web page and macro document, can only be revealed in Finder, which selects it and runs nothing.
-- A file that an agent can write could be swapped for a link to an application between the check and the launch, and macOS would run it. So Mu opens a hard link of its own to the checked file, never the path from the message, and a folder is shown by revealing its first item. See [Architecture](architecture.md#local-file-links).
-- What remains is what a double click in Finder would do with a file of a listed type: a viewer parses bytes that an agent may have written. A path outside the agent's workspace is no safer than one inside; the chip is a convenience for the files you would open anyway.
+- A file that an agent can write must not choose what runs: it can be swapped for a link to an application, carry a binding to Terminal in its extended attributes, or be made executable after the check. So Mu opens it with `open -a` and the application that the type has by default, read for a probe of Mu's own, never for the file; a folder is shown by revealing its first item. See [Architecture](architecture.md#local-file-links).
+- A message cannot make the service stall: paths are looked up in bounded number and time, without blocking the event loop.
+- What remains is what a double click in Finder would do with a file of a listed type: the default viewer parses bytes that an agent may have written. A path outside the agent's workspace is no safer than one inside; the chip is a convenience for the files you would open anyway.
 - The feature is off on systems other than macOS.
 
 ## HTML attachments

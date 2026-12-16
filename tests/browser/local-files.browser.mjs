@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { createApp, ROOT } from '../../src/server.mjs';
 import { userHeaders } from '../identity-fixture.mjs';
 import { offlinePricing } from '../offline-pricing.mjs';
@@ -31,6 +31,7 @@ test('a path in a message opens or reveals its item from the dashboard, and an e
     chatFactory: (options) => new FakeChat(options),
     pricing: offlinePricing(),
     platform: 'darwin',
+    defaultApp: async () => '/System/Applications/QuickTime Player.app',
     runOpen: (command, args, _options, callback) => {
       runs.push([command, ...args]);
       callback(null, '', '');
@@ -107,10 +108,7 @@ test('a path in a message opens or reveals its item from the dashboard, and an e
   await until('open', () => runs.length === 1 || undefined);
   await evaluate(`document.querySelectorAll('#messages .local-file-reveal')[2].click()`);
   await until('reveal', () => runs.length === 2 || undefined);
-  assert.equal(runs[0].length, 3);
-  assert.deepEqual(runs[0].slice(0, 2), ['/usr/bin/open', '--']);
-  assert.equal(basename(runs[0][2]), 'auto-merge-demo-music.mp4');
-  assert.notEqual(runs[0][2], video, 'the link that Mu owns is opened, not the path in the message');
+  assert.deepEqual(runs[0], ['/usr/bin/open', '-a', '/System/Applications/QuickTime Player.app', '--', video]);
   assert.deepEqual(runs[1], ['/usr/bin/open', '-R', '--', script]);
 
   // Whatever script runs in the page, a request to open the executable is refused.

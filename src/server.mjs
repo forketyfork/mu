@@ -165,9 +165,11 @@ export async function createApp({
   codexSandbox = /** @type {import('./sandbox.mjs').CodexSandbox} */ ({}),
   privatePaths = null,
   platform = process.platform,
-  // What a local file link expands `~/` to, and the program that opens it; tests replace both.
+  // What a local file link expands `~/` to, the program that opens it and the one that names a type's application;
+  // tests replace all three.
   localFileHome = undefined,
   runOpen = undefined,
+  defaultApp = undefined,
   chatFactory = null,
   database = null,
   pricingEnabled = true,
@@ -320,7 +322,8 @@ export async function createApp({
     platform,
     home: localFileHome,
     run: runOpen,
-    stagingDir: join(dataDir, 'local-open'),
+    probeDir: join(dataDir, 'local-open'),
+    defaultApp,
   });
   const visuals = createVisuals({
     store,

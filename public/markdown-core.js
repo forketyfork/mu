@@ -1,6 +1,8 @@
 import { pullKey, pullLabel } from './pull-link.js';
 import { localPathOfCode, splitLocalPaths, splitMentions, splitTaskIds } from './model.js';
 
+const MAX_PATHS_PER_TEXT = 20;
+
 export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
   return sanitize(parse(source, { gfm: true, breaks: true }), {
     ALLOWED_TAGS: [
@@ -47,6 +49,11 @@ export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
 // returns an element for it or null; it is the application's to say whether the path names anything.
 export function decorateMarkdown(root, { recipients = [], resolveCode = undefined, resolvePath = undefined } = {}) {
   const document = root.ownerDocument;
+  // A message may hold thousands of strings that look like paths, and each one the service has to look up. Past the
+  // first few the rest stay text.
+  let pathBudget = MAX_PATHS_PER_TEXT;
+  const limitedResolvePath =
+    resolvePath && ((path, original) => (pathBudget-- > 0 ? resolvePath(path, original) : null));
   for (const link of root.querySelectorAll('a[href]')) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
@@ -87,12 +94,12 @@ export function decorateMarkdown(root, { recipients = [], resolveCode = undefine
       code.replaceWith(reference);
       continue;
     }
-    const path = resolvePath && localPathOfCode(code.textContent);
-    const link = path && resolvePath(path, code.cloneNode(true));
+    const path = limitedResolvePath && localPathOfCode(code.textContent);
+    const link = path && limitedResolvePath(path, code.cloneNode(true));
     if (link) code.replaceWith(link);
   }
   if (resolveCode) linkTaskIds(root, resolveCode);
-  if (resolvePath) linkPaths(root, resolvePath);
+  if (limitedResolvePath) linkPaths(root, limitedResolvePath);
 }
 
 function linkTaskIds(root, resolveCode) {
