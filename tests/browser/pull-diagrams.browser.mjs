@@ -137,6 +137,53 @@ test('a Mermaid diagram in the text of a PR analysis is drawn in the sandbox, si
   );
   assert.match(await evaluate("document.querySelector('.pr-angle-scenario').innerText"), /The editor reopens\./);
   await shot('diagram-error');
+
+  // What the service check lets through is not the guarantee: the frame draws a picture without links and images, and a
+  // middle click on a link opens nothing. The hostile sources go straight to the dashboard's frames here.
+  const hostile = [
+    'classDiagram\n  class Foo\n  link Foo "//evil.example/phish" "Open"\n  class Bar\n  Foo --> Bar',
+    'flowchart LR\n  A@{ img: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", label: "x", w: 40, h: 40 }\n  A --> B',
+    'flowchart LR\n  A --> B\n  click A "//evil.example/phish"',
+  ];
+  const pictures = async () =>
+    (
+      await inFrames(
+        "document.documentElement.classList.contains('fit-diagram') && document.querySelector('.visual-mermaid svg') ? JSON.stringify({ links: document.querySelectorAll('a').length, images: document.querySelectorAll('image, img').length }) : null",
+      )
+    ).filter(Boolean);
+  const before = (await pictures()).length;
+  const injected = await browser.send(
+    'Runtime.evaluate',
+    {
+      expression: `(async () => {
+        const { createScenes } = await import('/pull-scene.js');
+        const node = (tag, className) => Object.assign(document.createElement(tag), { className });
+        const scenes = createScenes({ document, node });
+        const host = document.createElement('div');
+        host.append(...${JSON.stringify(hostile)}.map((source) => scenes.mermaid(source, 'Hostile')));
+        document.body.append(host);
+        return true;
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    },
+    sessionId,
+  );
+  assert.equal(injected.result.value, true, JSON.stringify(injected.exceptionDetails));
+  await until('the hostile diagrams', async () => (await pictures()).length >= before + hostile.length);
+  for (const value of await pictures()) {
+    const { links, images } = JSON.parse(value);
+    assert.deepEqual([links, images], [0, 0], 'a drawn picture has no link and no image');
+  }
+  const prevented = await inFrames(
+    "(() => { const link = document.createElement('a'); link.setAttribute('href', '//evil.example/x'); link.textContent = 'x'; document.getElementById('document').append(link); const event = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }); link.dispatchEvent(event); link.remove(); return event.defaultPrevented; })()",
+  );
+  assert.ok(
+    prevented.filter((value) => value === true).length >= hostile.length,
+    'a middle click on a link is refused',
+  );
+  const targets = await browser.send('Target.getTargets');
+  assert.ok(!targets.targetInfos.some((info) => info.url.includes('evil.example')), 'no page opened');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   for (const tab of ['architecture', 'scenario', 'guide']) {
     await click('.pr-' + tab + '-tab');

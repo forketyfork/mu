@@ -101,6 +101,12 @@ async function mermaid(figure, block) {
   diagrams += 1;
   const { svg } = await library.render(`diagram-${diagrams}`, block.text);
   figure.innerHTML = svg;
+  // The picture of an analysis is a picture: a link in it would open a page in the reader's browser by a middle click
+  // or the context menu, which the page cannot intercept, and an image can say what the change does not.
+  if (fitDiagram) {
+    for (const link of figure.querySelectorAll('a')) link.replaceWith(...link.childNodes);
+    for (const image of figure.querySelectorAll('image, img')) image.remove();
+  }
 }
 
 const forms = createForms({ document, parseForm, answerChars: FORM_LIMITS.answerChars, tell });
@@ -213,6 +219,11 @@ container.addEventListener('click', (event) => {
   if (href === null) return;
   if (href.startsWith('#')) document.getElementById(`section-${href.slice(1)}`)?.scrollIntoView({ behavior: 'smooth' });
   else tell({ type: 'link', href });
+});
+
+// A middle click on a link opens a page in a new tab by itself, so it is refused as well.
+container.addEventListener('auxclick', (event) => {
+  if (/** @type {Element} */ (event.target).closest?.('a')) event.preventDefault();
 });
 
 // The dashboard asks for a place when the user clicks a section in its list, or a question in the list of answers.

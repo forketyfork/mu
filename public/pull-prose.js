@@ -31,8 +31,10 @@ export function splitProse(text) {
     if (joined) parts.push({ type: 'text', text: joined });
     words = [];
   };
+  // A search that found no closing fence found none after any later opening fence either, so it runs once.
+  let closes = true;
   for (let index = 0; index < lines.length; index += 1) {
-    if (OPEN.test(lines[index])) {
+    if (closes && OPEN.test(lines[index])) {
       const end = lines.findIndex((line, at) => at > index && CLOSE.test(line));
       if (end !== -1) {
         flush();
@@ -40,6 +42,7 @@ export function splitProse(text) {
         index = end;
         continue;
       }
+      closes = false;
     }
     words.push(lines[index]);
   }

@@ -602,10 +602,11 @@ textarea.form-input {
   max-height: 60vh;
 }
 
-/* A diagram inside the text of an analysis fills its frame, which the dashboard sizes to the picture. */
+/* A diagram inside the text of an analysis fills its frame, which the dashboard sizes to the picture;
+   a picture taller than its frame scrolls inside it. */
 .fit-diagram body {
   padding: 0;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .fit-diagram .visual-document {

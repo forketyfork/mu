@@ -189,6 +189,14 @@ export function checkStep(step, log, outline) {
   validate(step, steps, outline);
 }
 function validate(step, steps, outline) {
+  checkRecord(step, steps, outline);
+  // After the record's own checks, so that a record that they refuse costs no more than they do.
+  check(
+    [step, ...steps].reduce((sum, item) => sum + countDiagrams(item), 0) <= DIAGRAM_LIMITS.perRun,
+    `An analysis holds up to ${DIAGRAM_LIMITS.perRun} diagrams in its text`,
+  );
+}
+function checkRecord(step, steps, outline) {
   const { kind, id } = step;
   check(step.v === 1, 'Use v: 1');
   check(typeof id === 'string' && ID.test(id), 'Use a short lowercase id starting with a letter');
@@ -196,10 +204,6 @@ function validate(step, steps, outline) {
   check(
     steps.filter((item) => item.kind === kind).length < limits[kind],
     `At most ${limits[kind]} ${kind} records per run`,
-  );
-  check(
-    [step, ...steps].reduce((sum, item) => sum + countDiagrams(item), 0) <= DIAGRAM_LIMITS.perRun,
-    `An analysis holds up to ${DIAGRAM_LIMITS.perRun} diagrams in its text`,
   );
   const keys = ['v', 'id', 'kind'];
   if (kind === 'finish') {

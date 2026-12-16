@@ -61,7 +61,7 @@ Write the diagram as a fenced block on lines of its own inside the JSON string, 
 
 - A field holds up to two diagrams and the run up to ten. A diagram holds up to 2000 characters. The sentences keep the field's own limit; the diagram does not count toward it.
 - Start with `flowchart`, `graph`, `sequenceDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `erDiagram`, `journey`, `pie`, `timeline`, `mindmap` or `gitGraph`. Keep labels short and quote a label that holds symbols.
-- Mu refuses HTML in labels (also `<br/>`), links and addresses, images, `click`, `%%{` directives and code fences. It does not parse the diagram: a diagram that Mermaid cannot read shows its error to the reader in its place, and you do not see it. Keep the syntax simple.
+- Mu refuses HTML in labels (also `<br/>`), links and addresses, images, `data:`, `click`, `link`, `links` and `callback` statements, `%%{` directives anywhere and code fences. A link or image that gets through is removed when the diagram is drawn, so a diagram never has them. It does not parse the diagram: a diagram that Mermaid cannot read shows its error to the reader in its place, and you do not see it. Keep the syntax simple.
 - Show what changed with a legend. Mark parts with `classDef` and say in the sentence what each style means. Style the outline (`stroke`, `stroke-width`, `stroke-dasharray`) and leave `fill` and `color` to the theme, so labels stay legible in light and dark.
 - Draw the change, not the project: the parts the claims touch and the path between them. Split a large diagram by concern.
 

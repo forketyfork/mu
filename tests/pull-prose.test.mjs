@@ -107,6 +107,15 @@ test('a diagram cannot carry markup, links, scripts or settings, and must be a k
     ['flowchart LR\n  A["<img src=x onerror=alert(1)>"] --> B', /HTML/],
     ['flowchart LR\n  A["a<br/>b"] --> B', /HTML/],
     ['flowchart LR\n  A --> B\n  click A callback', /click/],
+    ['classDiagram\n  class Foo\n  link Foo "//evil.example/phish" "Open"', /click, link or callback/],
+    ['classDiagram\n  class Foo\n  callback Foo "alert"', /click, link or callback/],
+    ['sequenceDiagram\n  link A: Docs @ //evil.example/x', /click, link or callback/],
+    ['sequenceDiagram\n  links A: {"Docs": "//evil.example/x"}', /click, link or callback/],
+    ['flowchart LR\n  A --> B %%{init: {"themeCSS": ".node rect{fill:red}"}}%%', /directive/],
+    ['flowchart LR\n  A["x %%{ init: {} }%%"] --> B', /directive/],
+    ['flowchart LR\n  A@{ img: "https-less.png", label: "x" }', /image/],
+    ['flowchart LR\n  A@{ img : "x", label: "x" }', /image/],
+    ['flowchart LR\n  A["data:image/gif;base64,AAAA"] --> B', /image/],
     ['flowchart LR\n  A --> B; click A href "x"', /click|link/],
     ['flowchart LR\n  A[a](https://example.com) --> B', /link/],
     ['flowchart LR\n  A["![x](y)"] --> B', /image/],
@@ -150,4 +159,15 @@ test('the diagram example of the analysis guide is a record that the service acc
   assert.ok(diagram, 'the guide shows an architecture with a diagram');
   assert.equal(countDiagrams(diagram), 1);
   checkStep(diagram, guide, outline);
+});
+
+test('a field of unclosed fences is cut in one pass', () => {
+  const lines = '```mermaid\n'.repeat(3000);
+  const started = performance.now();
+  const parts = splitProse('Text.\n' + lines);
+  assert.deepEqual(
+    parts.map((part) => part.type),
+    ['text'],
+  );
+  assert.ok(performance.now() - started < 50, 'the cost does not grow with the square of the lines');
 });
