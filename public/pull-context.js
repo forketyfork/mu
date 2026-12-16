@@ -1,6 +1,7 @@
 import { missingNote } from './pull-angles.js';
+import { proseNodes } from './pull-prose.js';
 
-export function createContext({ node, button, flow, ask, addTab, diagram, document }) {
+export function createContext({ node, button, flow, ask, addTab, diagram, mermaid, document }) {
   const panel = node('div', 'pr-angle pr-angle-context');
   panel.tabIndex = -1;
   addTab('Context', 'context', panel);
@@ -16,7 +17,8 @@ export function createContext({ node, button, flow, ask, addTab, diagram, docume
         button('Ask about this', 'pr-action', () => ask(item)),
       ),
     );
-    for (const paragraph of item.background) section.append(node('p', '', paragraph));
+    for (const paragraph of item.background)
+      section.append(...proseNodes(paragraph, { node, diagram: (source) => mermaid(source, 'Diagram') }));
     if (item.terms.length) {
       const terms = node('dl', 'pr-terms');
       for (const { term, meaning } of item.terms) terms.append(node('dt', '', term), node('dd', '', meaning));

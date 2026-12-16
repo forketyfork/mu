@@ -1,4 +1,5 @@
 import { anchorLabel } from './pull-diff.js';
+import { proseNodes } from './pull-prose.js';
 
 export function missingNote(status, name) {
   if (status === 'loading') return 'Loading analysis…';
@@ -6,7 +7,7 @@ export function missingNote(status, name) {
   return 'This analysis does not include the ' + name + ' view. Ask the agent to add it or choose Analyze again.';
 }
 
-export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document, diagram }) {
+export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document, diagram, mermaid }) {
   let steps = [];
   let status = 'loading';
   const views = [];
@@ -21,6 +22,8 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
     views.push({ kind, name, panel, shown: [] });
   }
 
+  const prose = (text) => proseNodes(text, { node, diagram: (source) => mermaid(source, 'Diagram') });
+
   function pair(left, leftText, right, rightText) {
     const row = node('div', 'pr-pair');
     for (const [label, value] of [
@@ -28,7 +31,7 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
       [right, rightText],
     ]) {
       const cell = node('div');
-      cell.append(node('strong', 'pr-kicker', label), node('p', '', value));
+      cell.append(node('strong', 'pr-kicker', label), ...prose(value));
       row.append(cell);
     }
     return row;
@@ -47,7 +50,7 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
       if (item.basis === 'inference') section.append(node('small', 'pr-warning', 'Inference'));
       section.append(pair('Before', item.before, 'After', item.after));
     } else {
-      section.append(node('p', '', item.why));
+      section.append(...prose(item.why));
       if (item.kind === 'check') {
         section.append(pair('Try', item.action, 'Expect', item.expect));
         section.append(

@@ -69,6 +69,13 @@
   justify-self: start;
 }
 
+.pr-diagram {
+  width: 100%;
+  height: 160px;
+  border: 0;
+  color-scheme: normal;
+}
+
 .pr-scene {
   width: 100%;
   height: clamp(410px, 58dvh, 720px);

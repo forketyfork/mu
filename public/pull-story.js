@@ -1,5 +1,6 @@
 import { activeSteps } from './pull-timeline.js';
 import { anchorLabel, overlaps } from './pull-diff.js';
+import { proseNodes } from './pull-prose.js';
 
 // A saved run may contain overlapping routes. Give each explanation one home, even
 // when several scenarios share it. Keep overflow accessible outside the outline.
@@ -133,7 +134,9 @@ function remainingEvidence(steps, outline) {
   return groups;
 }
 
-export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, status, current: run }) {
+export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, status, current: run, mermaid }) {
+  const prose = (text, options) =>
+    proseNodes(text, { node, diagram: (source) => mermaid(source, 'Diagram'), ...options });
   const win = guide.ownerDocument.defaultView;
   const motion = win.matchMedia('(prefers-reduced-motion: reduce)');
   const log = [];
@@ -233,9 +236,9 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       if (filled || !details.open) return;
       filled = true;
       for (const { title: route, why } of notes) {
-        const note = node('p', 'pr-note');
-        if (route) note.append(node('strong', '', route + ' · '));
-        note.append(why);
+        const note = node('div', 'pr-note');
+        note.append(...prose(why));
+        if (route) note.querySelector('p')?.prepend(node('strong', '', route + ' · '));
         details.append(note);
       }
       for (const a of items) details.append(preview(a));
@@ -273,7 +276,7 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
         node('h3', '', item.title),
         button('Ask about this', 'pr-btn pr-ask-step', () => ask(item)),
       ),
-      node('p', '', item.why),
+      ...prose(item.why),
     );
     const groups = evidence(item, pr);
     const [first, ...rest] = groups.code;

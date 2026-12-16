@@ -317,11 +317,12 @@ export function createPullsView({ document, node, request, openConversation, obs
     }
     const scenes = createScenes({ node, document });
     disposeScenes = scenes.dispose;
-    const { diagram } = scenes;
+    const { diagram, mermaid } = scenes;
     // Context comes first so that a reader who knows nothing of the change starts there.
-    const context = current && createContext({ node, button, flow, ask, addTab, diagram, document });
+    const context = current && createContext({ node, button, flow, ask, addTab, diagram, mermaid, document });
     addTab('Guide', 'guide', guide);
-    const angles = current && createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document, diagram });
+    const angles =
+      current && createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document, diagram, mermaid });
     const renderViews = (steps, state) => {
       context?.render(steps, state);
       angles?.render(steps, state);
@@ -443,6 +444,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         status,
         current,
         jump,
+        mermaid,
       });
     tab(current ? context.panel : canvas, { automatic: true });
     if (!current) return;

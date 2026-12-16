@@ -471,3 +471,60 @@ test('a saved run that cites tests only in its claims folds them under the topic
   assert.match(tests.querySelector('code').textContent, /reloadAfterEdit/);
   assert.equal($('.pr-reading > .pr-tests, .pr-reading > .pr-docs'), null);
 });
+
+test('a Mermaid diagram sits among the sentences of every view, in its own sandboxed frame sized by its page', async (t) => {
+  const flow = (name) => `\`\`\`mermaid\nflowchart LR\n  Editor --> ${name}\n\`\`\``;
+  const steps = await sampleSteps();
+  const by = (kind) => steps.find((s) => s.kind === kind);
+  by('context').background[0] = 'The editor keeps drafts.\n' + flow('Context');
+  by('claim').why = 'Each edit writes the draft.\n' + flow('Claim') + '\nIt is keyed by document.';
+  by('architecture').why = 'Storage owns the copy.\n' + flow('Architecture');
+  by('scenario').after = 'The text returns.\n' + flow('Scenario');
+  by('check').expect = 'The last text returns.\n' + flow('Check');
+  by('route').tests = { ...by('route').tests, why: 'The test reloads.\n' + flow('Route') };
+  const { $, window } = await openGuide(t, steps);
+  const all = (selector) => [...window.document.querySelectorAll(selector)];
+  const frame = (selector) => $(selector + ' .pr-diagram');
+  assert.equal(frame('.pr-angle-context').getAttribute('sandbox'), 'allow-scripts');
+  assert.equal(frame('.pr-angle-context').getAttribute('src'), '/visual/frame.html');
+  assert.deepEqual(
+    all('.pr-angle-context .pr-angle-item > p').map((p) => p.textContent),
+    ['The editor keeps drafts.', ...by('context').background.slice(1)],
+  );
+  assert.deepEqual(
+    all('.pr-step[data-step="save"] > p, .pr-step[data-step="save"] > iframe').map((e) => e.localName),
+    ['p', 'iframe', 'p'],
+  );
+  for (const tab of ['architecture', 'scenario', 'check']) {
+    $('.pr-' + tab + '-tab').click();
+    assert.ok(frame('.pr-angle-' + tab), tab + ' draws its diagram');
+    assert.doesNotMatch($('.pr-angle-' + tab).textContent, /mermaid|flowchart/);
+  }
+  assert.match($('.pr-angle-scenario .pr-pair').textContent, /The text returns\./);
+  $('.pr-guide-tab').click();
+  $('.pr-tests > summary').click();
+  await settle();
+  assert.ok($('.pr-tests .pr-note .pr-diagram'));
+  assert.match($('.pr-tests .pr-note p').textContent, /^The test reloads\.$/);
+  assert.doesNotMatch($('.pr-guide').textContent, /flowchart/);
+
+  const picture = $('.pr-step[data-step="save"] .pr-diagram');
+  const resize = (data, source = picture.contentWindow) =>
+    window.dispatchEvent(new window.MessageEvent('message', { data, source }));
+  resize({ type: 'height', height: 321.2 });
+  assert.equal(picture.style.height, '322px');
+  resize({ type: 'height', height: 99999 });
+  assert.equal(picture.style.height, '1200px');
+  for (const data of [
+    { type: 'height', height: 0 },
+    { type: 'height', height: -5 },
+    { type: 'height', height: '10' },
+    { type: 'height', height: Infinity },
+    { type: 'other', height: 10 },
+    null,
+  ])
+    resize(data);
+  assert.equal(picture.style.height, '1200px', 'a message that is no height leaves the size alone');
+  resize({ type: 'height', height: 50 }, window);
+  assert.equal(picture.style.height, '1200px', 'only the frame that shows the diagram sizes it');
+});

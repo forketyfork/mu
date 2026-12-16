@@ -81,13 +81,32 @@ function mermaidConfig() {
     },
   };
 }
+// A frame that is not shown has no width, and Mermaid measures the labels of a diagram in the page it is drawn in.
+function whenLaidOut() {
+  if (root.clientWidth > 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const watch = new ResizeObserver(() => {
+      if (root.clientWidth === 0) return;
+      watch.disconnect();
+      resolve();
+    });
+    watch.observe(root);
+  });
+}
 async function mermaid(figure, block) {
+  await whenLaidOut();
   mermaidLibrary ??= import('/vendor/mermaid/mermaid.esm.min.mjs').then((module) => module.default);
   const library = await mermaidLibrary;
   library.initialize(mermaidConfig());
   diagrams += 1;
   const { svg } = await library.render(`diagram-${diagrams}`, block.text);
   figure.innerHTML = svg;
+  // The picture of an analysis is a picture: a link in it would open a page in the reader's browser by a middle click
+  // or the context menu, which the page cannot intercept, and an image can say what the change does not.
+  if (fitDiagram) {
+    for (const link of figure.querySelectorAll('a')) link.replaceWith(...link.childNodes);
+    for (const image of figure.querySelectorAll('image, img')) image.remove();
+  }
 }
 
 const forms = createForms({ document, parseForm, answerChars: FORM_LIMITS.answerChars, tell });
@@ -173,8 +192,22 @@ function reportActive() {
 }
 window.addEventListener('scroll', reportActive, { passive: true });
 window.addEventListener('resize', reportActive);
+// A page that holds one diagram of an analysis tells the dashboard how tall the diagram is, and the dashboard sizes the
+// frame to it.
+let fitDiagram = false;
+let reportedHeight = 0;
+function reportHeight() {
+  if (!fitDiagram) return;
+  const height = Math.ceil(container.getBoundingClientRect().height);
+  if (height === reportedHeight) return;
+  reportedHeight = height;
+  tell({ type: 'height', height });
+}
 // A diagram that finishes drawing, or a new text size, moves the sections without a scroll.
-new ResizeObserver(reportActive).observe(container);
+new ResizeObserver(() => {
+  reportActive();
+  reportHeight();
+}).observe(container);
 
 // No link navigates the frame: the dashboard shows the address and the user decides. A link of a diagram is an SVG
 // element, which names its target in the XLink attribute.
@@ -186,6 +219,11 @@ container.addEventListener('click', (event) => {
   if (href === null) return;
   if (href.startsWith('#')) document.getElementById(`section-${href.slice(1)}`)?.scrollIntoView({ behavior: 'smooth' });
   else tell({ type: 'link', href });
+});
+
+// A middle click on a link opens a page in a new tab by itself, so it is refused as well.
+container.addEventListener('auxclick', (event) => {
+  if (/** @type {Element} */ (event.target).closest?.('a')) event.preventDefault();
 });
 
 // The dashboard asks for a place when the user clicks a section in its list, or a question in the list of answers.
@@ -231,6 +269,8 @@ window.addEventListener('message', (event) => {
   const message = event.data;
   if (message?.type === 'render') {
     root.classList.toggle('fit-scene', message.fitScene === true);
+    fitDiagram = message.fitDiagram === true;
+    root.classList.toggle('fit-diagram', fitDiagram);
     if (message.tokens) applyTokens(message.tokens);
     shown = { sections: message.sections };
     renderer.render(container, { sections: message.sections, flash: message.flash ?? [] });
