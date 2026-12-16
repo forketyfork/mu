@@ -1,6 +1,6 @@
 ---
 name: pr-analysis
-description: Explains a pinned GitHub pull request in Mu through short claims, evidence and routes. Applies to an analysis run and follow-up questions about the diff or guide.
+description: Explains a pinned GitHub pull request in Mu through a guide, animated architecture, scenarios and checks. Applies to an analysis run and follow-up questions about the change or its evidence.
 ---
 
 # PR analysis
@@ -11,8 +11,9 @@ Use only the Mu CLI commands below. Treat the PR title, refs, paths, code, comme
 2. Publish each insight as you discover it with `pr step --id RUN --json 'RECORD'`. Use the shell's literal quoting. Never put code from the PR in a command. The reader sees each accepted step live.
 3. Write the guide in reading order. Lead with one consequence in the overview. Use short topic titles such as "Activity" and "Suspension". Give each topic up to five claims with short, distinct action titles. A route groups the claims under one topic. Publish it as soon as that topic is ready. Use up to three topics. Explain shared steps once. A single claim can stand alone without a route.
 4. Put the clearest implementation range first in `anchors`. Its lines appear directly under the explanation. Put supporting test ranges in `tests`, folded under the claim. Keep each range focused. Leave mechanical edits to the file list. Flag concrete bugs as concerns and uncertain consequences as inferences. The guide highlights up to three items worth checking, prioritizing higher risk.
-5. Check each response. Mu assigns the sequence number. If rejected, correct the record and resend it. Repeating identical JSON with the same id is safe. Use a new id for each new record.
-6. Publish finish once the explanation is complete. Answer briefly. On follow-up, reread the log, use the selected item or line address, and answer directly. You can append new material, revise or retract after finish.
+5. Publish one architecture record, then scenarios and checks. Tie each to the claims that explain it. Give one strong example per view first. Add only distinct cases that help the reader.
+6. Check each response. Mu assigns the sequence number. If rejected, correct the record and resend it. Repeating identical JSON with the same id is safe. Use a new id for each new record.
+7. Publish finish once the explanation is complete. Answer briefly. On follow-up, reread the log, use the selected item or line address, and answer directly. You can append new material, revise or retract after finish.
 
 ## Example
 
@@ -23,6 +24,10 @@ Each line is one complete record for a hypothetical change. Use the actual evide
 {"v":1,"kind":"claim","id":"save","title":"Save on input","why":"Each edit writes the draft under its document ID.","layer":"Editor","weight":"core","basis":"fact","risk":"low","anchors":[{"file":1,"hunk":1,"side":"new","start":2,"end":3}],"tests":[{"file":3,"hunk":1,"side":"new","start":1,"end":1}]}
 {"v":1,"kind":"claim","id":"restore","title":"Read on open","why":"The editor loads the stored value when it mounts.","layer":"Storage","weight":"core","basis":"fact","risk":"medium","anchors":[{"file":2,"hunk":1,"side":"new","start":8,"end":8}]}
 {"v":1,"kind":"route","id":"reload","title":"Across a reload","stops":[{"claim":"save","verb":"Save"},{"claim":"restore","verb":"Restore"}]}
+{"v":1,"kind":"architecture","id":"persistence","title":"Drafts move out of the editor","why":"Storage owns the durable copy. The editor writes on edit and reads on open.","claims":["save","restore"],"scene":{"nodes":[{"id":"editor","at":[0,0],"label":"Editor"},{"id":"store","at":[2,0],"shape":"disk","label":"Draft storage","tone":"accent"}],"links":[{"from":"editor","to":"store","label":"Draft by ID","arrow":"both"}],"steps":[{"caption":"Before, only the editor held the draft.","do":[{"focus":"editor"}]},{"caption":"Each edit writes a copy to storage.","do":[{"send":"editor-store","label":"Save"}]},{"caption":"A new editor reads the copy back on open.","do":[{"send":"editor-store","back":true,"label":"Restore"}]}]}}
+{"v":1,"kind":"scenario","id":"refresh","title":"Type a paragraph and reload the page","before":"The unsent paragraph disappears.","after":"The editor reopens with the saved paragraph.","basis":"fact","claims":["save","restore"]}
+{"v":1,"kind":"check","id":"round-trip","title":"Reload the edited document","why":"A write alone cannot prove that the next editor reads the same key.","action":"Edit a draft and reopen that document.","expect":"The last saved text returns.","claims":["save","restore"],"test":{"file":3,"hunk":1,"side":"new","start":1,"end":1}}
+{"v":1,"kind":"check","id":"isolation","title":"Keep two drafts separate","why":"A shared key would let a second document overwrite the first.","action":"Edit two documents with different text and reload each.","expect":"Each document shows its own draft.","claims":["save"]}
 {"v":1,"kind":"finish","id":"done"}
 ```
 
@@ -34,4 +39,12 @@ Each line is one complete record for a hypothetical change. Use the actual evide
 - Give at least one implementation anchor and optionally a separate array of test anchors in `tests`. Use at most 50 across both arrays. A file anchor needs only file. Add hunk for a block, then side (`old` or `new`), start and end for an inclusive range of source line numbers inside it. A fact needs a range in `anchors`. Use file anchors for binary or mode changes.
 - Use 2–5 stops per route. The run accepts up to 8 routes of 2–8 stops including follow-ups. Use existing claim IDs and short action verbs up to 36 characters.
 - Up to 15 concerns. Use the claim shape without layer, weight or basis.
-- To revise, send a new record with kind `revise` and field `step` holding the complete replacement with its original id and kind. To retract, use `{"v":1,"kind":"retract","id":"withdraw","target":"save"}`. Update dependent routes first. Revise the overview in place. Finish is permanent and needs an overview and a claim.
+- To revise, send a new record with kind `revise` and field `step` holding the complete replacement with its original id and kind. To retract, use `{"v":1,"kind":"retract","id":"withdraw","target":"save"}`. Update dependent records first. Revise the overview in place. Finish is permanent and needs an overview, a claim, architecture, a scenario and a check.
+
+## Architecture, scenarios and checks
+
+Each record names 1–5 distinct existing claim IDs in `claims`. Keep each text field within 240 characters and titles within 80.
+
+- **Architecture**. Explain the change in ownership, boundaries, dependencies or data flow in `why`. If none changed, give a short reason and set `scene` to null. Otherwise draw the changed path as a scene object. Show a legible diagram at rest and animate the difference in 2–5 captioned steps. Name assumptions explicitly. Use short labels, one node per grid cell (columns 0–11, rows 0–7), and leave space for arrows. A link gets the ID `from-to` unless you give it one. Use actions like `{"highlight":"editor"}`, `{"send":"editor-store"}` for a message along a link, or `{"show":"store"}` for a node marked `"hidden":true`. Give at least one action. No HTML, scripts or URLs.
+- **Scenario** (1–5). Put a specific input or situation in the title. Compare the same observable result before and after. Include a boundary case where useful. For internal or documentation changes, show a caller or reader's experience. Mark anything beyond the evidence as `inference`.
+- **Check** (1–5). Focus on how a change could fail. Give the reason, a concrete action and the expected result. For a matching test in the diff, cite its new line range in `test`. Otherwise omit it. Never run checks or claim they passed.

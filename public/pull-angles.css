@@ -1,0 +1,91 @@
+.pr-angle {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.pr-angle-body {
+  max-width: 1060px;
+  margin-inline: auto;
+  padding: 0 var(--space-24px) var(--space-24px);
+}
+
+.pr-angle-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-12px);
+  padding-block: var(--space-24px);
+}
+
+.pr-angle-item + .pr-angle-item {
+  border-top: 1px solid var(--line);
+}
+
+.pr-angle-item h2 {
+  flex: 1;
+  min-width: min(240px, 100%);
+}
+
+.pr-angle-item p {
+  max-width: 85ch;
+}
+
+.pr-angle-note {
+  color: var(--muted);
+  font-size: var(--font-size-14px);
+  padding-top: var(--space-20px);
+}
+
+.pr-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: var(--space-10px);
+}
+
+.pr-pair > div {
+  padding: var(--space-16px);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--border-radius-8px);
+}
+
+.pr-pair > div:last-child {
+  border-color: var(--rail-link-selected-edge);
+  background: var(--accent-soft);
+}
+
+.pr-pair strong {
+  display: block;
+  color: var(--muted);
+  margin-bottom: var(--space-6px);
+}
+
+.pr-pair > div:last-child strong {
+  color: var(--accent);
+}
+
+.pr-test-link {
+  justify-self: start;
+}
+
+.pr-scene {
+  width: 100%;
+  height: clamp(410px, 58dvh, 720px);
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-12px);
+}
+
+@media (width<=960px) {
+  .pr-page:has(.pr-angle:not([hidden])) {
+    min-height: 0;
+  }
+
+  .pr-angle-body {
+    padding-inline: var(--space-12px);
+  }
+
+  #pulls .pr-tab {
+    padding: var(--space-6px) var(--space-8px);
+  }
+}

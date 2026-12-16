@@ -443,7 +443,8 @@ export function createScenes({
     picture.setAttribute('aria-label', scene.title || 'Animated explainer');
     const width = layout.size[0] / PAGE_TEXT;
     picture.style.width = `${round(width)}em`;
-    picture.style.minWidth = `${round(Math.min(width, Math.max(LEAST_WIDTH, width * LEAST_SCALE)))}em`;
+    if (!document.documentElement.classList.contains('fit-scene'))
+      picture.style.minWidth = `${round(Math.min(width, Math.max(LEAST_WIDTH, width * LEAST_SCALE)))}em`;
 
     /** Draws a state as it is, without a motion. */
     function show(/** @type {SceneState} */ state) {

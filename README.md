@@ -124,7 +124,7 @@ Then give the lead its first job. Decisions that wait for you appear at the top 
 | [Update Mu](docs/update.md) | Move an existing installation to the latest version, in a terminal or under launchd |
 | [Run Mu as a launchd agent](docs/launchd.md) | Start Mu at login and restart it automatically |
 | [The dashboard](docs/dashboard.md) | Chats, their files and images, HTML attachments and the full context of a message, tasks and verification, the waiting list, the focus list, transcripts, visuals, the brag doc, reading settings |
-| [Pull requests](docs/pull-requests.md) | Follow the guide, open tests and documentation, and ask about a highlighted diff |
+| [Pull requests](docs/pull-requests.md) | Explore a highlighted diff, follow the guide, inspect tests and documentation, and see architecture, scenarios and checks |
 | [Visuals](docs/visuals.md) | Documents with diagrams and highlighted code that agents write for you: reading them, versions, how agents write them |
 | [The lead](docs/lead.md) | The lead's memory, its model and effort, an interactive lead in your own terminal |
 | [Agent CLIs](docs/harnesses.md) | Claude Code, Codex and pi: permissions, sandboxes, images and setup; other CLIs |
