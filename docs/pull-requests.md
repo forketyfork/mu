@@ -22,6 +22,16 @@ Choose **Show** on **Tests**, **Documentation** or **Additional evidence** to re
 
 **Analyze again** starts a separate run with its own chat. Use the run selector to revisit one. If a worker ends early, the page keeps the partial guide. Resume a failed worker from its workspace card.
 
+## Explore the change
+
+The views beside **Guide** use the same saved revision. Follow a link under **In the guide** to see the code behind an explanation, or choose **Ask about this** to question the worker about that item.
+
+- **Architecture** shows where a responsibility or data flow changes. Choose **Play** to trace it, use the arrows to step through, or choose a numbered caption. If the worker finds no architectural change, it explains why.
+- In **Scenarios**, compare the same situation before and after the change. For example, if you type a draft and reload the page, what text comes back?
+- In **Checks**, see what to try, what to expect and why it matters. **Test in diff** opens the cited lines. The worker does not run tests. A check without a citation may still have a test elsewhere.
+
+Each view fills in as the worker publishes it. If a saved analysis lacks a view, ask the worker to add it or choose **Analyze again**.
+
 ## Ask a question
 
 Use **Ask about PR** for the whole change or ask about a summary, topic or individual step. Select a line number in either view or a hunk heading in the full diff. Shift-click a second number on the same side of the same hunk to select a range. **Ask about selection** shows the excerpt. The message carries its address so that the worker can look it up in the same revision.

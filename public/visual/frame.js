@@ -230,6 +230,7 @@ window.addEventListener('message', (event) => {
   if (event.source !== window.parent || event.origin !== dashboardOrigin) return;
   const message = event.data;
   if (message?.type === 'render') {
+    root.classList.toggle('fit-scene', message.fitScene === true);
     if (message.tokens) applyTokens(message.tokens);
     shown = { sections: message.sections };
     renderer.render(container, { sections: message.sections, flash: message.flash ?? [] });

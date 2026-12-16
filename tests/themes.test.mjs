@@ -5,7 +5,7 @@ import { themeFixture } from './theme-fixture.mjs';
 import { fixture, settle } from './ui-fixture.mjs';
 import { themeValue } from '../public/motion.js';
 
-const styles = ['styles', 'workspace', 'pulls']
+const styles = ['styles', 'workspace', 'pulls', 'pull-angles']
   .map((name) => readFileSync(new URL(`../public/${name}.css`, import.meta.url), 'utf8'))
   .join('\n');
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');

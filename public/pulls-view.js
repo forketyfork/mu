@@ -4,6 +4,7 @@ import { watchSyntax } from './pull-highlight.js';
 import { pullKey, pullLabel, pullFromHash, pullURL } from './pull-link.js';
 import { createDiff, anchorLabel } from './pull-diff.js';
 import { createGuide } from './pull-story.js';
+import { createAngles } from './pull-angles.js';
 
 export function createPullsView({ document, node, request, openConversation, observeSyntax = watchSyntax }) {
   const root = document.getElementById('pulls');
@@ -11,6 +12,7 @@ export function createPullsView({ document, node, request, openConversation, obs
   let generation = 0;
   let timer;
   let syntax;
+  let disposeAngles;
   const error = node('p', 'pr-error');
   error.setAttribute('role', 'alert');
   const main = node('div', 'pr-main');
@@ -33,6 +35,8 @@ export function createPullsView({ document, node, request, openConversation, obs
   }
   function hide() {
     generation++;
+    disposeAngles?.();
+    disposeAngles = null;
     syntax?.disconnect();
     win.clearTimeout(timer);
   }
@@ -295,27 +299,43 @@ export function createPullsView({ document, node, request, openConversation, obs
     const workspace = node('div', 'pr-code');
     const guide = node('div', 'pr-guide');
     guide.tabIndex = -1;
-    const fileTab = button('Full diff · ' + pr.files.length + ' files', 'pr-tab pr-diff-tab', () => tab(false));
-    const guideTab = button('Guide', 'pr-tab pr-guide-tab', () => tab(true));
+    function reveal(id) {
+      tab(guide);
+      reader.reveal(id);
+    }
+    function jump(anchor) {
+      tab(canvas);
+      select(anchor);
+      diff.jump(anchor);
+    }
+    const panels = new Map();
+    function addTab(label, name, panel) {
+      const control = button(label, 'pr-tab pr-' + name + '-tab', () => tab(panel));
+      panels.set(panel, control);
+    }
+    addTab('Guide', 'guide', guide);
+    const angles = current && createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document });
+    disposeAngles = angles?.dispose;
+    addTab('Full diff · ' + pr.files.length + ' files', 'diff', canvas);
     const status = node('small', 'pr-guide-status');
     status.setAttribute('role', 'status');
     const tabs = flow(
-      guideTab,
-      fileTab,
+      ...panels.values(),
       status,
       button('Ask about PR', 'pr-btn', () => ask(null)),
     );
     tabs.classList.add('pr-tabs');
     tabs.hidden = !current;
     sidebar.append(fileList);
-    function tab(reading) {
+    function tab(active) {
       selection.hidden = true;
       diff.clear();
-      guide.hidden = !reading;
-      canvas.hidden = reading;
-      fileTab.setAttribute('aria-pressed', String(!reading));
-      guideTab.setAttribute('aria-pressed', String(reading));
-      if (reading) reader?.track();
+      for (const [panel, control] of panels) {
+        panel.hidden = panel !== active;
+        control.setAttribute('aria-pressed', String(panel === active));
+      }
+      if (active === guide) reader.track();
+      angles?.render();
     }
     let target = null;
     const chat = node('section', 'pr-chat');
@@ -370,12 +390,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         selection.append(button('Ask about selection', 'pr-btn', () => ask(anchor)));
         if (guide.hidden)
           for (const item of reader.related(anchor)) {
-            selection.append(
-              button('Guide · ' + item.title, 'pr-btn', () => {
-                tab(true);
-                reader.reveal(item.id);
-              }),
-            );
+            selection.append(button('Guide · ' + item.title, 'pr-btn', () => reveal(item.id)));
           }
       }
       selection.append(
@@ -401,7 +416,7 @@ export function createPullsView({ document, node, request, openConversation, obs
     );
     workspace.append(diff.element);
     canvas.append(sidebar, workspace);
-    page.append(header, form, tabs, selection, guide, canvas, chat);
+    page.append(header, form, tabs, selection, ...panels.keys(), chat);
     const reader =
       current &&
       createGuide({
@@ -414,13 +429,9 @@ export function createPullsView({ document, node, request, openConversation, obs
         diff,
         status,
         current,
-        jump: (anchor) => {
-          tab(false);
-          select(anchor);
-          diff.jump(anchor);
-        },
+        jump,
       });
-    tab(Boolean(current));
+    tab(current ? guide : canvas);
     if (!current) return;
     let after = 0;
     let lastMessage = 0;
@@ -441,6 +452,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         analyze.disabled =
           data.status === 'working' || pr.runs.some((run) => run.id !== current.id && run.status === 'working');
         reader.receive(data);
+        angles.render(reader.steps, data.status);
         if (data.steps.length && !selection.hidden && guide.hidden) {
           const focused = selection.contains(document.activeElement);
           select(selected);
@@ -460,6 +472,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         if (data.status === 'working') timer = win.setTimeout(() => void poll(), 850);
       } catch (e) {
         reader.interrupt();
+        angles.render(reader.steps, 'error');
         report(version, e);
       } finally {
         polling = false;

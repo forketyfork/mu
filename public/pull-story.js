@@ -337,6 +337,9 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
     track();
   }
   return {
+    get steps() {
+      return steps;
+    },
     receive,
     interrupt,
     track,
