@@ -98,6 +98,7 @@ test('a diagram cannot carry markup, links, scripts or settings, and must be a k
     'stateDiagram-v2\n  [*] --> A',
     'erDiagram\n  A ||--o{ B : has',
     'pie\n  "A" : 1',
+    'classDiagram\n  class Store {\n    +data: Map\n  }\n  Store --> Cache : metadata: json',
     'flowchart LR\n  classDef changed fill:#fde,stroke:#c33\n  A:::changed --> B',
   ])
     submit(type);
@@ -162,12 +163,12 @@ test('the diagram example of the analysis guide is a record that the service acc
 });
 
 test('a field of unclosed fences is cut in one pass', () => {
-  const lines = '```mermaid\n'.repeat(3000);
+  const lines = '```mermaid\n'.repeat(20000);
   const started = performance.now();
   const parts = splitProse('Text.\n' + lines);
   assert.deepEqual(
     parts.map((part) => part.type),
     ['text'],
   );
-  assert.ok(performance.now() - started < 50, 'the cost does not grow with the square of the lines');
+  assert.ok(performance.now() - started < 250, 'the cost does not grow with the square of the lines');
 });

@@ -27,7 +27,7 @@ const REFUSED = [
   [/%%\s*\{/, 'a %%{ directive, which changes how Mermaid runs'],
   [/<\s*[a-z/!?]/i, 'HTML in a label (use plain words, and quote a label that holds symbols)'],
   [/(^|;)\s*(click|links?|callback)\b/im, 'a click, link or callback statement'],
-  [/href|javascript:|data:|:\/\/|url\s*\(|!\[|\bimg\s*:/i, 'a link, an address or an image'],
+  [/href|javascript:|\bdata:\s*[\w.+-]+\/|:\/\/|url\s*\(|!\[|\bimg\s*:/i, 'a link, an address or an image'],
   [/^\s*(```|~~~)/m, 'a code fence'],
 ];
 
