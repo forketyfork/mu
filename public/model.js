@@ -328,9 +328,10 @@ export function snippet(text, limit = 110) {
   return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
-// A managed turn can be running while the agent has already reported a final status such as `done`.
+// A managed turn can be running while the agent has already reported a final status such as `done`. A paused agent
+// does nothing until Continue, whatever its status says.
 export function isAgentBusy(agent) {
-  return agent.status === 'working' || Boolean(agent.activeMessageId);
+  return !agent.paused && (agent.status === 'working' || Boolean(agent.activeMessageId));
 }
 
 // A stopped agent runs no turn until it is set idle, so its card offers Resume where Stop would do nothing. A failed

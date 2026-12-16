@@ -76,4 +76,16 @@ test('cards and the top bar pause and continue agents, and a paused card says so
   await ui.settle();
   assert.equal($('#continue-all').hidden, true, 'nobody is paused');
   assert.equal($('#pause-all').hidden, false);
+
+  // The card redraws with Continue in place of Pause; the keyboard focus moves along.
+  const button = (id, action) => $(`[data-agent="${id}"] [data-action="${action}"]`);
+  button('held', 'pause').focus();
+  button('held', 'pause').click();
+  ui.push(state([agent('lead'), agent('worker', { status: 'stopped' }), agent('held', { paused })]));
+  await ui.settle();
+  assert.equal(ui.window.document.activeElement, button('held', 'continue'));
+  button('held', 'continue').click();
+  ui.push(state([agent('lead'), agent('worker', { status: 'stopped' }), agent('held')]));
+  await ui.settle();
+  assert.equal(ui.window.document.activeElement, button('held', 'pause'));
 });

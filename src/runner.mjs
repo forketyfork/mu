@@ -412,8 +412,7 @@ export class Runner {
         });
         continue;
       }
-      // A paused agent explains after Continue; the request stays pending until then.
-      if (agent.paused || this.running(agent.id)) continue;
+      if (this.running(agent.id)) continue;
       const message = this.store.message(context.messageId);
       const entry = {
         child: null,
@@ -1219,7 +1218,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         remaining = timeoutMs,
         armedAt = 0;
       const arm = () => {
-        armedAt = Date.now();
+        armedAt = this.now();
         deadline = setTimeout(
           () =>
             fail(
@@ -1233,7 +1232,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         arm();
         entry.onPause = () => {
           clearTimeout(deadline);
-          remaining = Math.max(0, remaining - (Date.now() - armedAt));
+          remaining = Math.max(0, remaining - (this.now() - armedAt));
         };
         entry.onContinue = arm;
       }
@@ -1376,8 +1375,9 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
   // Pause freezes the process of the agent's turn or explanation with SIGSTOP, which it cannot catch: the CLI and what
   // shares its process group (Claude Code's stdio MCP servers) stop at once, and no model call or tool call starts. The
   // CLIs run each shell command in a session of its own, so a command that already runs, such as a test or a push,
-  // finishes, and the agent sees its result after Continue. See "Pause" in docs/architecture.md. The agent's record
-  // keeps the pause, which kick() honors; the process is recorded there too, so that a start after a crash can end it.
+  // goes on; under Codex and pi it waits once its output fills the pipe that the CLI reads. See "Pause" in
+  // docs/architecture.md. The agent's record keeps the pause, which kick() honors; the process is recorded there too,
+  // so that a start after a crash can end it.
   pauseTurn(id) {
     const entry = this.running(id);
     if (!entry?.child?.pid || entry.paused || entry.child.exitCode !== null || entry.child.signalCode !== null) return;

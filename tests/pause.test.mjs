@@ -40,7 +40,7 @@ const processState = (pid) => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function fixture(t, { filename = null } = {}) {
+async function fixture(t, { filename = null, now = undefined } = {}) {
   await mkdir(join(ROOT, '.tmp'), { recursive: true });
   const directory = removeAtExit(await mkdtemp(join(ROOT, '.tmp/pause-')));
   const script = join(directory, 'adapter.mjs');
@@ -57,7 +57,7 @@ async function fixture(t, { filename = null } = {}) {
     },
   };
   const open = (store) => {
-    const runner = new Runner({ home, identity, store, chat, root: ROOT, url: 'http://127.0.0.1:4310', custom });
+    const runner = new Runner({ home, identity, store, chat, root: ROOT, url: 'http://127.0.0.1:4310', custom, now });
     return { runner, pause: createPause({ store, runner }) };
   };
   const store = new Store(filename ? join(directory, filename) : ':memory:');
@@ -100,7 +100,7 @@ test('Pause freezes a running turn at once, and Continue lets the same process f
   assert.equal(store.message(trigger.id).id, trigger.id);
 });
 
-test('A paused agent starts no turn and no explanation until Continue', async (t) => {
+test('A paused agent starts no turn until Continue', async (t) => {
   const { files, sent, store, runner, pause } = await fixture(t);
   t.after(() => closeRunner(runner, store));
   store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
@@ -114,6 +114,22 @@ test('A paused agent starts no turn and no explanation until Continue', async (t
   await until(async () => (await lines(files.runs)).length === 1, 'the queued turn to start after Continue');
   await until(() => !runner.active.size, 'the turn to finish');
   assert.equal(sent.length, 1);
+});
+
+// The user waits for an explanation with the popover open; a paused agent would leave it waiting until Continue.
+test('An explanation asked of an agent that is paused before it starts fails, so that the user asks another', async (t) => {
+  const { files, store, runner, pause } = await fixture(t);
+  t.after(() => closeRunner(runner, store));
+  store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
+  const message = store.addMessage('task', 'worker', 'Ticked');
+  store.requestContext(message.id, 'worker');
+  pause.pause({ agents: ['worker'] }, 'user');
+  runner.kick();
+  const context = store.messageContext(message.id);
+  assert.equal(context.status, 'failed');
+  assert.match(context.error, /^@worker is paused, so it cannot explain the message\. Ask again/);
+  assert.equal(runner.explaining.size, 0);
+  assert.deepEqual(await lines(files.runs), []);
 });
 
 test('An agent paused while its turn is being prepared stops as soon as its process exists', async (t) => {
@@ -185,7 +201,8 @@ test('A shutdown ends a paused turn by its handler, and the pause holds across t
 });
 
 test('A run counts only the time it is not paused against its deadline', async (t) => {
-  const { directory, store, runner } = await fixture(t);
+  // The runner's clock follows the mocked one below.
+  const { directory, store, runner } = await fixture(t, { now: () => Date.now() });
   t.after(() => closeRunner(runner, store));
   store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
   const agent = store.agent('worker');
@@ -370,11 +387,16 @@ test('The lead pauses and continues workers, never itself, and a worker pauses n
   assert.equal((await call('/api/pause', { agents: ['pr-reader'] }, lead)).status, 403);
   assert.equal((await call('/api/continue', { agents: ['beta'] }, as('alpha'))).status, 403);
   assert.deepEqual((await call('/api/continue', { agents: ['beta'] }, lead)).body, { continued: ['beta'] });
-  // The user's pause of the lead is the user's to lift.
-  await call('/api/pause', { agents: ['lead'] });
+  // A pause the user set is the user's to lift, on the lead and on a worker alike.
+  await call('/api/pause', { agents: ['lead', 'beta'] });
   assert.equal((await call('/api/continue', { agents: ['lead'] }, lead)).status, 403);
+  const userPaused = await call('/api/continue', { agents: ['beta'] }, lead);
+  assert.equal(userPaused.status, 403);
+  assert.match(userPaused.body.error, /The user paused @beta; only the user continues it/);
   assert.deepEqual((await call('/api/continue', { all: true }, lead)).body, { continued: ['alpha'] });
   assert.ok(app.store.agent('lead').paused);
+  assert.equal(app.store.agent('beta').paused.by, 'user');
+  assert.deepEqual((await call('/api/continue', { all: true })).body.continued.sort(), ['beta', 'lead']);
 });
 
 test('The CLI pauses and continues named agents or all of them', async (t) => {
@@ -382,7 +404,12 @@ test('The CLI pauses and continues named agents or all of them', async (t) => {
   const env = { MU_URL: `http://127.0.0.1:${port}`, MU_DATA_DIR: app.identity.dataDir };
   assert.deepEqual(await main(['pause', '--id', 'alpha,beta'], env), { paused: ['alpha', 'beta'] });
   assert.ok(app.store.agent('beta').paused);
+  // The roster shows who paused and when, but not the process record the start-up sweep needs.
+  const [listed] = await main(['agents', '--id', 'beta'], env);
+  assert.deepEqual(Object.keys(listed.paused).sort(), ['at', 'by']);
+  assert.equal(listed.paused.by, 'user');
   assert.deepEqual(await main(['continue', '--all'], env), { continued: ['alpha', 'beta'] });
+  assert.equal((await main(['agents', '--id', 'beta'], env))[0].paused, null);
   await assert.rejects(main(['pause'], env), /--id ID,ID or --all/);
   await assert.rejects(main(['pause', '--all', '--id', 'alpha'], env), /--id ID,ID or --all/);
 });

@@ -17,7 +17,8 @@ export function readProcessIdentity(pid) {
     execFile(
       'ps',
       ['-o', 'pgid=,lstart=', '-p', String(pid)],
-      { env: { ...process.env, LC_ALL: 'C' } },
+      // The start time must read the same in the next service, which may run in another time zone.
+      { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } },
       (error, stdout) => {
         const line = stdout.trim();
         // ps exits 1 and prints nothing when no process has the ID.
@@ -131,8 +132,14 @@ export function createPause({ store, runner }) {
     }
     return { paused: agents.map((agent) => agent.id) };
   };
+  // The lead cannot lift a pause that the user set: the user paused the agent to look at it or to stop its work.
+  const liftable = (caller, agent) => caller === 'user' || agent.paused?.by !== 'user';
   const resume = (input, caller) => {
-    const agents = targets(input, caller, (agent) => Boolean(agent.paused)).filter((agent) => agent.paused);
+    const agents = targets(input, caller, (agent) => Boolean(agent.paused) && liftable(caller, agent)).filter(
+      (agent) => agent.paused,
+    );
+    for (const agent of agents)
+      if (!liftable(caller, agent)) throw bad(`The user paused @${agent.id}; only the user continues it`, 403);
     for (const agent of agents) {
       store.updateAgent(agent.id, { paused: null });
       runner.continueTurn(agent.id);

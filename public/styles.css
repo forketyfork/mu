@@ -282,7 +282,7 @@ button {
     box-shadow var(--duration-0-16s);
 }
 
-button:disabled {
+button:is(:disabled, [aria-disabled='true']) {
   cursor: not-allowed;
   opacity: 0.46;
 }
@@ -1407,7 +1407,7 @@ h1 {
   color: var(--icon-action-ink);
 }
 
-.icon-action:hover:not(:disabled) {
+.icon-action:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--icon-action-hover-not-disabled-surface);
   color: var(--icon-action-hover-not-disabled-ink);
 }
@@ -1416,17 +1416,17 @@ h1 {
   color: var(--icon-action-stop-ink);
 }
 
-.icon-action.stop:hover:not(:disabled) {
+.icon-action.stop:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--agent-error-surface);
   color: var(--status-error-ink);
 }
 
-.icon-action.resume:hover:not(:disabled) {
+.icon-action.resume:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--icon-action-hover-not-disabled-surface);
   color: var(--status-idle-ink);
 }
 
-.icon-action:disabled {
+.icon-action:is(:disabled, [aria-disabled='true']) {
   opacity: 0.4;
   cursor: default;
 }
@@ -4478,7 +4478,7 @@ kbd {
   }
 }
 
-@media (width <= 1400px) {
+@media (width <= 1280px) {
   .main-pane,
   .brag-pane,
   .visuals-index {

@@ -59,7 +59,7 @@ export function createContexts({ store, runner }) {
     const { agentId, reasons } = explainerFor(store, message);
     if (!agentId)
       throw bad(
-        `No agent can explain message #${messageId} now: ${reasons.join('; ')}. Resume one, then ask again.`,
+        `No agent can explain message #${messageId} now: ${reasons.join('; ')}. Resume or continue one, then ask again.`,
         409,
       );
     const context = store.requestContext(messageId, agentId);

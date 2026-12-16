@@ -73,10 +73,42 @@ test('the Pause buttons draw their icons, and pause and continue an agent', asyn
   assert.equal(await drawn('#pause-all .glyph'), true, 'the Pause all icon draws');
   assert.equal(await drawn('[data-agent="worker"] [data-action="pause"] .glyph'), true, 'the card icon draws');
 
-  await evaluate(`document.querySelector('[data-agent="worker"] [data-action="pause"]').click()`);
-  await until('the paused card', () =>
-    evaluate(`Boolean(document.querySelector('[data-agent="worker"] .paused-note'))`),
+  // The card button is pressed from the keyboard, so the focus is on it. Mu draws the card again with the other button
+  // in its place, which takes the focus. The answer to the request is held back until then, as on a slow network,
+  // where the new state arrives first.
+  const held = [];
+  browser.on((message) => {
+    if (message.method === 'Fetch.requestPaused' && message.sessionId === sessionId)
+      held.push(message.params.requestId);
+  });
+  await browser.send(
+    'Fetch.enable',
+    { patterns: ['pause', 'continue'].map((action) => ({ urlPattern: `*/api/${action}`, requestStage: 'Response' })) },
+    sessionId,
   );
+  const focusedAction = () => evaluate(`document.activeElement?.dataset.action ?? document.activeElement?.tagName`);
+  const press = async (action, next, done) => {
+    await evaluate(`(() => {
+      document.getElementById('toast').textContent = '';
+      const button = document.querySelector('[data-agent="worker"] [data-action="${action}"]');
+      button.focus();
+      button.click();
+    })()`);
+    await until(`the answer to ${action}`, () => held.length === 1);
+    await until(`the card with ${next}`, () =>
+      evaluate(`Boolean(document.querySelector('[data-agent="worker"] [data-action="${next}"]'))`),
+    );
+    assert.equal(await focusedAction(), next, `the focus moves from ${action} to ${next} while the request runs`);
+    await browser.send('Fetch.continueRequest', { requestId: held.pop() }, sessionId);
+    await until(`the ${action} request to end`, () =>
+      evaluate(`document.getElementById('toast').textContent === ${JSON.stringify(done)}`),
+    );
+    assert.equal(await focusedAction(), next, `the focus stays on ${next} after the request`);
+  };
+  await press('pause', 'continue', 'worker paused.');
+  await press('continue', 'pause', 'worker continues.');
+  await press('pause', 'continue', 'worker paused.');
+  await browser.send('Fetch.disable', {}, sessionId);
   assert.ok(app.store.agent('worker').paused);
   assert.equal(await visible('#continue-all'), true);
   assert.equal(await drawn('#continue-all .glyph'), true, 'the Continue icon draws');

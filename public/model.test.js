@@ -280,6 +280,7 @@ test('an agent is busy while it reports working or a managed turn is still runni
   assert.equal(isAgentBusy({ status: 'done', activeMessageId: 36 }), true);
   assert.equal(isAgentBusy({ status: 'idle', activeMessageId: null }), false);
   assert.equal(isAgentBusy({ status: 'blocked' }), false);
+  assert.equal(isAgentBusy({ status: 'working', activeMessageId: 7, paused: { at: '', by: 'user' } }), false);
 });
 
 test('only items tied exclusively to verified work are archived', () => {

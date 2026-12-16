@@ -359,6 +359,7 @@ export async function createApp({
         taskId,
         conversationId,
         status,
+        paused,
         pid,
         pending,
         createdAt,
@@ -378,6 +379,8 @@ export async function createApp({
         taskId,
         conversationId,
         status,
+        // Who paused the agent and when; the process of a paused turn is Mu's own bookkeeping.
+        paused: paused ? { at: paused.at, by: paused.by } : null,
         pid,
         pending,
         createdAt,

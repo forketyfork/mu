@@ -107,8 +107,10 @@ Usage: node src/cli.mjs COMMAND [options]
                    --new-session: forget the agent's native sessions, so its next turn starts from an empty context)
   stop            [--id ID]
   pause           --id ID,ID | --all  (user and lead; the lead pauses workers, never itself. Freezes each agent's running
-                  turn at once and holds its next turns; a command the turn already started finishes)
-  continue        --id ID,ID | --all  (user and lead; the paused turn goes on where it stopped, then queued messages run)
+                  turn at once and holds its next turns; a command the turn already started keeps running, but under
+                  Codex or pi one that prints a lot waits for Continue)
+  continue        --id ID,ID | --all  (user and lead; the paused turn goes on where it stopped, then queued messages run.
+                  The lead cannot continue an agent the user paused)
   agents          [--id ID,ID] [--status STATUS,STATUS]
   state
   chat            [--to AGENT | --conversation ID]

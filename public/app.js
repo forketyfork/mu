@@ -1762,23 +1762,42 @@ function renderPauseControls() {
 }
 
 // Pause or Continue for some agents (`{ agents }`) or every one (`{ all: true }`).
-async function pauseAgents(action, target, button, label) {
-  button.disabled = true;
-  showError('page-error', '');
+// A pressed button refuses another press until its request ends, but it stays enabled: Chrome moves the focus off a
+// disabled button, and then renderAgents() cannot move it on to the button that replaces this one.
+/**
+ * @param {HTMLButtonElement} button
+ * @param {() => Promise<void>} action
+ */
+async function pressOnce(button, action) {
+  if (button.getAttribute('aria-disabled') === 'true') return;
+  button.setAttribute('aria-disabled', 'true');
   try {
-    const result = await request(`/api/${action}`, { method: 'POST', body: JSON.stringify(target) });
-    const ids = action === 'pause' ? result.paused : result.continued;
-    toast(
-      label
-        ? `${label} ${action === 'pause' ? 'paused' : 'continues'}.`
-        : `${ids.length} ${ids.length === 1 ? 'agent' : 'agents'} ${action === 'pause' ? 'paused' : 'continue'}.`,
-    );
-  } catch (error) {
-    showError('page-error', `Could not ${action} ${label ?? 'the agents'}: ${error.message}`);
+    await action();
   } finally {
-    button.disabled = false;
+    button.removeAttribute('aria-disabled');
   }
 }
+
+async function pauseAgents(action, target, button, label) {
+  await pressOnce(button, async () => {
+    showError('page-error', '');
+    try {
+      const result = await request(`/api/${action}`, { method: 'POST', body: JSON.stringify(target) });
+      const ids = action === 'pause' ? result.paused : result.continued;
+      toast(
+        label
+          ? `${label} ${action === 'pause' ? 'paused' : 'continues'}.`
+          : `${ids.length} ${ids.length === 1 ? 'agent' : 'agents'} ${action === 'pause' ? 'paused' : 'continue'}.`,
+      );
+    } catch (error) {
+      showError('page-error', `Could not ${action} ${label ?? 'the agents'}: ${error.message}`);
+    }
+  });
+}
+
+// A lifecycle button turns into its counterpart when it is pressed; the focus moves to that one.
+/** @type {Record<string, string>} */
+const LIFECYCLE_COUNTERPART = { pause: 'continue', continue: 'pause', stop: 'resume', resume: 'stop' };
 
 function renderAgents() {
   const focused = /** @type {HTMLElement | null | undefined} */ (focusedElement()?.closest('[data-agent]'));
@@ -1800,9 +1819,11 @@ function renderAgents() {
       : 'Try a different filter or search to see the rest of your team.';
   $('empty-new-agent').hidden = !noAgents;
   if (focused && focusAction) {
-    elements.grid
-      .querySelector(`[data-agent="${focused.dataset.agent}"] [data-action="${focusAction}"]`)
-      ?.focus({ preventScroll: true });
+    const card = elements.grid.querySelector(`[data-agent="${focused.dataset.agent}"]`);
+    (
+      card?.querySelector(`[data-action="${focusAction}"]`) ??
+      card?.querySelector(`[data-action="${LIFECYCLE_COUNTERPART[focusAction]}"]`)
+    )?.focus({ preventScroll: true });
   }
 }
 
@@ -3250,20 +3271,20 @@ elements.grid.addEventListener('click', async (event) => {
     return;
   }
   const resume = button.dataset.action === 'resume';
-  button.disabled = true;
-  showError('page-error', '');
-  try {
-    if (resume)
-      await request(`/api/agents/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'idle' }),
-      });
-    else await request(`/api/agents/${encodeURIComponent(id)}/stop`, { method: 'POST', body: JSON.stringify({}) });
-    toast(`${id} ${resume ? 'resumed' : 'stopped'}.`);
-  } catch (error) {
-    showError('page-error', `Could not ${resume ? 'resume' : 'stop'} ${id}: ${error.message}`);
-    button.disabled = false;
-  }
+  await pressOnce(button, async () => {
+    showError('page-error', '');
+    try {
+      if (resume)
+        await request(`/api/agents/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'idle' }),
+        });
+      else await request(`/api/agents/${encodeURIComponent(id)}/stop`, { method: 'POST', body: JSON.stringify({}) });
+      toast(`${id} ${resume ? 'resumed' : 'stopped'}.`);
+    } catch (error) {
+      showError('page-error', `Could not ${resume ? 'resume' : 'stop'} ${id}: ${error.message}`);
+    }
+  });
 });
 
 $('message-form').addEventListener('submit', async (event) => {
