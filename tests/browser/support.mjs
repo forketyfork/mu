@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { freePort } from '../isolation.mjs';
+import { until as waitFor } from '../wait.mjs';
 
 export const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -58,22 +59,30 @@ async function whyGone(failure, fallback) {
 
 const ANSWER_LIMIT = 60_000;
 
-// `failure` returns the error to throw once the browser is known to be gone; polling a port nobody listens on would
-// end in a bare "fetch failed" after ten seconds, and a connection that breaks while opening would say nothing of why.
+// `failure` returns the error to throw once the browser is known to be gone. Until then the port is polled for as long
+// as the browser takes to open it: a cold start on a loaded runner can outlast any number of tries chosen here, and a
+// browser that never opens it is caught by the test's own timeout, while waitFor() says on stderr what it waits for. A
+// connection that breaks while opening would say nothing of why, so that too asks `failure`.
 export async function cdp(port, failure = () => undefined) {
-  let version;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
-      break;
-    } catch (error) {
-      const gone = failure();
-      if (gone) throw gone;
-      if (attempt > 100) throw error;
-      await sleep(100);
-    }
-  }
-  const socket = new WebSocket(version.webSocketDebuggerUrl);
+  let debuggerUrl = '';
+  /** @type {unknown} */
+  let last;
+  await waitFor(
+    async () => {
+      try {
+        debuggerUrl = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl;
+        return true;
+      } catch (error) {
+        const gone = failure();
+        if (gone) throw gone;
+        last = error;
+        return false;
+      }
+    },
+    () => `the DevTools port ${port} of the browser; last: ${last instanceof Error ? last.message : String(last)}`,
+    { intervalMs: 100 },
+  );
+  const socket = new WebSocket(debuggerUrl);
   await new Promise((resolve, reject) => {
     socket.onopen = () => {
       socket.onerror = socket.onclose = null;

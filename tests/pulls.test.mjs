@@ -7,7 +7,7 @@ import { fetchPull } from '../src/pull-snapshot.mjs';
 import { checkStep } from '../src/pull-steps.mjs';
 import { parseModels } from '../src/pull-models.mjs';
 import { until } from './wait.mjs';
-import { diff, metadata, pullFixture, url, sampleSteps, fakeAnalysis } from './pulls-fixture.mjs';
+import { diff, metadata, pullFixture, url, sampleSteps, guideSteps, fakeAnalysis } from './pulls-fixture.mjs';
 
 test('only a GitHub pull link supplies a repository and number', () => {
   assert.equal(pullKey(url.toUpperCase() + '/files?x=y#diff-abc'), 'example/app/21');
@@ -200,7 +200,7 @@ test('analysis turns are isolated from team chat, other PRs, tasks and user-only
       ['/api/events'],
     ])
       assert.equal((await worker(route, data)).status, 403, String(route));
-    const step = await sampleSteps();
+    const step = await guideSteps();
     const submit = (record) => worker(path + '/step', record);
     assert.equal((await submit(step[0])).body.seq, 1);
     assert.equal((await submit(step[0])).body.seq, 1);
@@ -230,7 +230,7 @@ test('analysis turns are isolated from team chat, other PRs, tasks and user-only
 
 test('fact citations, route dependencies and corrections are validated against the pinned diff', async () => {
   const { outline } = await fetchPull('example/app/21', async (_path, raw) => (raw ? diff : JSON.stringify(metadata)));
-  const log = await sampleSteps();
+  const log = await guideSteps();
   const claim = log[1];
   for (const anchor of [
     { file: 1 },
@@ -257,7 +257,7 @@ test('fact citations, route dependencies and corrections are validated against t
 
 test('related tests have the same bounds as cited code and cannot replace a factual citation', async () => {
   const { outline } = await fetchPull('example/app/21', async (_path, raw) => (raw ? diff : JSON.stringify(metadata)));
-  const claim = (await sampleSteps())[1];
+  const claim = (await guideSteps())[1];
   const line = { file: 1, hunk: 1, side: 'new', start: 3, end: 3 };
   checkStep({ ...claim, tests: [line] }, [], outline);
   assert.throws(() => checkStep({ ...claim, tests: [{ ...line, end: 4 }] }, [], outline), /within new lines/);

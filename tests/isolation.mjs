@@ -96,6 +96,18 @@ export function macOSOnly(reason) {
   return process.platform === 'darwin' ? false : reason;
 }
 
+// The reason to skip a test that reads process state with ps, or false. Only a run inside another sandbox is excused:
+// a Codex worker's turn may not start ps, and spawn fails with EPERM. Anywhere else a failing ps is an error.
+function processInspectionUnavailable() {
+  const probe = spawnSync('ps', ['-o', 'stat=', '-p', String(process.pid)], { encoding: 'utf8' });
+  if (/** @type {NodeJS.ErrnoException|undefined} */ (probe.error)?.code === 'EPERM' && sandboxedRun)
+    return 'this run is inside a sandbox that refuses to start ps, which the test needs to read process state';
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) throw new Error(`ps failed (exit ${probe.status}): ${probe.stderr.trim()}`);
+  return false;
+}
+export const processInspectionSkip = processInspectionUnavailable();
+
 // The reason to skip a test that starts a Seatbelt sandbox, or false.
 function seatbeltUnavailable() {
   if (process.platform !== 'darwin') return 'Seatbelt exists only on macOS';

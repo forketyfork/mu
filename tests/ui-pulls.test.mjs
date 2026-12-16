@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture, initialState, settle } from './ui-fixture.mjs';
 import { readingOrder } from '../public/pull-story.js';
 import { fetchPull } from '../src/pull-snapshot.mjs';
-import { url, metadata, diff, sampleSteps } from './pulls-fixture.mjs';
+import { url, metadata, diff, sampleSteps, guideSteps } from './pulls-fixture.mjs';
 
 test('both layouts decorate PR links in chat and tasks without making controls from arbitrary text', async (t) => {
   const initial = initialState();
@@ -60,7 +60,7 @@ async function openGuide(t, steps, changes = [], run = { status: 'complete', rea
 }
 
 test('only further implementation ranges belong under Additional evidence', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   steps[1].anchors.push(...steps[2].anchors);
   const { $ } = await openGuide(t, steps);
   const extra = $('.pr-evidence');
@@ -72,8 +72,8 @@ test('only further implementation ranges belong under Additional evidence', asyn
   assert.equal($('.pr-tests').open, false);
 });
 
-test('docs and tests in mixed citations never displace code or appear as additional evidence', async (t) => {
-  const steps = await sampleSteps();
+test('docs and tests in mixed citations never displace code and fold under their topic, not under a step', async (t) => {
+  const steps = await guideSteps();
   const claim = steps[1];
   claim.anchors.unshift(...steps[2].anchors, ...claim.tests);
   claim.tests = [];
@@ -88,7 +88,7 @@ test('docs and tests in mixed citations never displace code or appear as additio
     { style: 'pr-tests', title: 'Tests', code: /reloadAfterEdit/ },
     { style: 'pr-docs', title: 'Documentation', code: /restore/ },
   ]) {
-    const group = $('.pr-step .' + style);
+    const group = $('.pr-topic > .' + style);
     assert.equal(group.open, false);
     assert.ok(group.querySelector('summary').textContent.includes(title));
     assert.equal(group.querySelector('code'), null);
@@ -99,20 +99,23 @@ test('docs and tests in mixed citations never displace code or appear as additio
     assert.equal(group.open, false);
   }
   assert.equal($('[data-step="restore"] > .pr-preview'), null);
-  assert.equal($('[data-step="restore"] .pr-docs').open, false);
+  assert.equal($('.pr-step .pr-tests, .pr-step .pr-docs'), null);
+  assert.equal($('.pr-reading > .pr-tests, .pr-reading > .pr-docs'), null);
 });
 
-test('uncited docs and test hunks get their own closed sections and full diff links', async (t) => {
-  const steps = (await sampleSteps()).slice(0, 2);
+test('uncited docs and test hunks fold under Also changed with full diff links', async (t) => {
+  const steps = (await guideSteps()).slice(0, 2);
   delete steps[1].tests;
   const { $ } = await openGuide(t, steps, [], undefined, [
     'editor.js',
     'docs/auto-merge/architecture.md',
     'backend/test/services/observer.spec.ts',
   ]);
-  assert.equal($('.pr-extra'), null);
+  assert.equal($('.pr-reading > .pr-tests, .pr-reading > .pr-docs'), null);
+  assert.equal($('.pr-extra').open, false);
+  $('.pr-extra summary').click();
   for (const style of ['pr-tests', 'pr-docs']) {
-    const group = $('.pr-reading > .' + style);
+    const group = $('.pr-extra > .' + style);
     assert.equal(group.open, false);
     group.querySelector('summary').click();
     await settle();
@@ -124,7 +127,7 @@ test('uncited docs and test hunks get their own closed sections and full diff li
 });
 
 test('the guide shows cited lines, keeps tests folded, opens the full diff and asks about ranges and steps', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const { $, window, sent } = await openGuide(t, steps);
   assert.equal($('#pulls h1').textContent, metadata.title);
   assert.equal($('#pulls img, #pulls script'), null);
@@ -159,7 +162,7 @@ test('the guide shows cited lines, keeps tests folded, opens the full diff and a
 });
 
 test('angles share live guide claims, test ranges and question addresses, keeping diagram state across tabs', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const scenario = steps.find((s) => s.kind === 'scenario');
   const { $, window, sent } = await openGuide(t, steps, [
     { kind: 'revise', step: { ...scenario, basis: 'inference', after: 'May restore <img src=x>' } },
@@ -197,7 +200,7 @@ test('angles share live guide claims, test ranges and question addresses, keepin
 });
 
 test('an explicit architecture assessment is distinct from a saved or unfinished run with no assessment', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const architecture = steps.find((s) => s.kind === 'architecture');
   architecture.scene = null;
   architecture.why = 'Only labels changed.';
@@ -217,7 +220,7 @@ test('an explicit architecture assessment is distinct from a saved or unfinished
 });
 
 test('a short guide marks the chosen step even when there is no room to scroll it to the top', async (t) => {
-  const { $ } = await openGuide(t, await sampleSteps());
+  const { $ } = await openGuide(t, await guideSteps());
   for (const [i, id] of ['save', 'restore'].entries()) {
     const card = $('[data-step="' + id + '"]');
     card.getBoundingClientRect = () => ({ top: 100 + i * 160, bottom: 260 + i * 160 });
@@ -227,7 +230,7 @@ test('a short guide marks the chosen step even when there is no room to scroll i
 });
 
 test('saved guides fold mixed test paths, prioritize uncertain changes and keep open evidence across updates', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const claim = steps[1];
   claim.anchors.unshift(...claim.tests);
   delete claim.tests;
@@ -281,4 +284,190 @@ test('before the first step the guide shows the fetched snapshot and real file r
   const failed = await openGuide(t, [], [], { status: 'error', read: [], error: 'Could not start the worker' });
   assert.equal(failed.$('.pr-wait'), null);
   assert.match(failed.$('.pr-guide-status').textContent, /Could not start the worker/);
+});
+
+test('the context opens first with its terms and diagram, and a reader can ask about it', async (t) => {
+  const steps = await sampleSteps();
+  const context = steps.find((s) => s.kind === 'context');
+  const { $, window, sent } = await openGuide(t, steps);
+  const all = (selector) => [...window.document.querySelectorAll(selector)];
+  const tabs = all('.pr-tabs .pr-tab').map((tab) => tab.textContent.replace(/ · .*/, ''));
+  assert.deepEqual(tabs, ['Context', 'Guide', 'Architecture', 'Scenarios', 'Checks', 'Full diff']);
+  assert.equal($('.pr-context-tab').getAttribute('aria-pressed'), 'true');
+  assert.equal($('.pr-guide').hidden, true);
+  assert.equal($('.pr-angle-context').hidden, false);
+  assert.equal($('.pr-angle-context h2').textContent, context.title);
+  assert.deepEqual(
+    all('.pr-angle-context .pr-angle-item > p').map((p) => p.textContent),
+    context.background,
+  );
+  assert.deepEqual(
+    all('.pr-terms dt').map((dt) => dt.textContent),
+    context.terms.map((item) => item.term),
+  );
+  assert.equal($('.pr-angle-context .pr-scene').getAttribute('sandbox'), 'allow-scripts');
+  $('.pr-angle-context .pr-action').click();
+  assert.equal($('.pr-quote').textContent, context.title);
+  assert.equal($('.pr-excerpt').textContent, context.background[0]);
+  $('.pr-ask textarea').value = 'What is a draft?';
+  $('.pr-ask button').click();
+  await settle();
+  assert.deepEqual(sent, [{ question: 'What is a draft?', target: context.id }]);
+});
+
+test('a context without a diagram or terms shows only its text', async (t) => {
+  const steps = await sampleSteps();
+  const context = steps.find((s) => s.kind === 'context');
+  Object.assign(context, { scene: null, terms: [] });
+  const { $ } = await openGuide(t, steps);
+  assert.equal($('.pr-angle-context .pr-scene'), null);
+  assert.equal($('.pr-angle-context .pr-terms'), null);
+  assert.match($('.pr-angle-context').textContent, /page reload lost it/);
+});
+
+test('an analysis without context opens on the guide, and a running one waits on the context tab', async (t) => {
+  const old = await openGuide(t, await guideSteps());
+  assert.equal(old.$('.pr-guide').hidden, false);
+  assert.equal(old.$('.pr-context-tab').getAttribute('aria-pressed'), 'false');
+  old.$('.pr-context-tab').click();
+  assert.match(old.$('.pr-angle-context').textContent, /does not include the Context view/);
+  const running = await openGuide(t, [], [], { status: 'working', read: [] });
+  assert.equal(running.$('.pr-angle-context').hidden, false);
+  assert.match(running.$('.pr-angle-context').textContent, /Waiting/);
+});
+
+test('a run that ends without context moves a waiting reader to the guide but not one who chose a tab', async (t) => {
+  const waiting = { status: 'working', read: [] };
+  const first = await openGuide(t, [], [], waiting);
+  const chosen = await openGuide(t, [], [], waiting);
+  chosen.$('.pr-check-tab').click();
+  waiting.status = 'complete';
+  await new Promise((resolve) => chosen.window.setTimeout(resolve, 1200));
+  assert.equal(first.$('.pr-guide').hidden, false);
+  assert.equal(chosen.$('.pr-angle-check').hidden, false);
+  assert.equal(chosen.$('.pr-guide').hidden, true);
+});
+
+test('each topic folds the tests and documentation of its part with the explanation the worker gave', async (t) => {
+  const steps = await guideSteps();
+  const route = steps.find((s) => s.kind === 'route');
+  route.docs = {
+    why: 'The note says where drafts live.',
+    anchors: [{ file: 2, hunk: 1, side: 'new', start: 8, end: 8 }],
+  };
+  const { $, window } = await openGuide(t, steps, [], undefined, ['editor.js', 'docs/storage.md', 'draft.test.js']);
+  assert.equal($('.pr-topic-title').textContent, route.title);
+  assert.equal($('.pr-reading > .pr-tests, .pr-reading > .pr-docs'), null);
+  const tests = $('.pr-topic > .pr-tests');
+  const docs = $('.pr-topic > .pr-docs');
+  assert.equal(tests.open, false);
+  assert.equal(docs.open, false);
+  assert.equal(tests.querySelector('.pr-count').textContent, '1', 'the claim and the route cite one range once');
+  assert.equal(tests.querySelector('.pr-note'), null, 'nothing is read before the fold opens');
+  tests.querySelector('summary').click();
+  docs.querySelector('summary').click();
+  await settle();
+  assert.equal(tests.querySelector('.pr-note').textContent, route.tests.why);
+  assert.match(tests.querySelector('code').textContent, /reloadAfterEdit/);
+  assert.equal(docs.querySelector('.pr-note').textContent, route.docs.why);
+  assert.match(docs.querySelector('code').textContent, /restore/);
+  assert.equal(window.document.querySelectorAll('.pr-step .pr-tests, .pr-step .pr-docs').length, 0);
+});
+
+test('a fold stays open when a new step rebuilds the guide', async (t) => {
+  const steps = await guideSteps();
+  const claim = steps.find((s) => s.id === 'save');
+  const { $ } = await openGuide(t, steps, [{ kind: 'revise', step: { ...claim, title: 'Write on input' } }], {
+    status: 'working',
+    read: [1, 2, 3],
+  });
+  $('.pr-topic > .pr-tests summary').click();
+  await settle();
+  assert.match($('.pr-topic > .pr-tests .pr-note').textContent, /reloads/);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal($('[data-step="save"] h3').textContent, 'Write on input');
+  assert.equal($('.pr-topic > .pr-tests').open, true);
+  assert.match($('.pr-topic > .pr-tests .pr-note').textContent, /reloads/);
+});
+
+test('tests and documentation that fit no topic are explained under Also changed', async (t) => {
+  const steps = await guideSteps();
+  for (const step of steps) step.tests = undefined;
+  steps.push({
+    v: 1,
+    kind: 'other',
+    id: 'rest',
+    tests: {
+      why: 'The reload test covers no single step.',
+      anchors: [{ file: 3, hunk: 1, side: 'new', start: 1, end: 1 }],
+    },
+  });
+  const { $ } = await openGuide(t, steps);
+  assert.equal($('.pr-topic .pr-tests'), null);
+  const more = $('.pr-reading > .pr-extra');
+  assert.equal(more.open, false);
+  more.querySelector('summary').click();
+  const group = more.querySelector('.pr-tests');
+  group.querySelector('summary').click();
+  await settle();
+  assert.equal(group.querySelector('.pr-note').textContent, 'The reload test covers no single step.');
+  assert.match(group.querySelector('code').textContent, /reloadAfterEdit/);
+  assert.equal($('.pr-reading > .pr-tests'), null);
+});
+
+test('overlapping ranges of one hunk fold as one range that keeps every cited line', async (t) => {
+  const steps = await guideSteps();
+  const route = steps.find((s) => s.kind === 'route');
+  const claim = steps.find((s) => s.id === 'save');
+  route.tests = {
+    why: 'The first lines of the edit.',
+    anchors: [{ file: 1, hunk: 1, side: 'new', start: 1, end: 2 }],
+  };
+  claim.tests = [{ file: 1, hunk: 1, side: 'new', start: 2, end: 3 }];
+  const { $ } = await openGuide(t, steps);
+  const tests = $('.pr-topic > .pr-tests');
+  assert.equal(tests.querySelector('.pr-count').textContent, '1');
+  tests.querySelector('summary').click();
+  await settle();
+  const previews = tests.querySelectorAll('.pr-preview');
+  assert.equal(previews.length, 1);
+  assert.match(previews[0].querySelector('strong').textContent, /new 1–3/);
+  assert.equal(previews[0].querySelectorAll('.pr-line').length, 3);
+});
+
+test('a route outside the topics still explains its tests under Also changed', async (t) => {
+  const steps = await guideSteps();
+  const first = steps.find((s) => s.kind === 'route');
+  steps.splice(steps.indexOf(first) + 1, 0, {
+    ...first,
+    id: 'again',
+    title: 'Once more',
+    tests: { why: 'Covers a second look at the reload.', anchors: first.tests.anchors },
+  });
+  const { $, window } = await openGuide(t, steps);
+  assert.equal(
+    window.document.querySelectorAll('.pr-topic').length,
+    1,
+    'the second route has no claim left for a topic of its own',
+  );
+  const more = $('.pr-reading > .pr-extra');
+  more.querySelector('summary').click();
+  const group = more.querySelector('.pr-tests');
+  group.querySelector('summary').click();
+  await settle();
+  assert.equal(group.querySelector('.pr-note').textContent, 'Once more · Covers a second look at the reload.');
+  assert.match(group.querySelector('code').textContent, /reloadAfterEdit/);
+});
+
+test('a saved run that cites tests only in its claims folds them under the topic without a note', async (t) => {
+  const steps = await guideSteps();
+  const route = steps.find((s) => s.kind === 'route');
+  route.tests = undefined;
+  const { $ } = await openGuide(t, steps);
+  const tests = $('.pr-topic > .pr-tests');
+  tests.querySelector('summary').click();
+  await settle();
+  assert.equal(tests.querySelector('.pr-note'), null);
+  assert.match(tests.querySelector('code').textContent, /reloadAfterEdit/);
+  assert.equal($('.pr-reading > .pr-tests, .pr-reading > .pr-docs'), null);
 });

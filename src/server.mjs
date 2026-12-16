@@ -321,11 +321,15 @@ export async function createApp({
   let stopEventLoopMonitor = null;
   const adapters = ['codex', 'claude', 'pi', 'manual', 'demo', ...Object.keys(custom)];
   // The process ID of a chat turn or an explanation; only a chat turn works in a conversation.
-  const withPid = (agent) => ({
-    ...agent,
-    pid: runner.running(agent.id)?.child?.pid || null,
-    activeConversationId: runner.active.get(agent.id)?.conversationId ?? null,
-  });
+  const withPid = (agent) => {
+    const active = runner.running(agent.id);
+    return {
+      ...agent,
+      pid: active?.child?.pid || null,
+      activeConversationId: runner.active.get(agent.id)?.conversationId ?? null,
+      ...(active?.gatewayRetry && { gatewayRetry: active.gatewayRetry }),
+    };
+  };
   const agentState = () => store.agents().map(withPid);
   const memberOf = (caller, conversationId) =>
     caller === 'user' || Boolean(store.conversation(conversationId)?.members.includes(caller));
@@ -366,6 +370,7 @@ export async function createApp({
         updatedAt,
         lastError,
         pendingResult,
+        gatewayRetry,
         usage,
       }) => ({
         id,
@@ -387,6 +392,7 @@ export async function createApp({
         updatedAt,
         lastError,
         hasPendingResult: Boolean(pendingResult),
+        ...(gatewayRetry && { gatewayRetry }),
         usage: usage || {},
       }),
     );

@@ -1,13 +1,15 @@
-// startBrowser must say at once why a browser that dies at launch is gone, not poll its port until a bare "fetch failed".
+// startBrowser must say at once why a browser that dies at launch is gone, not poll its port until the test times out.
 // A stand-in binary plays the browser that a sandbox refuses; the test needs no Chrome.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { sleep, startBrowser } from './browser/support.mjs';
+import { cdp, sleep, startBrowser } from './browser/support.mjs';
 import { shortTempDir } from './isolation.mjs';
 
 async function standIn(t, script) {
@@ -24,7 +26,7 @@ async function failureOf(t, script) {
     () => assert.fail('startBrowser resolved for a browser that exited'),
     (rejection) => rejection,
   );
-  // The polling that this replaces lasts ten seconds.
+  // Polling the port of a browser that is gone would last until the test's own timeout.
   assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
   return error;
 }
@@ -39,6 +41,49 @@ test('a browser that is killed at launch fails at once with its signal and the s
   assert.match(error.message, /outside an agent sandbox/);
   assert.match(error.message, /unable to get application ASN/);
   assert.doesNotMatch(error.message, /fetch failed/);
+});
+
+// A cold browser on a loaded runner can take longer to open its DevTools port than any fixed number of tries allows.
+test('the DevTools port is polled for as long as the browser runs, however long it takes to open', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let refused = 0;
+  let open = false;
+  const server = createServer((request, response) => {
+    response.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/x` }));
+  });
+  server.on('connection', (socket) => {
+    if (open) return;
+    refused += 1;
+    socket.destroy();
+  });
+  server.on('upgrade', (request, socket) => socket.destroy());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+  // The browser goes away once the port has answered, which ends cdp() without a real DevTools connection.
+  const gone = new Error('the browser is gone');
+  let settled = false;
+  const connecting = cdp(port, () => (open ? gone : undefined)).then(
+    () => assert.fail('cdp resolved without a DevTools connection'),
+    (error) => {
+      settled = true;
+      return error;
+    },
+  );
+  // A refused try waits 100 ms for the next. The mocked clock moves on until 600 tries, a minute or more of them, were
+  // refused; the server counts a try before cdp() starts its wait, so the clock moves on whether or not one is pending.
+  while (refused < 600 && !settled) {
+    t.mock.timers.tick(100);
+    await new Promise(setImmediate);
+  }
+  open = true;
+  while (!settled) {
+    t.mock.timers.tick(100);
+    await new Promise(setImmediate);
+  }
+  const error = await connecting;
+  assert.equal(error, gone, `cdp gave up after ${refused} tries: ${error.message}`);
 });
 
 test('a browser that exits with a status reports the code, and an empty output is said to be empty', async (t) => {

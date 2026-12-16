@@ -1446,6 +1446,8 @@ function createAgentCard(agent) {
   const chips = [harnessChip(agent.adapter, runtime.harness), ...runtime.indicators.map(runtimeIndicator)];
   if (agent.pending > 0) chips.push(node('span', 'agent-note', `${agent.pending} queued`));
   if (agent.paused) chips.push(node('span', 'agent-note paused-note', 'Paused'));
+  if (agent.gatewayRetry)
+    chips.push(node('span', 'agent-note', `Gateway retry ${agent.gatewayRetry.attempt}/${agent.gatewayRetry.limit}`));
   if (agent.pid) chips.push(node('span', 'agent-note', `PID ${agent.pid}`));
   if (agent.sessionId) card.title = `Session ${agent.sessionId}`;
   const actions = node('div', 'agent-actions');

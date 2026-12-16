@@ -28,7 +28,7 @@ From top to bottom:
 - **[Reminders](#reminders)**: the messages Mu will post at a set time, while any is pending.
 - **Tasks** and **agents**, as cards.
 
-An **agent card** shows the agent's name and status, its CLI, model, reasoning effort (when Mu sets one), the size of its context and its spend. Its buttons open the agent's private chat and its [transcript](#transcripts), [pause](#pause) it, and stop it. A stopped agent shows a resume button in place of the stop button, and a failed one shows both; resume sets the agent idle, so that it takes its queued messages. The text of its assignment is folded under **Task**. An agent's name glows and shimmers wherever it appears while that agent runs a turn.
+An **agent card** shows the agent's name and status, its CLI, model, reasoning effort (when Mu sets one), the size of its context and its spend. Its buttons open the agent's private chat and its [transcript](#transcripts), [pause](#pause) it, and stop it. While Mu retries a turn after a model gateway 5xx error (see [Operations](operations.md)), the card shows **Gateway retry N/3**. A stopped agent shows a resume button in place of the stop button, and a failed one shows both; resume sets the agent idle, so that it takes its queued messages. The text of its assignment is folded under **Task**. An agent's name glows and shimmers wherever it appears while that agent runs a turn.
 
 ### Pause
 

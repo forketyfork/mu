@@ -18,19 +18,20 @@ The page shows a saved revision. **Refresh** checks GitHub for updates. Use the 
 
 Choose **Start analysis**. The **Guide** shows when the diff is ready, how many distinct files the worker has requested and the latest new file it read. You can browse **Full diff** while you wait. The first explanation replaces this status. It shows what changes, highlights items **Worth checking**, and places the relevant lines below each explanation. Choose a topic’s step to scroll to it. An **Inference** goes beyond what the diff proves. A **Finding** is a specific problem the worker noticed.
 
-Choose **Show** on **Tests**, **Documentation** or **Additional evidence** to read supporting excerpts. **Hide** closes the section. Test and documentation changes outside the cited hunks appear in separate sections at the end of the guide. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Look under **Also changed** for extra explanations and files outside the walkthrough.
+Each topic of the guide has its own collapsed **Tests** and **Documentation**. They explain the test and documentation changes that belong to that part of the change, and show the excerpts. Choose **Show** to read them; **Hide** closes them. A topic that changes no tests or documentation has no such section. An older saved analysis shows the excerpts without an explanation. Test and documentation changes that fit no topic, and any hunk the worker did not cite, are folded the same way under **Also changed**, together with extra explanations and files outside the walkthrough. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Choose **Show** on **Additional evidence** for further implementation ranges of a step.
 
 **Analyze again** starts a separate run with its own chat. Use the run selector to revisit one. If a worker ends early, the page keeps the partial guide. Resume a failed worker from its workspace card.
 
 ## Explore the change
 
-The views beside **Guide** use the same saved revision. Follow a link under **In the guide** to see the code behind an explanation, or choose **Ask about this** to question the worker about that item.
+The views beside **Guide** use the same saved revision. **Context** comes first and is where an analysis opens. It explains the change for someone who has never seen the project: the background, a short list of terms and, where it helps, a small diagram of the parts involved. It explains and does not judge; the other views assess the change. An analysis saved before this view existed opens on **Guide**. Follow a link under **In the guide** to see the code behind an explanation, or choose **Ask about this** to question the worker about that item.
 
+- **Context** gives the background and terms you need before reading the guide. Choose **Play** on its diagram to see the situation before and after.
 - **Architecture** shows where a responsibility or data flow changes. Choose **Play** to trace it, use the arrows to step through, or choose a numbered caption. If the worker finds no architectural change, it explains why.
 - In **Scenarios**, compare the same situation before and after the change. For example, if you type a draft and reload the page, what text comes back?
 - In **Checks**, see what to try, what to expect and why it matters. **Test in diff** opens the cited lines. The worker does not run tests. A check without a citation may still have a test elsewhere.
 
-Each view fills in as the worker publishes it. If a saved analysis lacks a view, ask the worker to add it or choose **Analyze again**.
+Each view fills in as the worker publishes it; the worker starts with **Context**. If a saved analysis lacks a view, ask the worker to add it or choose **Analyze again**.
 
 ## Ask a question
 

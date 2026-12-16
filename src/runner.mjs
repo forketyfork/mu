@@ -12,6 +12,8 @@ import {
   commandFor,
   emptyTurn,
   foldTurn,
+  hasTurnOutput,
+  isLocalGateway5xx,
   muCommand,
   turnReply,
   withoutNoReply,
@@ -37,6 +39,9 @@ const MAX_TEXT_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_EVENT_LINE_BYTES = 64 * 1024 * 1024;
 const mebibytes = (bytes) => `${bytes / 1024 / 1024} MiB`;
 const KILL_DELAY_MS = 2000;
+// Claude Code retries a failed request itself for about 3 minutes and Codex for about 25 seconds before the turn fails. The
+// outage of 2026-12-15 lasted more than 3 minutes, so Mu's own delays, 3.5 minutes in all, cover an outage of that length.
+const GATEWAY_RETRY_DELAYS_MS = [30_000, 60_000, 120_000];
 // A failure notice must fit in one chat message; the agent's last error keeps the full text.
 const MAX_NOTICE_DIAGNOSTIC_CHARS = 4000;
 // A turn takes every queued message of one conversation up to this much text, and always at least one message.
@@ -241,6 +246,8 @@ export class Runner {
     explainTimeoutMs = EXPLAIN_TIMEOUT_MS,
     now = () => performance.now(),
     processIdentity = readProcessIdentity,
+    gatewayRetryDelaysMs = GATEWAY_RETRY_DELAYS_MS,
+    log = (line) => console.info(line),
   }) {
     if (!identity) throw new Error('The runner needs the identity service that issues turn credentials');
     if (!home) throw new Error('The runner needs the initialized Mu home');
@@ -271,6 +278,8 @@ export class Runner {
     this.foldDigestItems = foldDigestItems;
     this.explainTimeoutMs = explainTimeoutMs;
     this.now = now;
+    this.gatewayRetryDelaysMs = gatewayRetryDelaysMs;
+    this.log = log;
     /** @type {(pid: number) => Promise<import('./pause.mjs').ProcessIdentity|null>} */
     this.processIdentity = processIdentity;
     // The chat turns that run now, by agent. What reads this map takes each entry for a chat turn: the turn that a
@@ -680,7 +689,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       command = this.command(agent, access, socket, images);
       if (command.format === 'claude' && images.length)
         command = { ...command, input: claudeImageInput(input, images) };
-      result = await this.execute(command, agent, message, input, entry);
+      result = await this.executeWithGatewayRetries(command, agent, message, input, entry);
     } catch (error) {
       if (error.turn) await this.recordFailedUsage(agent, conversationId, command, error.turn);
       throw error;
@@ -1126,9 +1135,72 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       });
     return this.repricing;
   }
+  async executeWithGatewayRetries(command, agent, message, prompt, entry) {
+    for (;;) {
+      try {
+        return await this.execute(command, agent, message, prompt, entry);
+      } catch (error) {
+        const retryCount = entry.retryCount || 0;
+        if (!error.gatewayRetryable || entry.outputEmitted || retryCount >= this.gatewayRetryDelaysMs.length) {
+          throw error;
+        }
+        await this.recordFailedUsage(agent, message.conversationId || 'common', command, error.turn);
+        const delayMs = this.gatewayRetryDelaysMs[retryCount];
+        const attempt = retryCount + 1;
+        entry.retryCount = attempt;
+        entry.gatewayRetry = { attempt, limit: this.gatewayRetryDelaysMs.length };
+        // The process has exited and is reaped: its ID may belong to another group by now, so nothing may signal it.
+        entry.child = null;
+        this.store.changed(['agents', agent.id]);
+        this.log(
+          `@${agent.id}: retrying the turn after a local model gateway 5xx (${attempt}/${this.gatewayRetryDelaysMs.length}) in ${delayMs} ms`,
+        );
+        const resume = await this.waitForGatewayRetry(agent.id, entry, delayMs);
+        if (!resume) {
+          if (entry.stopped) return null;
+          throw error;
+        }
+      }
+    }
+  }
+  // The wait is a timer that pause and continue hold and release through entry.retryWait, and that stop and shutdown cancel.
+  waitForGatewayRetry(id, entry, delayMs) {
+    return new Promise((resolve) => {
+      if (entry.stopped || this.closed) return resolve(false);
+      let remaining = delayMs;
+      let startedAt = 0;
+      let timer = null;
+      const finish = (resume) => {
+        clearTimeout(timer);
+        delete entry.retryWait;
+        resolve(resume);
+      };
+      const start = () => {
+        startedAt = this.now();
+        timer = setTimeout(() => finish(true), remaining);
+      };
+      entry.retryWait = {
+        pause: () => {
+          if (!timer) return;
+          clearTimeout(timer);
+          timer = null;
+          remaining = Math.max(0, remaining - (this.now() - startedAt));
+        },
+        continue: () => {
+          if (!timer) start();
+        },
+        cancel: () => finish(false),
+      };
+      if (!this.store.agent(id)?.paused) start();
+    });
+  }
   async failed(agent, batch, entry, error) {
     if (entry.stopped) return;
-    this.store.updateAgent(agent.id, { status: 'error', activeMessageId: null, lastError: error.message });
+    const retried = entry.retryCount
+      ? `Mu retried this turn ${entry.retryCount} ${entry.retryCount === 1 ? 'time' : 'times'} after model gateway 5xx errors.`
+      : null;
+    const lastError = retried ? `${error.message}\n${retried}` : error.message;
+    this.store.updateAgent(agent.id, { status: 'error', activeMessageId: null, lastError });
     const conversationId = batch[0].conversationId || 'common';
     const conversation = this.store.conversation(conversationId);
     const recipients = ['user'];
@@ -1143,12 +1215,13 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         ? `${characters.slice(0, MAX_NOTICE_DIAGNOSTIC_CHARS).join('')}… (cut to ${MAX_NOTICE_DIAGNOSTIC_CHARS} characters; the agent's last error has the full text)`
         : error.message;
     const diagnostic = shown.replaceAll('@', '＠');
-    const notice = `${recipients.map((id) => '@' + id).join(' ')} Mu runtime: agent ${agent.id} could not complete ${describeMessages(batch.map((item) => item.id))}: ${diagnostic}\n${batch.length === 1 ? 'The message remains' : 'The messages remain'} pending; no automatic retry was started.${this.store.agent(agent.id).pendingResult ? ' Its completed response is saved; explicitly resuming delivers that response without running the task again.' : ''}`;
+    const retryNotice = retried ?? 'no automatic retry was started.';
+    const notice = `${recipients.map((id) => '@' + id).join(' ')} Mu runtime: agent ${agent.id} could not complete ${describeMessages(batch.map((item) => item.id))}: ${diagnostic}\n${batch.length === 1 ? 'The message remains' : 'The messages remain'} pending; ${retryNotice}${this.store.agent(agent.id).pendingResult ? ' Its completed response is saved; explicitly resuming delivers that response without running the task again.' : ''}`;
     try {
       await this.chat.send('system', notice, conversationId);
     } catch (notificationError) {
       this.store.updateAgent(agent.id, {
-        lastError: `${error.message}\nCould not post the failure notice in ${conversationId}: ${notificationError.message}`,
+        lastError: `${lastError}\nCould not post the failure notice in ${conversationId}: ${notificationError.message}`,
       });
     }
   }
@@ -1197,6 +1270,8 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       entry.child = child;
+      entry.gatewayFailureEvent = false;
+      entry.outputEmitted ||= false;
       this.store.changed(['agents', agent.id]);
       let stdout = '',
         stdoutBytes = 0,
@@ -1247,6 +1322,8 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
           return report(new Error(`Invalid ${command.format} event: ${error.message}`));
         }
         try {
+          if (hasTurnOutput(command.format, event)) entry.outputEmitted = true;
+          if (isLocalGateway5xx(command.format, event)) entry.gatewayFailureEvent = true;
           const sessionBefore = turn.sessionId;
           turn = foldTurn(command.format, turn, event);
           if (turn.sessionId && turn.sessionId !== sessionBefore)
@@ -1321,13 +1398,19 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
             lastLineError = error;
           });
         // A CLI that exits nonzero after reporting the turn's failure as an event, as Codex and Claude Code do, may leave only unrelated noise, such as MCP connection errors, on stderr.
-        if (code !== 0)
-          return reject(
+        if (code !== 0) {
+          const error = Object.assign(
             new Error(
               `${command.command} exited ${code ?? signal}: ${turn.failure || stderr.trim().slice(-3000) || stdoutTail.trim() || 'no diagnostic output'}`,
             ),
+            { gatewayRetryable: code !== null && entry.gatewayFailureEvent },
           );
+          return reject(error);
+        }
         if (lastLineError) return reject(lastLineError);
+        // pi exits 0 after reporting a failed turn as an event; the turn fails in turnReply, and a gateway failure is retried like the nonzero exits.
+        if (turn.failure && entry.gatewayFailureEvent)
+          return reject(Object.assign(new Error(turn.failure), { gatewayRetryable: true }));
         resolve(command.format === 'text' ? { stdout } : turn);
       });
       // Claude Code takes a turn with pictures as a stream-json message that holds the prompt; see claudeImageInput.
@@ -1367,6 +1450,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     const entry = this.running(id);
     if (entry) {
       entry.stopped = true;
+      entry.retryWait?.cancel();
       this.terminate(entry);
     }
     // A stopped agent runs again only when it is resumed, so it is not left paused as well.
@@ -1380,6 +1464,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
   // so that a start after a crash can end it.
   pauseTurn(id) {
     const entry = this.running(id);
+    entry?.retryWait?.pause();
     if (!entry?.child?.pid || entry.paused || entry.child.exitCode !== null || entry.child.signalCode !== null) return;
     this.signal(entry, 'SIGSTOP');
     entry.paused = true;
@@ -1395,6 +1480,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
   }
   continueTurn(id) {
     const entry = this.running(id);
+    entry?.retryWait?.continue();
     if (!entry?.paused) return;
     entry.paused = false;
     this.signal(entry, 'SIGCONT');
@@ -1414,6 +1500,7 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     const failures = [];
     for (const [id, entry] of [...this.active, ...this.explaining]) {
       Object.assign(entry, { stopped: true, shutdown: true });
+      entry.retryWait?.cancel();
       try {
         this.terminate(entry);
       } catch (error) {

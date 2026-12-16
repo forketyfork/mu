@@ -336,6 +336,89 @@ export function foldUsage(format, usage, event) {
 
 export const NO_REPLY = 'NO_REPLY';
 
+// The status sits next to the proxy's phrase in what each CLI prints: "API Error: 502 local proxy: ...", "unexpected
+// status 502 Bad Gateway: local proxy: ..." and "502 local proxy: ...".
+const LOCAL_GATEWAY_5XX = /\b5\d\d(?: [A-Za-z ]+:)? local proxy: upstream request failed/;
+
+function localGateway5xx(messages) {
+  return LOCAL_GATEWAY_5XX.test(messages.filter((message) => typeof message === 'string').join('\n'));
+}
+
+// These fields are the adapter's own failure events. The runner also requires that the process exited by itself before retrying.
+export function isLocalGateway5xx(format, event) {
+  if (format === 'claude')
+    return (
+      event.type === 'result' &&
+      event.is_error === true &&
+      localGateway5xx([event.result, ...(Array.isArray(event.errors) ? event.errors : [])])
+    );
+  if (format === 'codex')
+    return (
+      event.type === 'turn.failed' &&
+      event.error &&
+      localGateway5xx([event.error.message, JSON.stringify(event.error.codex_error_info ?? '')])
+    );
+  if (format === 'pi')
+    return (
+      event.type === 'message_end' &&
+      event.message?.role === 'assistant' &&
+      event.message.stopReason === 'error' &&
+      localGateway5xx([event.message.errorMessage])
+    );
+  return false;
+}
+
+// Claude Code reports an API failure as a synthetic assistant message, followed by an error result; the model produced nothing.
+function isSyntheticApiError(event) {
+  return event.type === 'assistant' && event.message?.model === '<synthetic>' && typeof event.error === 'string';
+}
+
+function hasClaudeOutput(event) {
+  if (isSyntheticApiError(event)) return false;
+  if (event.type === 'assistant' && event.message?.role === 'assistant') return true;
+  if (event.type === 'user' && Array.isArray(event.message?.content))
+    return event.message.content.some((part) => part.type === 'tool_result');
+  if (event.type === 'content_block_start' || event.type === 'content_block_delta') return true;
+  if (event.type === 'stream_event' && ['content_block_start', 'content_block_delta'].includes(event.event?.type))
+    return true;
+  return (
+    event.type === 'result' &&
+    event.is_error !== true &&
+    typeof event.result === 'string' &&
+    Boolean(event.result.trim())
+  );
+}
+
+function hasCodexOutput(event) {
+  if (!['item.started', 'item.updated', 'item.completed'].includes(event.type)) return false;
+  const type = String(event.item?.type || '')
+    .toLowerCase()
+    .replaceAll('_', '');
+  // An error item is a warning the CLI prints, such as missing model metadata; it is neither output nor a tool call.
+  return Boolean(type && !['usermessage', 'contextcompaction', 'error'].includes(type));
+}
+
+function hasPiOutput(event) {
+  if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') return true;
+  if (event.type === 'message_update') {
+    const update = event.assistantMessageEvent;
+    return Boolean(update && update.type !== 'error');
+  }
+  if (!['message', 'message_start', 'message_end'].includes(event.type)) return false;
+  const message = event.message;
+  if (message?.role === 'toolResult') return true;
+  return message?.role === 'assistant' && Array.isArray(message.content) && message.content.length > 0;
+}
+
+// Conservative evidence from machine-readable stream events: once a tool call or any assistant output appears,
+// rerunning the prompt could repeat an effect, so the turn is no longer eligible for an automatic retry.
+export function hasTurnOutput(format, event) {
+  if (format === 'claude') return hasClaudeOutput(event);
+  if (format === 'codex') return hasCodexOutput(event);
+  if (format === 'pi') return hasPiOutput(event);
+  return false;
+}
+
 // A final line that is exactly NO_REPLY after other text adds nothing to that text, so it is not posted with it.
 export function withoutNoReply(text) {
   const trimmed = text.trim();

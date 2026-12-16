@@ -44,6 +44,11 @@ export async function sampleSteps() {
   return sample.split('\n').map((line) => JSON.parse(line));
 }
 
+// The records of the guide and its views, without the context that opens the sample.
+export async function guideSteps() {
+  return (await sampleSteps()).filter((step) => step.kind !== 'context');
+}
+
 export async function pullFixture(
   t,
   {
