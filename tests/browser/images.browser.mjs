@@ -35,7 +35,7 @@ test('the dashboard draws the pictures of messages, and the user sends pictures 
     app.runner.active.clear();
     await app.close();
   });
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   const url = `http://127.0.0.1:${port}`;
   const post = async (path, data, headers = userHeaders(app)) => {
     const response = await fetch(`${url}${path}`, { method: 'POST', headers, body: JSON.stringify(data) });

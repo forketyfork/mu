@@ -328,17 +328,28 @@ export function snippet(text, limit = 110) {
   return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
-// A managed turn can be running while the agent has already reported a final status such as `done`.
+// A managed turn can be running while the agent has already reported a final status such as `done`. A paused agent
+// does nothing until Continue, whatever its status says.
 export function isAgentBusy(agent) {
-  return agent.status === 'working' || Boolean(agent.activeMessageId);
+  return !agent.paused && (agent.status === 'working' || Boolean(agent.activeMessageId));
 }
 
 // A stopped agent runs no turn until it is set idle, so its card offers Resume where Stop would do nothing. A failed
-// agent keeps Stop too: stopping it parks its queued messages for good instead of retrying them.
+// agent keeps Stop too: stopping it parks its queued messages for good instead of retrying them. Every agent whose turns
+// Mu runs can be paused, and a paused one offers Continue; Resume is the word for a stopped or failed agent.
 export function agentLifecycleActions(agent) {
   if (agent.status === 'stopped') return ['resume'];
-  if (agent.status === 'error') return ['resume', 'stop'];
-  return ['stop'];
+  const pause = agent.adapter === 'manual' ? [] : [agent.paused ? 'continue' : 'pause'];
+  if (agent.status === 'error') return ['resume', ...pause, 'stop'];
+  return [...pause, 'stop'];
+}
+
+// What the buttons at the top offer: Pause all while an agent whose turns Mu runs is not paused, Continue while any is.
+export function pauseControls(agents) {
+  return {
+    pause: agents.some((agent) => agent.adapter !== 'manual' && agent.status !== 'stopped' && !agent.paused),
+    resume: agents.some((agent) => agent.paused),
+  };
 }
 
 export const activityVerbs = [

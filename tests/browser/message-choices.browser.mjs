@@ -30,7 +30,7 @@ test('the user answers a question by a click, or in words', async (t) => {
     app.runner.active.clear();
     await app.close();
   });
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   const url = `http://127.0.0.1:${port}`;
   const post = async (path, data) => {
     const response = await fetch(`${url}${path}`, {

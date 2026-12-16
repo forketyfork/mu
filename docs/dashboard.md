@@ -28,7 +28,17 @@ From top to bottom:
 - **[Reminders](#reminders)**: the messages Mu will post at a set time, while any is pending.
 - **Tasks** and **agents**, as cards.
 
-An **agent card** shows the agent's name and status, its CLI, model, reasoning effort (when Mu sets one), the size of its context and its spend. Its buttons open the agent's private chat and its [transcript](#transcripts), and stop the agent. A stopped agent shows a resume button in place of the stop button, and a failed one shows both; resume sets the agent idle, so that it takes its queued messages. The text of its assignment is folded under **Task**. An agent's name glows and shimmers wherever it appears while that agent runs a turn.
+An **agent card** shows the agent's name and status, its CLI, model, reasoning effort (when Mu sets one), the size of its context and its spend. Its buttons open the agent's private chat and its [transcript](#transcripts), [pause](#pause) it, and stop it. A stopped agent shows a resume button in place of the stop button, and a failed one shows both; resume sets the agent idle, so that it takes its queued messages. The text of its assignment is folded under **Task**. An agent's name glows and shimmers wherever it appears while that agent runs a turn.
+
+### Pause
+
+**Pause** on an agent card freezes the agent where it is, and **Continue** lets it go on from the same point, in the same turn. **Pause all** at the top pauses every agent whose turns Mu runs, the lead included; **Continue all** appears while any agent is paused. A paused card shows **Paused** beside its status, which still says what the agent was doing.
+
+- A paused agent makes no model call and starts no tool call. A command it had already started, such as a test run or a push, keeps running. Under Claude Code it finishes, and the agent reads its result after Continue. Under Codex and pi, a command that prints a lot stops when its output has no more room, and goes on after Continue.
+- Messages to a paused agent wait in its inbox. When you write to one, Mu says that the message waits for Continue.
+- The pause holds across a restart of Mu. A turn that was paused when Mu stopped runs again from its interrupted message after Continue.
+- After a long pause a CLI may find that its model request timed out and send it again, which costs another request.
+- The lead can pause and continue workers too, but never itself, and it cannot continue an agent you paused. **Stop** ends the turn and clears the pause.
 
 ### Spend
 

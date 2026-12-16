@@ -18,6 +18,7 @@ import {
   formatBytes,
   initials,
   agentLifecycleActions,
+  pauseControls,
   isAgentBusy,
   advanceViewed,
   baselineViewed,
@@ -1444,6 +1445,7 @@ function createAgentCard(agent) {
   const runtime = agentRuntime(agent);
   const chips = [harnessChip(agent.adapter, runtime.harness), ...runtime.indicators.map(runtimeIndicator)];
   if (agent.pending > 0) chips.push(node('span', 'agent-note', `${agent.pending} queued`));
+  if (agent.paused) chips.push(node('span', 'agent-note paused-note', 'Paused'));
   if (agent.pid) chips.push(node('span', 'agent-note', `PID ${agent.pid}`));
   if (agent.sessionId) card.title = `Session ${agent.sessionId}`;
   const actions = node('div', 'agent-actions');
@@ -1453,7 +1455,16 @@ function createAgentCard(agent) {
     const button =
       action === 'resume'
         ? iconButton('play', 'Resume', `Resume ${agent.id}: set it idle so that it takes its queued messages`, 'resume')
-        : iconButton('stop', 'Stop', `Stop ${agent.id}`, 'stop');
+        : action === 'pause'
+          ? iconButton('pause', 'Pause', `Pause ${agent.id}: freeze its turn now and hold its next turns`, 'pause')
+          : action === 'continue'
+            ? iconButton(
+                'play',
+                'Continue',
+                `Continue ${agent.id}: its paused turn goes on, then its queued messages`,
+                'resume',
+              )
+            : iconButton('stop', 'Stop', `Stop ${agent.id}`, 'stop');
     button.dataset.action = action;
     return button;
   });
@@ -1744,6 +1755,57 @@ function agentCard(agent) {
   return card;
 }
 
+// When the button that has the focus hides, as Pause all does once nobody is left to pause, the focus moves to the other.
+function renderPauseControls() {
+  const offered = pauseControls(state.agents);
+  const focused = focusedElement();
+  $('pause-all').hidden = !offered.pause;
+  $('continue-all').hidden = !offered.resume;
+  for (const [hidden, shown] of [
+    ['pause-all', 'continue-all'],
+    ['continue-all', 'pause-all'],
+  ])
+    if (focused === $(hidden) && $(hidden).hidden && !$(shown).hidden) $(shown).focus({ preventScroll: true });
+}
+
+// A pressed button refuses another press until its request ends, but it stays enabled: Chrome moves the focus off a
+// disabled button, and then renderAgents() cannot move it on to the button that replaces this one.
+/**
+ * @param {HTMLButtonElement} button
+ * @param {() => Promise<void>} action
+ */
+async function pressOnce(button, action) {
+  if (button.getAttribute('aria-disabled') === 'true') return;
+  button.setAttribute('aria-disabled', 'true');
+  try {
+    await action();
+  } finally {
+    button.removeAttribute('aria-disabled');
+  }
+}
+
+// Pause or Continue for some agents (`{ agents }`) or every one (`{ all: true }`).
+async function pauseAgents(action, target, button, label) {
+  await pressOnce(button, async () => {
+    showError('page-error', '');
+    try {
+      const result = await request(`/api/${action}`, { method: 'POST', body: JSON.stringify(target) });
+      const ids = action === 'pause' ? result.paused : result.continued;
+      toast(
+        label
+          ? `${label} ${action === 'pause' ? 'paused' : 'continues'}.`
+          : `${ids.length} ${ids.length === 1 ? 'agent' : 'agents'} ${action === 'pause' ? 'paused' : 'continue'}.`,
+      );
+    } catch (error) {
+      showError('page-error', `Could not ${action} ${label ?? 'the agents'}: ${error.message}`);
+    }
+  });
+}
+
+// A lifecycle button turns into its counterpart when it is pressed; the focus moves to that one.
+/** @type {Record<string, string>} */
+const LIFECYCLE_COUNTERPART = { pause: 'continue', continue: 'pause', stop: 'resume', resume: 'stop' };
+
 function renderAgents() {
   const focused = /** @type {HTMLElement | null | undefined} */ (focusedElement()?.closest('[data-agent]'));
   const focusAction = focusedElement()?.dataset.action;
@@ -1764,9 +1826,11 @@ function renderAgents() {
       : 'Try a different filter or search to see the rest of your team.';
   $('empty-new-agent').hidden = !noAgents;
   if (focused && focusAction) {
-    elements.grid
-      .querySelector(`[data-agent="${focused.dataset.agent}"] [data-action="${focusAction}"]`)
-      ?.focus({ preventScroll: true });
+    const card = elements.grid.querySelector(`[data-agent="${focused.dataset.agent}"]`);
+    (
+      card?.querySelector(`[data-action="${focusAction}"]`) ??
+      card?.querySelector(`[data-action="${LIFECYCLE_COUNTERPART[focusAction]}"]`)
+    )?.focus({ preventScroll: true });
   }
 }
 
@@ -2772,6 +2836,7 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   if (has('agents', 'tasks')) renderMetrics();
   if (has('tasks', 'activities', 'conversations', 'visuals')) renderTasks();
   if (has('agents', 'tasks')) renderAgents();
+  if (has('agents')) renderPauseControls();
   if (has('agents', 'tasks')) renderStatusMotion(changes);
   if (has('agents', 'tasks', 'conversations', 'messages')) renderConversations();
   else {
@@ -3068,6 +3133,12 @@ $('agent-search').addEventListener('input', () => {
 });
 $('show-archived').addEventListener('change', () => setShowArchived($('show-archived').checked));
 $('new-agent').addEventListener('click', openAgentDialog);
+$('pause-all').addEventListener('click', (event) =>
+  pauseAgents('pause', { all: true }, /** @type {HTMLButtonElement} */ (event.currentTarget)),
+);
+$('continue-all').addEventListener('click', (event) =>
+  pauseAgents('continue', { all: true }, /** @type {HTMLButtonElement} */ (event.currentTarget)),
+);
 $('empty-new-agent').addEventListener('click', openAgentDialog);
 $('close-dialog').addEventListener('click', () => elements.dialog.close());
 $('cancel-dialog').addEventListener('click', () => elements.dialog.close());
@@ -3202,21 +3273,25 @@ elements.grid.addEventListener('click', async (event) => {
     openTranscript(id);
     return;
   }
-  const resume = button.dataset.action === 'resume';
-  button.disabled = true;
-  showError('page-error', '');
-  try {
-    if (resume)
-      await request(`/api/agents/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'idle' }),
-      });
-    else await request(`/api/agents/${encodeURIComponent(id)}/stop`, { method: 'POST', body: JSON.stringify({}) });
-    toast(`${id} ${resume ? 'resumed' : 'stopped'}.`);
-  } catch (error) {
-    showError('page-error', `Could not ${resume ? 'resume' : 'stop'} ${id}: ${error.message}`);
-    button.disabled = false;
+  if (['pause', 'continue'].includes(button.dataset.action)) {
+    await pauseAgents(button.dataset.action, { agents: [id] }, button, id);
+    return;
   }
+  const resume = button.dataset.action === 'resume';
+  await pressOnce(button, async () => {
+    showError('page-error', '');
+    try {
+      if (resume)
+        await request(`/api/agents/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'idle' }),
+        });
+      else await request(`/api/agents/${encodeURIComponent(id)}/stop`, { method: 'POST', body: JSON.stringify({}) });
+      toast(`${id} ${resume ? 'resumed' : 'stopped'}.`);
+    } catch (error) {
+      showError('page-error', `Could not ${resume ? 'resume' : 'stop'} ${id}: ${error.message}`);
+    }
+  });
 });
 
 $('message-form').addEventListener('submit', async (event) => {

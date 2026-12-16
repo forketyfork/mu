@@ -202,7 +202,14 @@ test('agent tiles show a harness mark or its name, and icon-only actions with ac
     [...window.document.querySelectorAll('[data-agent="c"] .agent-actions button')].map(
       (button) => button.dataset.action,
     ),
+    ['mention', 'pause', 'stop'],
+  );
+  assert.deepEqual(
+    [...window.document.querySelectorAll('[data-agent="m"] .agent-actions button')].map(
+      (button) => button.dataset.action,
+    ),
     ['mention', 'stop'],
+    'Mu runs no turn of a manual agent to pause',
   );
   const footer = $('[data-agent="c"] .agent-card-footer');
   assert.ok(footer.firstElementChild === chip('c'), 'chips and actions share one row');

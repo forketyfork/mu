@@ -24,6 +24,7 @@ import { matchExpression, searchInstant, searchLimit } from './search.mjs';
 import { answerText, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createContexts } from './contexts.mjs';
+import { createPause, sweepPausedProcesses } from './pause.mjs';
 import { createPulls } from './pulls.mjs';
 import { createVisuals } from './visuals.mjs';
 import { createEvals } from './evals.mjs';
@@ -310,6 +311,7 @@ export async function createApp({
     turnConversation: (agentId) => runner.active.get(agentId)?.conversationId ?? null,
   });
   const contexts = createContexts({ store, runner });
+  const pause = createPause({ store, runner });
   const visuals = createVisuals({
     store,
     runner,
@@ -357,6 +359,7 @@ export async function createApp({
         taskId,
         conversationId,
         status,
+        paused,
         pid,
         pending,
         createdAt,
@@ -376,6 +379,8 @@ export async function createApp({
         taskId,
         conversationId,
         status,
+        // Who paused the agent and when; the process of a paused turn is Mu's own bookkeeping.
+        paused: paused ? { at: paused.at, by: paused.by } : null,
         pid,
         pending,
         createdAt,
@@ -497,7 +502,7 @@ export async function createApp({
     if (reason) {
       console.error(`Restart cancelled: ${reason}`);
       restart = null;
-      runner.paused = false;
+      runner.holdTurns = false;
       runner.kick();
       if (conversationId)
         await notify(
@@ -546,10 +551,10 @@ export async function createApp({
       throw bad(`Restart refused: ${error.message}`, 409);
     }
     restart.checking = false;
-    runner.paused = true;
+    runner.holdTurns = true;
     // A managed lead asks from inside its own turn, which is a child of this process.
     const requestingTurn = from === 'user' ? null : (runner.active.get(from) ?? null);
-    // Turns stay paused while Mu waits, so the wait has a limit; a turn that outlives it cancels the restart.
+    // New turns are held while Mu waits, so the wait has a limit; a turn that outlives it cancels the restart.
     let timer;
     const waited = requestingTurn
       ? Promise.race([
@@ -695,12 +700,15 @@ export async function createApp({
         : members.filter((id) => message.mentions.includes(id));
     if (!recipients.length)
       return `@user Message #${message.id} reached no agent. In a room, only the members it mentions receive a message. Send it again and mention a member, for example the lead, or all members.`;
-    const paused = recipients
-      .map((id) => store.agent(id))
-      .filter((agent) => agent && ['stopped', 'error'].includes(agent.status));
-    if (!paused.length) return null;
-    const names = paused.map((agent) => `${agent.id} (${agent.status})`).join(', ');
-    return `@user Message #${message.id} is queued, but nobody will process it now: ${names} ${paused.length === 1 ? 'does' : 'do'} not run turns until resumed. Ask the lead to take over the request, or resume the agent from its card.`;
+    const agents = recipients.map((id) => store.agent(id)).filter(Boolean);
+    const parked = agents.filter((agent) => ['stopped', 'error'].includes(agent.status));
+    const paused = agents.filter((agent) => agent.paused && !parked.includes(agent));
+    if (!parked.length && !paused.length) return null;
+    const parkedNames = parked.map((agent) => `${agent.id} (${agent.status})`).join(', ');
+    const pausedNames = paused.map((agent) => agent.id).join(', ');
+    const pausedNote = `${pausedNames} ${paused.length === 1 ? 'is' : 'are'} paused and ${paused.length === 1 ? 'takes' : 'take'} it after Continue, from ${paused.length === 1 ? 'its card' : 'their cards'} or the Continue button at the top.`;
+    if (!parked.length) return `@user Message #${message.id} is queued: ${pausedNote}`;
+    return `@user Message #${message.id} is queued, but nobody will process it now: ${parkedNames} ${parked.length === 1 ? 'does' : 'do'} not run turns until resumed. Ask the lead to take over the request, or resume the agent from its card.${paused.length ? ` ${pausedNote}` : ''}`;
   };
   // Sends a message of the user or an agent to the chat; Mu's own notices, from system, go to chat.send. A managed
   // agent that posts from its turn in another conversation wrote the message in that turn's session, which is the
@@ -1370,6 +1378,7 @@ export async function createApp({
       if (await reminders.handle({ request, response, pathname, body, send, actor })) return;
       if (await digestWindow.handle({ request, response, pathname, body, send, actor })) return;
       if (await contexts.handle({ request, response, pathname, body, send, actor })) return;
+      if (await pause.handle({ request, response, pathname, body, send, actor })) return;
       if (await visuals.handle({ request, response, pathname, body, send, actor })) return;
       const match = pathname.match(/^\/api\/agents\/([a-z][a-z0-9-]{0,23})(?:\/(stop|inbox|ack))?$/);
       if (match) {
@@ -1580,6 +1589,7 @@ export async function createApp({
     signInUrl: `${url}/?token=${identity.token}`,
     async start() {
       await runner.sweepImages();
+      await sweepPausedProcesses({ store });
       await new Promise((resolveListen, reject) => {
         server.once('error', reject);
         server.listen(port, '127.0.0.1', () => resolveListen());

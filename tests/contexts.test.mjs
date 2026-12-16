@@ -241,6 +241,9 @@ test('the lead explains system notices and the messages of agents that run no tu
   assert.equal(explainer('user'), 'lead');
   assert.equal(explainer('user', 'dm-worker'), 'worker');
   assert.equal(explainer('user', 'dm-retired'), 'lead');
+  store.updateAgent('worker', { paused: { at: new Date().toISOString(), by: 'user' } });
+  assert.equal(explainer('worker'), 'lead', 'a paused author would keep the user waiting until Continue');
+  store.updateAgent('worker', { paused: null });
 
   store.updateAgent('lead', { status: 'stopped' });
   const none = explainerFor(store, store.addMessage('last', 'retired', 'text', 'room-a'));
@@ -408,12 +411,12 @@ test('an explanation runs while the chat is down, and the chat turns wait for th
 test('an explanation cannot acknowledge the messages that wait for its next turn', async (t) => {
   const { app, say, post, ready, adapter } = await startApp(t);
   // A paused runner starts nothing, so that the explanation runs before the turn of the queued message.
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   const queued = say('lead', '@worker Check the import.');
   const message = say('worker', 'The import is done.');
   await adapter.set('ack', String(queued.id));
   await post(`/api/messages/${message.id}/context`);
-  app.runner.paused = false;
+  app.runner.holdTurns = false;
   app.runner.kick();
   await ready(message.id);
   const context = app.store.messageContext(message.id);

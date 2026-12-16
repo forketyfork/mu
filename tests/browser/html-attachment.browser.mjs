@@ -372,7 +372,7 @@ async function startDashboard(t) {
     app.runner.active.clear();
     await app.close();
   });
-  app.runner.paused = true;
+  app.runner.holdTurns = true;
   const url = `http://127.0.0.1:${port}`;
   const as = (headers) => async (method, path, data) => {
     const response = await fetch(`${url}${path}`, {

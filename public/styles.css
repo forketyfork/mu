@@ -282,7 +282,7 @@ button {
     box-shadow var(--duration-0-16s);
 }
 
-button:disabled {
+button:is(:disabled, [aria-disabled='true']) {
   cursor: not-allowed;
   opacity: 0.46;
 }
@@ -1330,6 +1330,10 @@ h1 {
   white-space: nowrap;
 }
 
+.paused-note {
+  font-weight: var(--font-weight-600);
+}
+
 .agent-actions {
   display: flex;
   gap: var(--space-4px);
@@ -1374,6 +1378,10 @@ h1 {
   --glyph: url('icons/stop.svg');
 }
 
+.glyph-pause {
+  --glyph: url('icons/pause.svg');
+}
+
 .glyph-context {
   --glyph: url('icons/context.svg');
 }
@@ -1399,7 +1407,7 @@ h1 {
   color: var(--icon-action-ink);
 }
 
-.icon-action:hover:not(:disabled) {
+.icon-action:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--icon-action-hover-not-disabled-surface);
   color: var(--icon-action-hover-not-disabled-ink);
 }
@@ -1408,17 +1416,17 @@ h1 {
   color: var(--icon-action-stop-ink);
 }
 
-.icon-action.stop:hover:not(:disabled) {
+.icon-action.stop:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--agent-error-surface);
   color: var(--status-error-ink);
 }
 
-.icon-action.resume:hover:not(:disabled) {
+.icon-action.resume:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--icon-action-hover-not-disabled-surface);
   color: var(--status-idle-ink);
 }
 
-.icon-action:disabled {
+.icon-action:is(:disabled, [aria-disabled='true']) {
   opacity: 0.4;
   cursor: default;
 }
@@ -4771,6 +4779,12 @@ kbd {
     margin-right: var(--space-14px);
   }
 
+  /* Icon-only at this width, so they take less room than the labelled button beside them. */
+  .topbar-right :is(#pause-all, #continue-all) {
+    padding-inline: var(--space-10px);
+    margin-right: var(--space-8px);
+  }
+
   .connection-badge {
     font-size: var(--font-size-14px);
     gap: var(--space-8px);
@@ -5070,6 +5084,27 @@ kbd {
 @media (width <= 480px) {
   #view-label {
     display: none;
+  }
+}
+
+/* Pause all and Continue keep their words only where the longest page name still fits beside them. */
+@media (width <= 1400px) {
+  #pause-all .button-label,
+  #continue-all .button-label {
+    display: none;
+  }
+}
+
+/* Only the box tells the archive here, which leaves room for Pause all and Continue; the words stay for assistive
+   technology and its title. */
+@media (width <= 700px) {
+  .archive-toggle span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 

@@ -167,7 +167,27 @@
             </button>
           </div>
           <div class="topbar-right">
-            <button class="button primary" id="new-agent" type="button" aria-label="New agent">
+            <button
+              class="button secondary"
+              id="pause-all"
+              type="button"
+              aria-label="Pause all"
+              title="Freeze every agent's running turn now and hold their next turns"
+              hidden
+            >
+              <span class="glyph glyph-pause" aria-hidden="true"></span>
+              <span class="button-label">Pause all</span></button
+            ><button
+              class="button secondary"
+              id="continue-all"
+              type="button"
+              aria-label="Continue all paused agents"
+              title="Every paused turn goes on where it stopped, then the queued messages run"
+              hidden
+            >
+              <span class="glyph glyph-play" aria-hidden="true"></span>
+              <span class="button-label">Continue</span></button
+            ><button class="button primary" id="new-agent" type="button" aria-label="New agent">
               <span aria-hidden="true">＋</span> <span class="button-label">New agent</span></button
             ><label class="archive-toggle" title="Verified tasks, their rooms, and retired workers"
               ><input type="checkbox" id="show-archived" /><span>Show archived</span

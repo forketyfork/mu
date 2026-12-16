@@ -248,6 +248,11 @@ test('visuals are cards in the columns of the task cards, each with its task ins
 
 test('the top bar fits the window at every width, and its controls stay in reach', async (t) => {
   const seed = await seeded(t);
+  // One agent to pause and one paused, so that the bar shows Pause all and Continue too. Neither gets a message, so
+  // neither runs a turn.
+  for (const id of ['runner', 'held'])
+    seed.app.store.createAgent({ id, role: 'worker', adapter: 'claude', cwd: ROOT, task: '' });
+  seed.app.store.updateAgent('held', { paused: { at: new Date().toISOString(), by: 'user' } });
   const { evaluate, viewport, shot, open } = await openedDashboard(t, seed);
   const bar = `(() => {
     const bar = document.querySelector('.topbar');
@@ -258,6 +263,14 @@ test('the top bar fits the window at every width, and its controls stay in reach
     };
     return {
       barOverflow: bar.scrollWidth - bar.clientWidth,
+      // The breadcrumb gives way to the controls only as far as it can shrink; beyond that it would slide under them.
+      crumbOverlap: (() => {
+        const shown = (selector) =>
+          [...document.querySelectorAll(selector)].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width > 0);
+        const crumbRight = Math.max(...shown('.breadcrumb > *').map((rect) => rect.right));
+        const controlsLeft = Math.min(...shown('.topbar-right > *').map((rect) => rect.left));
+        return Math.max(0, Math.round(crumbRight - controlsLeft));
+      })(),
       // clientWidth leaves out a classic scrollbar, which innerWidth counts, so this is 0 with either kind of scrollbar.
       pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       label: (() => {
@@ -265,6 +278,8 @@ test('the top bar fits the window at every width, and its controls stay in reach
         return getComputedStyle(label).display === 'none' || label.scrollWidth <= label.clientWidth;
       })(),
       newAgent: box('#new-agent'),
+      pauseAll: box('#pause-all'),
+      continueAll: box('#continue-all'),
       layout: box('#layout-switch'),
       archived: box('.archive-toggle'),
       connection: box('#connection-badge'),
@@ -272,16 +287,19 @@ test('the top bar fits the window at every width, and its controls stay in reach
       newAgentName: document.getElementById('new-agent').getAttribute('aria-label'),
     };
   })()`;
-  for (const width of [1500, 1100, 900, 760, 700, 650, 600, 540, 500, 480, 470, 420, 390, 360])
+  for (const width of [
+    1500, 1401, 1400, 1300, 1200, 1100, 900, 760, 701, 700, 680, 650, 600, 540, 500, 480, 470, 420, 390, 360,
+  ])
     for (const page of ['workspace', 'evals', 'visuals']) {
       await viewport(width, 700);
       await open(page);
       const measured = await evaluate(bar);
       const where = `${page} at ${width}: ${JSON.stringify(measured)}`;
       assert.equal(measured.barOverflow, 0, where);
+      assert.equal(measured.crumbOverlap, 0, `the controls do not cover the breadcrumb: ${where}`);
       assert.equal(measured.pageOverflow, 0, where);
       assert.equal(measured.label, true, `the page name is whole or gone, never clipped: ${where}`);
-      for (const control of ['newAgent', 'archived', 'connection', 'layout'])
+      for (const control of ['newAgent', 'pauseAll', 'continueAll', 'archived', 'connection', 'layout'])
         assert.deepEqual(measured[control], { shown: true, inside: true }, `${control}: ${where}`);
       assert.equal(measured.connectionText, 'Connected locally', where);
       if (page === 'evals' && [700, 390].includes(width)) await shot(`topbar-${width}`);

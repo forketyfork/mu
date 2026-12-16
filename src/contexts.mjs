@@ -10,6 +10,7 @@ export function explainerError(agent, id) {
   if (agent.adapter === 'manual') return `@${agent.id} is a manual agent, whose turns Mu does not run`;
   if (agent.status === 'stopped') return `@${agent.id} is stopped`;
   if (agent.status === 'error') return `@${agent.id} has failed and runs no turn until it is resumed`;
+  if (agent.paused) return `@${agent.id} is paused`;
   return null;
 }
 
@@ -58,7 +59,7 @@ export function createContexts({ store, runner }) {
     const { agentId, reasons } = explainerFor(store, message);
     if (!agentId)
       throw bad(
-        `No agent can explain message #${messageId} now: ${reasons.join('; ')}. Resume one, then ask again.`,
+        `No agent can explain message #${messageId} now: ${reasons.join('; ')}. Resume or continue one, then ask again.`,
         409,
       );
     const context = store.requestContext(messageId, agentId);

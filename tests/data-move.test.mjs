@@ -172,7 +172,7 @@ test('before the move, a restart of the running service is refused by its start 
     /^Restart refused: The start check .* failed while starting: it exited 1 before it announced readiness; Mu keeps running the code of its last start\.\nOutput of the checked process:\n.*but the checkout still holds the configuration .*mu\.config\.json\. Move them with Mu stopped/s,
   );
   assert.deepEqual(exits, []);
-  assert.equal(app.runner.paused, false);
+  assert.equal(app.runner.holdTurns, false);
   // The check copies the live database, so only the configuration tells it that the move is due.
   assert.doesNotMatch(refused.body.error, /still holds the database/);
   assert.equal(
