@@ -114,8 +114,27 @@ test('the Pause buttons draw their icons, and pause and continue an agent', asyn
   assert.equal(await drawn('#continue-all .glyph'), true, 'the Continue icon draws');
   await shot('paused');
 
-  await evaluate(`document.getElementById('continue-all').click()`);
+  // The top-bar button that hides once it has done its work hands the focus to the other one.
+  const pressTop = async (id) =>
+    evaluate(`(() => {
+      const button = document.getElementById('${id}');
+      button.focus();
+      button.click();
+    })()`);
+  await pressTop('continue-all');
   await until('the continued card', () => evaluate(`!document.querySelector('[data-agent="worker"] .paused-note')`));
   assert.equal(app.store.agent('worker').paused, null);
   assert.equal(await visible('#continue-all'), false);
+  assert.equal(await evaluate(`document.activeElement.id`), 'pause-all', 'the focus moves from Continue to Pause all');
+  await pressTop('pause-all');
+  await until('Pause all to hide', () => evaluate(`document.getElementById('pause-all').hidden`));
+  assert.ok(app.store.agent('lead').paused && app.store.agent('worker').paused);
+  assert.equal(
+    await evaluate(`document.activeElement.id`),
+    'continue-all',
+    'the focus moves from Pause all to Continue',
+  );
+  await pressTop('continue-all');
+  await until('Continue to hide', () => evaluate(`document.getElementById('continue-all').hidden`));
+  assert.equal(await evaluate(`document.activeElement.id`), 'pause-all', 'the focus moves back to Pause all');
 });

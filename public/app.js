@@ -1755,13 +1755,19 @@ function agentCard(agent) {
   return card;
 }
 
+// When the button that has the focus hides, as Pause all does once nobody is left to pause, the focus moves to the other.
 function renderPauseControls() {
   const offered = pauseControls(state.agents);
+  const focused = focusedElement();
   $('pause-all').hidden = !offered.pause;
   $('continue-all').hidden = !offered.resume;
+  for (const [hidden, shown] of [
+    ['pause-all', 'continue-all'],
+    ['continue-all', 'pause-all'],
+  ])
+    if (focused === $(hidden) && $(hidden).hidden && !$(shown).hidden) $(shown).focus({ preventScroll: true });
 }
 
-// Pause or Continue for some agents (`{ agents }`) or every one (`{ all: true }`).
 // A pressed button refuses another press until its request ends, but it stays enabled: Chrome moves the focus off a
 // disabled button, and then renderAgents() cannot move it on to the button that replaces this one.
 /**
@@ -1778,6 +1784,7 @@ async function pressOnce(button, action) {
   }
 }
 
+// Pause or Continue for some agents (`{ agents }`) or every one (`{ all: true }`).
 async function pauseAgents(action, target, button, label) {
   await pressOnce(button, async () => {
     showError('page-error', '');
