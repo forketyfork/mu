@@ -22,6 +22,15 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
     .replaceAll('storage.js', 'storage.sql')
     .replace('-load()', '-SELECT old_draft')
     .replace('+restore()', '+SELECT draft');
+  source.diff += `diff --git a/docs/storage.md b/docs/storage.md
+new file mode 100644
+--- /dev/null
++++ b/docs/storage.md
+@@ -0,0 +1 @@
++Drafts survive a reload.
+`;
+  source.metadata.changed_files++;
+  source.metadata.additions++;
   app.store.createAgent({ id: 'lead', role: 'lead', adapter: 'manual', cwd: process.cwd(), task: '' });
   app.store.addMessage(crypto.randomUUID(), 'lead', '[Open changes](' + url + '/files#one)', 'dm-lead');
   await user('/api/conversations', { kind: 'room', id: 'review', name: 'Review', members: ['lead'] });
@@ -62,7 +71,7 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   assert.equal(await evaluate(el('#messages .pull-lens') + '.previousElementSibling.href'), url + '/files#one');
   await click('#messages .pull-lens');
   await visible('.pr-add');
-  assert.equal(await evaluate("document.querySelectorAll('.pr-file').length"), 3);
+  assert.equal(await evaluate("document.querySelectorAll('.pr-file').length"), 4);
   assert.equal(await evaluate("document.querySelector('#pulls img, #pulls script')"), null);
   await visible('.pr-diff code[data-language="javascript"] .hljs-comment');
   await visible('.pr-diff .pr-delete code[data-language="sql"] .hljs-keyword');
@@ -91,16 +100,36 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
     evaluate("location.hash==='#pulls/example/app/22' && !!document.querySelector('.pr-file')"),
   );
   await click('.pr-head .button');
-  await evaluate("document.querySelector('.pr-start select').value='codex'");
-  await type('.pr-start input', 'demo-model');
+  const choose = async (id, value) => {
+    const option = '#' + id + ' option[value="' + value + '"]';
+    await until(option, () => evaluate('Boolean(' + el(option) + ')'));
+    const index = await evaluate(el(option) + '.index');
+    await click('#' + id + ' + .picker-trigger');
+    await click('#' + id + ' ~ .picker-list .picker-option:nth-child(' + (index + 1) + ')');
+  };
+  assert.ok(await evaluate(el('#pr-revision + .picker-trigger') + '.getClientRects().length'));
+  await choose('pr-adapter', 'claude');
+  await until('Claude default', () => evaluate("!document.querySelector('#pr-model').disabled"));
+  assert.match(await evaluate(el('.pr-start .pr-warning') + '.textContent'), /without a sandbox/);
+  await shot('claude');
+  await choose('pr-adapter', 'pi');
+  assert.ok(await evaluate(el('.pr-start .primary') + '.disabled'));
+  await choose('pr-model', ':custom');
+  await type('.pr-start input', 'local/custom');
+  await choose('pr-adapter', 'codex');
+  await until('Codex models', () => evaluate("!!document.querySelector('#pr-model option[value=demo-model]')"));
+  assert.equal(await evaluate(el('#pr-model') + '.value'), '');
+  assert.equal(await evaluate(el('.pr-start input') + '.hidden'), true);
+  await choose('pr-model', 'demo-model');
+  await shot('pickers');
   try {
-    await click('.pr-start button');
+    await click('.pr-start .primary');
     await visible('.pr-wait .pr-ready');
     assert.match(await evaluate(el('.pr-phase') + '.textContent'), /first file/);
     assert.equal(await evaluate(el('.pr-latest') + '.textContent'), '');
     firstRead.resolve();
     await until('recorded file read', () => evaluate(el('.pr-latest') + `?.textContent.includes("editor.js")`));
-    assert.equal(await evaluate(el('.pr-phase') + '.textContent'), '1 of 3 files read');
+    assert.equal(await evaluate(el('.pr-phase') + '.textContent'), '1 of 4 files read');
     await shot('reading');
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await until('no breathing animation', () =>
@@ -141,6 +170,17 @@ test('PR lenses in both layouts, imports, animated analysis and a question on a 
   assert.equal(await evaluate(el('.pr-guide .pr-line code') + '.textContent'), 'save(text)');
   assert.equal(await evaluate(el('.pr-tests') + '.open'), false);
   await click('.pr-outline .pr-jump');
+  await click('.pr-docs summary');
+  await visible('.pr-docs code');
+  assert.match(await evaluate(el('.pr-docs code') + '.textContent'), /Drafts survive/);
+  assert.equal(
+    await evaluate("getComputedStyle(document.querySelector('.pr-docs summary'),'::after').content"),
+    '"Hide"',
+  );
+  await evaluate(el('.pr-docs') + '.scrollIntoView({block:"end"})');
+  await shot('evidence');
+  await click('.pr-docs summary');
+  assert.equal(await evaluate(el('.pr-docs') + '.open'), false);
   await click('.pr-tests summary');
   await visible('.pr-tests .hljs-string');
   await click('.pr-tests .pr-full');

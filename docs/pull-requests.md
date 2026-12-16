@@ -12,13 +12,13 @@ The page shows a saved revision. **Refresh** checks GitHub for updates. Use the 
 
 ## Follow the analysis
 
-**Analyze** opens the worker settings. Choose an installed, signed-in sandboxed CLI and a model. Codex can use its configured model. On macOS, pi needs an explicit model and network access through a configured local provider. See [Harnesses](harnesses.md).
+**Analyze** opens the worker settings. Choose an installed, signed-in harness. The model picker lists worker configuration and models Mu has seen for that harness. It also queries `codex debug models` or `pi --list-models` where applicable. The list does not verify account access. Codex and Claude Code offer **CLI default** first. On macOS, pi needs a `provider/model-id` and a configured local provider. Its lookup runs without extensions, so a custom provider may be absent. Choose **Enter model ID…** for an unlisted model. See [Harnesses](harnesses.md).
 
-**Consider the source before starting.** The selected model receives PR content. Both workers can read local files outside protected paths. Codex has open network access. Pi restricts network access to configured loopback ports. A malicious change can try to instruct a model. See [Security](security.md#pull-request-analysis).
+**Consider the source before starting.** The selected model receives PR content. Claude Code runs without a sandbox and should only handle trusted changes. Codex and pi can read local files outside protected paths. Codex has open network access. Pi restricts network access to configured loopback ports. A malicious change can try to instruct a model. See [Security](security.md#pull-request-analysis).
 
 Choose **Start analysis**. The **Guide** shows when the diff is ready, how many distinct files the worker has requested and the latest new file it read. You can browse **Full diff** while you wait. The first explanation replaces this status. It shows what changes, highlights items **Worth checking**, and places the relevant lines below each explanation. Choose a topic’s step to scroll to it. An **Inference** goes beyond what the diff proves. A **Finding** is a specific problem the worker noticed.
 
-Open **Show related tests** for test evidence or **More evidence** for additional citations. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Look under **Also changed** for extra explanations and files outside the walkthrough.
+Choose **Show** on **Tests**, **Documentation** or **Additional evidence** to read supporting excerpts. **Hide** closes the section. Test and documentation changes outside the cited hunks appear in separate sections at the end of the guide. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Look under **Also changed** for extra explanations and files outside the walkthrough.
 
 **Analyze again** starts a separate run with its own chat. Use the run selector to revisit one. If a worker ends early, the page keeps the partial guide. Resume a failed worker from its workspace card.
 

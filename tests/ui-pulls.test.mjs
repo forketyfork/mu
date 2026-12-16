@@ -18,11 +18,14 @@ test('both layouts decorate PR links in chat and tasks without making controls f
   }
 });
 
-async function openGuide(t, steps, changes = [], run = { status: 'complete', read: [1, 2, 3] }) {
+async function openGuide(t, steps, changes = [], run = { status: 'complete', read: [1, 2, 3] }, paths = []) {
   const { summary, files, outline } = await fetchPull('example/app/21', async (_path, raw) =>
     raw ? diff : JSON.stringify(metadata),
   );
   const sent = [];
+  paths.forEach((path, i) => {
+    files[i].path = outline[i].path = path;
+  });
   const { $, window } = await fixture(t, {
     reduced: true,
     hash: '#pulls/example/app/21',
@@ -55,6 +58,70 @@ async function openGuide(t, steps, changes = [], run = { status: 'complete', rea
   assert.equal($('.pr-error').textContent, '');
   return { $, window, sent };
 }
+
+test('only further implementation ranges belong under Additional evidence', async (t) => {
+  const steps = await sampleSteps();
+  steps[1].anchors.push(...steps[2].anchors);
+  const { $ } = await openGuide(t, steps);
+  const extra = $('.pr-evidence');
+  assert.equal(extra.open, false);
+  assert.match(extra.querySelector('summary').textContent, /Additional evidence/);
+  extra.querySelector('summary').click();
+  await settle();
+  assert.match(extra.querySelector('code').textContent, /restore/);
+  assert.equal($('.pr-tests').open, false);
+});
+
+test('docs and tests in mixed citations never displace code or appear as additional evidence', async (t) => {
+  const steps = await sampleSteps();
+  const claim = steps[1];
+  claim.anchors.unshift(...steps[2].anchors, ...claim.tests);
+  claim.tests = [];
+  const { $ } = await openGuide(t, steps, [], undefined, [
+    'editor.js',
+    'docs/storage.md',
+    'src/commonTest/ReloadTest.kt',
+  ]);
+  assert.match($('.pr-step > .pr-preview').textContent, /editor.js/);
+  assert.equal($('.pr-evidence'), null);
+  for (const { style, title, code } of [
+    { style: 'pr-tests', title: 'Tests', code: /reloadAfterEdit/ },
+    { style: 'pr-docs', title: 'Documentation', code: /restore/ },
+  ]) {
+    const group = $('.pr-step .' + style);
+    assert.equal(group.open, false);
+    assert.ok(group.querySelector('summary').textContent.includes(title));
+    assert.equal(group.querySelector('code'), null);
+    group.querySelector('summary').click();
+    await settle();
+    assert.match(group.querySelector('code').textContent, code);
+    group.querySelector('summary').click();
+    assert.equal(group.open, false);
+  }
+  assert.equal($('[data-step="restore"] > .pr-preview'), null);
+  assert.equal($('[data-step="restore"] .pr-docs').open, false);
+});
+
+test('uncited docs and test hunks get their own closed sections and full diff links', async (t) => {
+  const steps = (await sampleSteps()).slice(0, 2);
+  delete steps[1].tests;
+  const { $ } = await openGuide(t, steps, [], undefined, [
+    'editor.js',
+    'docs/auto-merge/architecture.md',
+    'backend/test/services/observer.spec.ts',
+  ]);
+  assert.equal($('.pr-extra'), null);
+  for (const style of ['pr-tests', 'pr-docs']) {
+    const group = $('.pr-reading > .' + style);
+    assert.equal(group.open, false);
+    group.querySelector('summary').click();
+    await settle();
+    assert.ok(group.querySelector('code'));
+    group.querySelector('.pr-full').click();
+    assert.ok($('.pr-diff .pr-hunk.pr-selection'));
+    $('.pr-guide-tab').click();
+  }
+});
 
 test('the guide shows cited lines, keeps tests folded, opens the full diff and asks about ranges and steps', async (t) => {
   const steps = await sampleSteps();

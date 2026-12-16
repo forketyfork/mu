@@ -35,18 +35,56 @@ export function readingOrder(steps) {
   return { topics, extraRoutes, extra: [...left.values(), ...concerns], checks: checks.slice(0, 3) };
 }
 
+// Classify saved runs as well as new ones. An explicit test citation can
+// identify test code in an otherwise ordinary source file.
+export function evidenceKind(path) {
+  if (
+    /(?:^|\/)(?:__tests__|tests?|specs?|testdata|testfixtures|(?:common|jvm|ios|js|android|integration)Test)\/|(?:^|\/)test_[^/]+$|[._-](?:tests?|spec)\.[^/]+$/i.test(
+      path,
+    ) ||
+    /(?:Test|Spec)s?\.[^./]+$/.test(path)
+  )
+    return 'tests';
+  if (
+    /(?:^|\/)(?:docs?|documentation)\/|\.(?:md|mdx|markdown|rst|adoc|asciidoc)$|(?:^|\/)(?:readme|changelog|contributing)(?:\.[^/]*)?$/i.test(
+      path,
+    )
+  )
+    return 'docs';
+  return 'code';
+}
+
 function evidence(item, pr) {
-  if (item.tests !== undefined) return { code: item.anchors, tests: item.tests };
-  // Older runs mix test and implementation anchors. Only fold conventional
-  // test paths when the explanation still has code to show.
-  const code = [],
-    tests = [];
-  for (const a of item.anchors) {
-    const path = pr.files[a.file - 1].path;
-    const test = /(?:^|\/)(?:__tests__|tests?|specs?)\/|[._-](?:tests?|spec)\.|(?:Test|Spec)s?\.[^.]+$/.test(path);
-    (test ? tests : code).push(a);
+  const groups = { code: [], tests: [], docs: [] };
+  for (const a of item.anchors) groups[evidenceKind(pr.files[a.file - 1].path)].push(a);
+  for (const a of item.tests ?? []) {
+    const kind = evidenceKind(pr.files[a.file - 1].path);
+    (kind === 'docs' ? groups.docs : groups.tests).push(a);
   }
-  return code.length ? { code, tests } : { code: item.anchors, tests: [] };
+  return groups;
+}
+
+function remainingEvidence(steps, outline) {
+  const cited = new Map();
+  for (const step of steps) {
+    for (const a of [...(step.anchors ?? []), ...(step.tests ?? [])]) {
+      if (!cited.has(a.file)) cited.set(a.file, new Set());
+      cited.get(a.file).add(a.hunk);
+    }
+  }
+  const groups = { code: [], tests: [], docs: [] };
+  for (const { file, path, hunks } of outline) {
+    const kind = evidenceKind(path);
+    const seen = cited.get(file);
+    if (kind === 'code' || !hunks.length) {
+      if (!seen) groups[kind].push({ file });
+    } else {
+      hunks.forEach((_, i) => {
+        if (!seen?.has(i + 1)) groups[kind].push({ file, hunk: i + 1 });
+      });
+    }
+  }
+  return groups;
 }
 
 export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, status, current: run }) {
@@ -132,15 +170,26 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
     if (a.hunk) frame.append(diff.excerpt(a));
     return frame;
   }
-  function fold(title, style, items) {
+  function disclosure(title, style, count, hint = '') {
     const details = node('details', style);
-    details.append(node('summary', '', title));
+    const summary = node('summary', '');
+    summary.append(node('strong', '', title), node('span', 'pr-count', String(count)), node('small', '', hint));
+    details.append(summary);
+    return details;
+  }
+  function fold(title, style, items) {
+    const name = pr.files[items[0].file - 1].path.split('/').at(-1);
+    const details = disclosure(title, style, items.length, name);
     details.addEventListener('toggle', () => {
       if (details.open && details.childElementCount === 1) {
         for (const a of items) details.append(preview(a));
       }
     });
     return details;
+  }
+  function supporting(parent, { tests, docs }) {
+    if (tests.length) parent.append(fold('Tests', 'pr-tests', tests));
+    if (docs.length) parent.append(fold('Documentation', 'pr-docs', docs));
   }
   function build(item) {
     const section = node('section', 'pr-step');
@@ -156,10 +205,11 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       ),
       node('p', '', item.why),
     );
-    const { code, tests } = evidence(item, pr);
-    section.append(preview(code[0]));
-    if (code.length > 1) section.append(fold('More evidence · ' + (code.length - 1), 'pr-evidence', code.slice(1)));
-    if (tests.length) section.append(fold('Show related tests', 'pr-tests', tests));
+    const groups = evidence(item, pr);
+    const [first, ...rest] = groups.code;
+    if (first) section.append(preview(first));
+    if (rest.length) section.append(fold('Additional evidence', 'pr-evidence', rest));
+    supporting(section, groups);
     return section;
   }
   function receive(data) {
@@ -195,7 +245,7 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
     const outlineScroll = outline.scrollTop;
     const focus = guide.ownerDocument.activeElement;
     const hadFocus = guide.contains(focus);
-    const expanded = body.querySelector('.pr-extra')?.open;
+    const expanded = new Set(Array.from(body.querySelectorAll(':scope > details[open]'), (d) => d.className));
     intro.replaceChildren();
     outline.replaceChildren();
     body.replaceChildren();
@@ -248,17 +298,19 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       if (route) outline.append(button('Ask about topic', 'pr-action', () => ask(route)));
       for (const item of items) entry(item.title, add(item, body));
     }
-    const cited = new Set(steps.flatMap((item) => [...(item.anchors ?? []), ...(item.tests ?? [])].map((a) => a.file)));
-    const others = pr.outline.filter((f) => !cited.has(f.file));
-    if (extra.length || extraRoutes.length || others.length) {
-      const more = node('details', 'pr-extra');
-      more.open = Boolean(expanded);
-      more.append(node('summary', '', 'Also changed'));
+    const remaining = remainingEvidence(steps, pr.outline);
+    supporting(body, remaining);
+    const count = extra.length + extraRoutes.length + remaining.code.length;
+    if (count) {
+      const more = disclosure('Also changed', 'pr-extra', count);
       for (const item of extra) add(item, more);
       for (const route of extraRoutes) more.append(button('Ask about ' + route.title, 'pr-action', () => ask(route)));
-      for (const f of others) more.append(button(f.path + ' →', 'pr-action', () => jump({ file: f.file })));
+      for (const a of remaining.code) more.append(button(anchorLabel(pr, a) + ' →', 'pr-action', () => jump(a)));
       body.append(more);
-      entry('Also changed', more);
+    }
+    for (const group of body.querySelectorAll(':scope > details')) {
+      group.open = expanded.has(group.className);
+      entry(group.querySelector('strong').textContent, group);
     }
     if (firstStep && !motion.matches && !guide.hidden) {
       guide.animate(
@@ -270,7 +322,9 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       );
     }
     if (pinned) {
-      const replacement = cards.get(pinned.dataset.step)?.card ?? body.querySelector('.pr-extra');
+      const replacement = pinned.dataset.step
+        ? cards.get(pinned.dataset.step)?.card
+        : body.querySelector(':scope > .' + pinned.className);
       if (replacement && replacement.getClientRects().length)
         guide.scrollTop += replacement.getBoundingClientRect().top - offset;
       else guide.scrollTop = oldScroll;
