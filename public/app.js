@@ -1391,7 +1391,6 @@ function renderMetrics() {
   $('active-detail').textContent = `${summary.total} ${summary.total === 1 ? 'agent' : 'agents'} in your team`;
   const tasks = Array.isArray(state.tasks) ? state.tasks.filter((task) => visible('tasks', task)) : [];
   const working = tasksOfAgents(tasks, agents, ['working']);
-  const attention = tasksOfAgents(tasks, agents, ['blocked', 'error']);
   $('active-list').replaceChildren(
     ...inlineList(
       agents
@@ -1401,9 +1400,6 @@ function renderMetrics() {
   );
   $('working-count').textContent = working.length;
   $('working-list').replaceChildren(...working.map(taskItem));
-  $('attention-count').textContent = attention.length;
-  $('attention-list').replaceChildren(...attention.map(taskItem));
-  $('attention-detail').textContent = summary.attention ? 'Blocked or error' : 'No blockers';
   $('team-count').textContent = summary.total;
 }
 
@@ -2667,11 +2663,20 @@ function messageRow(message, recipients) {
 const sentChoices = new Map();
 
 // A question offers a button per label until its answer is in the chat; see "Choices in messages" in
-// docs/architecture.md. Writing a reply instead leaves the buttons, because Mu cannot tell whether the words answer it.
+// docs/architecture.md. A written reply that quotes its message ID answers it too.
 function choicesBlock(question) {
   const block = node('div', 'message-choices');
   block.dataset.choicesFor = question.id;
-  const chosen = choiceAnswer(state.messages, question)?.choice ?? sentChoices.get(question.id);
+  const answer = choiceAnswer(state.messages, question);
+  if (answer) {
+    block.classList.add('answered');
+    if (answer.choice)
+      block.append(node('span', 'choice-answered', 'You chose'), node('span', 'choice-chosen', answer.choice));
+    else block.append(node('span', 'choice-answered', 'You replied'));
+    block.append(messageReference({ id: answer.id, conversationId: answer.conversationId }));
+    return block;
+  }
+  const chosen = sentChoices.get(question.id);
   if (chosen !== undefined) {
     block.classList.add('answered');
     block.append(node('span', 'choice-answered', 'You chose'), node('span', 'choice-chosen', chosen));

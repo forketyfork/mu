@@ -52,6 +52,7 @@ test('a question shows a button per choice, and the click sends that label for t
   assert.ok(block.classList.contains('answered'));
   assert.equal(block.querySelectorAll('button').length, 0, 'an answered question offers no buttons');
   assert.equal(block.querySelector('.choice-chosen').textContent, 'Not yet');
+  assert.equal(block.querySelector('a.message-ref').textContent, '#4');
 });
 
 test('an answer from another tab closes the question, and a reload shows it answered', async (t) => {
@@ -60,10 +61,34 @@ test('an answer from another tab closes the question, and a reload shows it answ
   next.messages.push(answer('dm-lead', 'Yes'));
   update(next);
   await settle();
-  assert.equal($('#messages [data-message="3"] .choice-chosen').textContent, 'Yes');
+  const block = $('#messages [data-message="3"] .message-choices');
+  assert.equal(block.querySelector('.choice-chosen').textContent, 'Yes');
+  assert.equal(block.querySelector('a.message-ref').textContent, '#4');
 
   const reloaded = await fixture(t, { initial: next });
   assert.equal(reloaded.$('#messages [data-message="3"] .choice-chosen').textContent, 'Yes');
+  assert.equal(reloaded.$('#messages [data-message="3"] a.message-ref').textContent, '#4');
+});
+
+test('a written reply closes the question and links to the reply after a reload', async (t) => {
+  const replied = asking();
+  replied.messages.push({
+    ...message(4),
+    from: 'user',
+    text: '> Re: `#3` Start the change?\n\nUse the hotfix branch.',
+    answers: 3,
+  });
+  const { $ } = await fixture(t, { initial: replied });
+  const block = $('#messages [data-message="3"] .message-choices');
+  assert.ok(block.classList.contains('answered'));
+  assert.equal(block.querySelector('.choice-answered').textContent, 'You replied');
+  assert.equal(block.querySelectorAll('button').length, 0);
+  assert.equal(block.querySelector('a.message-ref').textContent, '#4');
+
+  const reloaded = await fixture(t, { initial: replied });
+  const reloadedBlock = reloaded.$('#messages [data-message="3"] .message-choices');
+  assert.equal(reloadedBlock.querySelector('.choice-answered').textContent, 'You replied');
+  assert.equal(reloadedBlock.querySelector('a.message-ref').textContent, '#4');
 });
 
 test('a refused answer gives the buttons back and says why', async (t) => {

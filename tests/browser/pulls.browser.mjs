@@ -124,6 +124,8 @@ new file mode 100644
   await shot('pickers');
   try {
     await click('.pr-start .primary');
+    await visible('.pr-angle-context .pr-empty');
+    await click('.pr-guide-tab');
     await visible('.pr-wait .pr-ready');
     assert.match(await evaluate(el('.pr-phase') + '.textContent'), /first file/);
     assert.equal(await evaluate(el('.pr-latest') + '.textContent'), '');
@@ -170,6 +172,8 @@ new file mode 100644
   assert.equal(await evaluate(el('.pr-guide .pr-line code') + '.textContent'), 'save(text)');
   assert.equal(await evaluate(el('.pr-tests') + '.open'), false);
   await click('.pr-outline .pr-jump');
+  assert.equal(await evaluate(el('.pr-reading > .pr-tests') + '?.tagName'), undefined, 'no top-level Tests section');
+  await click('.pr-extra summary');
   await click('.pr-docs summary');
   await visible('.pr-docs code');
   assert.match(await evaluate(el('.pr-docs code') + '.textContent'), /Drafts survive/);
@@ -183,6 +187,9 @@ new file mode 100644
   assert.equal(await evaluate(el('.pr-docs') + '.open'), false);
   await click('.pr-tests summary');
   await visible('.pr-tests .hljs-string');
+  assert.match(await evaluate(el('.pr-topic > .pr-tests .pr-note') + '.textContent'), /reloads the document/);
+  await evaluate(el('.pr-topic') + '.scrollIntoView({block:"start"})');
+  await shot('tests-section');
   await click('.pr-tests .pr-full');
   await visible('.pr-diff .pr-selection');
   assert.match(await evaluate(el('.pr-diff .pr-selection') + '.textContent'), /reloadAfterEdit/);

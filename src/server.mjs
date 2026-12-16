@@ -21,7 +21,7 @@ import { createWaiting } from './waiting.mjs';
 import { createReminders, systemClock } from './reminders.mjs';
 import { createDigest, DEFAULT_EVERY_MINUTES, checkedEveryMinutes } from './digest.mjs';
 import { matchExpression, searchInstant, searchLimit } from './search.mjs';
-import { answerText, validChoices } from './choices.mjs';
+import { answerText, choiceReplyId, validChoices } from './choices.mjs';
 import { createActivities } from './activities.mjs';
 import { createContexts } from './contexts.mjs';
 import { createLocalFiles } from './local-files.mjs';
@@ -261,7 +261,8 @@ export async function createApp({
   };
   const chat = chatFactory ? chatFactory(options) : new Chat(options);
   const evals = createEvals({ store, home: resolvedHome, root, runner: evalRunner ?? containerRunner(env, pricing) });
-  const url = `http://127.0.0.1:${port}`;
+  let boundPort = port;
+  let url = `http://127.0.0.1:${boundPort}`;
   const sockets = new AgentSockets({
     dataDir,
     handler: (request, response, binding) => handle(request, response, binding),
@@ -486,6 +487,33 @@ export async function createApp({
       await chat.send('system', text, conversationId);
     } catch (error) {
       console.error(`Could not post in ${conversationId}: ${error.message}\n${text}`);
+    }
+  };
+  const notifyBlockedWorker = async (agent) => {
+    const reportConversationId = runner.active.get(agent.id)?.conversationId ?? agent.conversationId;
+    const reportConversation = store.conversation(reportConversationId);
+    const conversationId = reportConversation?.members.includes('lead') ? reportConversationId : 'dm-lead';
+    const taskIds = tasks
+      .list()
+      .filter(
+        (task) =>
+          task.conversationId === reportConversationId &&
+          task.status !== 'verified' &&
+          task.agentIds.includes(agent.id),
+      )
+      .map((task) => task.id);
+    const taskText = taskIds.length ? ` on ${taskIds.map((id) => `task \`${id}\``).join(', ')}` : '';
+    if (!store.conversation(conversationId)?.members.includes('lead'))
+      throw bad('Cannot notify @lead that this worker is blocked because the lead chat is unavailable.', 503);
+    try {
+      await chat.send(
+        'system',
+        `@lead Worker ${agent.id} is blocked${taskText}. Read its latest report and decide the next step.`,
+        conversationId,
+        { transportId: `blocked:${agent.id}:${agent.updatedAt}` },
+      );
+    } catch (error) {
+      throw bad(`Could not notify @lead that @${agent.id} is blocked: ${error.message}`, 503);
     }
   };
   const working = (except) =>
@@ -889,7 +917,7 @@ export async function createApp({
       if (binding) {
         if (request.headers.origin) throw bad('Browser requests are not accepted on an agent socket', 403);
       } else {
-        const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+        const allowedHosts = [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`];
         if (!allowedHosts.includes(request.headers.host)) throw bad('Host must be the local Mu address', 403);
         if (!frameAsset) {
           if (request.headers.origin && !allowedHosts.map((host) => `http://${host}`).includes(request.headers.origin))
@@ -1138,6 +1166,17 @@ export async function createApp({
             // The user answers by a click, and only an agent asks; the user's own message is already the answer.
             if (from === 'user') throw bad('Only an agent offers choices; they ask the user');
             meta = { ...meta, choices: validChoices(input.choices) };
+          }
+          if (from === 'user') {
+            const questionId = choiceReplyId(input.text);
+            const question = questionId === null ? null : store.message(questionId);
+            if (
+              question?.choices &&
+              question.conversationId === conversation.id &&
+              !answering.has(questionId) &&
+              !store.answerTo(question)
+            )
+              meta = { ...meta, answers: questionId };
           }
           const posted = await postMessage(from, input.text, conversation, { attachment, meta });
           uploads.consume(staged.map((file) => file.id));
@@ -1409,6 +1448,7 @@ export async function createApp({
           const input = await body(request),
             patch = {};
           const from = actor(request, input);
+          const current = store.agent(id);
           if (store.agent(id).analysis && Object.keys(input).some((key) => !['from', 'status'].includes(key)))
             throw bad('Analysis workers have a fixed configuration', 403);
           for (const key of Object.keys(input))
@@ -1499,6 +1539,8 @@ export async function createApp({
             tasks.guardAgentStop(from, id);
             runner.stop(id);
           }
+          if (input.status === 'blocked' && from === id && current.role === 'worker' && current.status !== 'blocked')
+            await notifyBlockedWorker(current);
           const agent = store.updateAgent(id, patch);
           runner.kick();
           return send(response, 200, agent);
@@ -1606,13 +1648,33 @@ export async function createApp({
     dashboard,
     identity,
     sockets,
-    signInUrl: `${url}/?token=${identity.token}`,
+    get signInUrl() {
+      return `${url}/?token=${identity.token}`;
+    },
     async start() {
       await runner.sweepImages();
       await sweepPausedProcesses({ store });
       await new Promise((resolveListen, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => resolveListen());
+        server.listen(port, '127.0.0.1', () => {
+          try {
+            const address = server.address();
+            if (!address || typeof address === 'string') throw new Error('Mu did not bind a TCP port');
+            boundPort = address.port;
+            if (port === 0) {
+              url = `http://127.0.0.1:${boundPort}`;
+              runner.url = url;
+              lock.updatePort(boundPort);
+            }
+            resolveListen();
+          } catch (error) {
+            server.close((closeError) => {
+              reject(
+                closeError ? new AggregateError([error, closeError], 'Could not finish starting the Mu server') : error,
+              );
+            });
+          }
+        });
       });
       stopEventLoopMonitor = startSleepNotices({ store, chat, turnRecords: () => runner.turnRecords() });
       await pricing.start();

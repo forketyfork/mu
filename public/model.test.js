@@ -90,14 +90,14 @@ const agents = [
   },
 ];
 
-test('workspace metrics distinguish active work from blocked and failed agents', () => {
-  assert.deepEqual(summarizeAgents(agents), { active: 3, working: 1, attention: 2, total: 5 });
-  assert.deepEqual(summarizeAgents([]), { active: 0, working: 0, attention: 0, total: 0 });
+test('workspace metrics count active and working agents without treating blocked agents as user attention', () => {
+  assert.deepEqual(summarizeAgents(agents), { active: 3, working: 1, total: 5 });
+  assert.deepEqual(summarizeAgents([]), { active: 0, working: 0, total: 0 });
 });
 
 test('filters combine lifecycle and case-insensitive task or directory search', () => {
   assert.deepEqual(
-    filterAgents(agents, 'attention', '').map((agent) => agent.id),
+    filterAgents(agents, 'blocked', '').map((agent) => agent.id),
     ['ui-worker', 'failed-worker'],
   );
   assert.deepEqual(

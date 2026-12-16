@@ -5,6 +5,8 @@ import { pullKey, pullLabel, pullFromHash, pullURL } from './pull-link.js';
 import { createDiff, anchorLabel } from './pull-diff.js';
 import { createGuide } from './pull-story.js';
 import { createAngles } from './pull-angles.js';
+import { createContext } from './pull-context.js';
+import { createScenes } from './pull-scene.js';
 
 export function createPullsView({ document, node, request, openConversation, observeSyntax = watchSyntax }) {
   const root = document.getElementById('pulls');
@@ -12,7 +14,7 @@ export function createPullsView({ document, node, request, openConversation, obs
   let generation = 0;
   let timer;
   let syntax;
-  let disposeAngles;
+  let disposeScenes;
   const error = node('p', 'pr-error');
   error.setAttribute('role', 'alert');
   const main = node('div', 'pr-main');
@@ -35,8 +37,8 @@ export function createPullsView({ document, node, request, openConversation, obs
   }
   function hide() {
     generation++;
-    disposeAngles?.();
-    disposeAngles = null;
+    disposeScenes?.();
+    disposeScenes = null;
     syntax?.disconnect();
     win.clearTimeout(timer);
   }
@@ -313,9 +315,17 @@ export function createPullsView({ document, node, request, openConversation, obs
       const control = button(label, 'pr-tab pr-' + name + '-tab', () => tab(panel));
       panels.set(panel, control);
     }
+    const scenes = createScenes({ node, document });
+    disposeScenes = scenes.dispose;
+    const { diagram } = scenes;
+    // Context comes first so that a reader who knows nothing of the change starts there.
+    const context = current && createContext({ node, button, flow, ask, addTab, diagram, document });
     addTab('Guide', 'guide', guide);
-    const angles = current && createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document });
-    disposeAngles = angles?.dispose;
+    const angles = current && createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document, diagram });
+    const renderViews = (steps, state) => {
+      context?.render(steps, state);
+      angles?.render(steps, state);
+    };
     addTab('Full diff · ' + pr.files.length + ' files', 'diff', canvas);
     const status = node('small', 'pr-guide-status');
     status.setAttribute('role', 'status');
@@ -327,7 +337,10 @@ export function createPullsView({ document, node, request, openConversation, obs
     tabs.classList.add('pr-tabs');
     tabs.hidden = !current;
     sidebar.append(fileList);
-    function tab(active) {
+    // The reader's own choice ends the automatic move to the guide.
+    let chosen = false;
+    function tab(active, { automatic = false } = {}) {
+      chosen ||= !automatic;
       selection.hidden = true;
       diff.clear();
       for (const [panel, control] of panels) {
@@ -335,7 +348,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         control.setAttribute('aria-pressed', String(panel === active));
       }
       if (active === guide) reader.track();
-      angles?.render();
+      renderViews();
     }
     let target = null;
     const chat = node('section', 'pr-chat');
@@ -371,7 +384,7 @@ export function createPullsView({ document, node, request, openConversation, obs
           )
         : [];
       const text = item?.kind
-        ? (item.why ?? item.after ?? item.stops.map((stop) => stop.verb).join(' → '))
+        ? (item.why ?? item.after ?? item.background?.[0] ?? item.stops.map((stop) => stop.verb).join(' → '))
         : rows.map((row) => row.text).join('\n');
       excerpt.textContent = text.length > 1200 ? text.slice(0, 1200) + '…' : text;
       excerpt.hidden = !text;
@@ -431,7 +444,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         current,
         jump,
       });
-    tab(current ? guide : canvas);
+    tab(current ? context.panel : canvas, { automatic: true });
     if (!current) return;
     let after = 0;
     let lastMessage = 0;
@@ -452,7 +465,10 @@ export function createPullsView({ document, node, request, openConversation, obs
         analyze.disabled =
           data.status === 'working' || pr.runs.some((run) => run.id !== current.id && run.status === 'working');
         reader.receive(data);
-        angles.render(reader.steps, data.status);
+        renderViews(reader.steps, data.status);
+        // A saved analysis without context opens on the guide, unless the reader has already chosen a tab.
+        if (!chosen && data.status !== 'working' && !reader.steps.some((s) => s.kind === 'context'))
+          tab(guide, { automatic: true });
         if (data.steps.length && !selection.hidden && guide.hidden) {
           const focused = selection.contains(document.activeElement);
           select(selected);
@@ -472,7 +488,7 @@ export function createPullsView({ document, node, request, openConversation, obs
         if (data.status === 'working') timer = win.setTimeout(() => void poll(), 850);
       } catch (e) {
         reader.interrupt();
-        angles.render(reader.steps, 'error');
+        renderViews(reader.steps, 'error');
         report(version, e);
       } finally {
         polling = false;

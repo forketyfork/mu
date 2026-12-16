@@ -43,7 +43,18 @@ export function checkAnchor(anchor, outline) {
   );
 }
 
-const limits = { overview: 1, claim: 40, route: 8, concern: 15, architecture: 1, scenario: 5, check: 5, finish: 1 };
+const limits = {
+  context: 1,
+  overview: 1,
+  claim: 40,
+  route: 8,
+  other: 1,
+  concern: 15,
+  architecture: 1,
+  scenario: 5,
+  check: 5,
+  finish: 1,
+};
 
 function checkAngle(step, steps, outline, keys) {
   const { kind, claims } = step;
@@ -77,22 +88,53 @@ function checkAngle(step, steps, outline, keys) {
     return;
   }
   shape(step, [...keys, 'scene']);
-  if (step.scene === null) return;
-  check(isObject(step.scene), 'Give a scene object or null for no architectural change');
-  let scene;
+  checkScene(step.scene, 'no architectural change');
+}
+
+// The tests or the documentation that belong to one part of the change, with the reason they matter.
+function checkSupport(value, outline) {
+  shape(value, ['why', 'anchors']);
+  label(value.why, 'why', 240);
+  check(Array.isArray(value.anchors) && value.anchors.length >= 1 && value.anchors.length <= 50, 'Give 1–50 anchors');
+  for (const anchor of value.anchors) checkAnchor(anchor, outline);
+}
+
+function checkScene(scene, absence) {
+  if (scene === null) return;
+  check(isObject(scene), `Give a scene object or null for ${absence}`);
+  let parsed;
   try {
-    scene = parseScene(JSON.stringify(step.scene));
+    parsed = parseScene(JSON.stringify(scene));
   } catch (error) {
     throw bad(error.message);
   }
   check(
-    scene.steps.some((s) => s.actions.length),
+    parsed.steps.some((s) => s.actions.length),
     'Give the scene at least one action',
   );
 }
 
+function checkContext(step, keys) {
+  shape(step, [...keys, 'background', 'terms', 'scene']);
+  const { background, terms } = step;
+  check(
+    Array.isArray(background) && background.length >= 1 && background.length <= 3,
+    'Give 1–3 background paragraphs',
+  );
+  for (const paragraph of background) label(paragraph, 'background paragraph', 400);
+  check(Array.isArray(terms) && terms.length <= 8, 'Give up to 8 terms, or an empty array');
+  for (const item of terms) {
+    shape(item, ['term', 'meaning']);
+    label(item.term, 'term', 40);
+    label(item.meaning, 'meaning', 240);
+  }
+  check(new Set(terms.map((item) => item.term)).size === terms.length, 'Define each term once');
+  checkScene(step.scene, 'no diagram');
+}
+
 export function checkStep(step, log, outline) {
   check(log.length < 150, 'An analysis holds at most 150 steps including revisions');
+  check(!log.some((item) => item.id === step.id), 'Step id already taken. Use a new id.');
   const steps = activeSteps(log);
   if (step.kind === 'revise' || step.kind === 'retract') {
     check(step.v === 1 && typeof step.id === 'string' && ID.test(step.id), 'Use v: 1 and a new lowercase id');
@@ -113,7 +155,10 @@ export function checkStep(step, log, outline) {
         !steps.some((item) => item.stops?.some((stop) => stop.claim === target) || item.claims?.includes(target)),
         'Revise or retract routes and other steps using this claim first',
       );
-      check(previous.kind !== 'overview', 'Revise the overview instead of retracting it');
+      check(
+        previous.kind !== 'overview' && previous.kind !== 'context',
+        'Revise the overview or the context instead of retracting it',
+      );
     }
     return;
   }
@@ -131,22 +176,31 @@ function validate(step, steps, outline) {
   const keys = ['v', 'id', 'kind'];
   if (kind === 'finish') {
     shape(step, keys);
-    const missing = ['overview', 'claim', 'architecture', 'scenario', 'check'].filter(
+    const missing = ['context', 'overview', 'claim', 'architecture', 'scenario', 'check'].filter(
       (required) => !steps.some((item) => item.kind === required),
     );
     check(!missing.length, 'Before finish, write the missing records: ' + missing.join(', ') + '. See pr guide.');
     return;
   }
+  if (kind === 'other') {
+    shape(step, [...keys, 'tests', 'docs']);
+    check(step.tests !== undefined || step.docs !== undefined, 'Give tests, docs or both');
+    for (const part of [step.tests, step.docs]) if (part !== undefined) checkSupport(part, outline);
+    return;
+  }
   label(step.title, 'title');
   keys.push('title');
-  if (kind === 'architecture' || kind === 'scenario' || kind === 'check') {
+  if (kind === 'context') {
+    checkContext(step, keys);
+  } else if (kind === 'architecture' || kind === 'scenario' || kind === 'check') {
     checkAngle(step, steps, outline, keys);
   } else if (kind === 'overview') {
     shape(step, [...keys, 'before', 'after']);
     label(step.before, 'before', 150);
     label(step.after, 'after', 150);
   } else if (kind === 'route') {
-    shape(step, [...keys, 'stops']);
+    shape(step, [...keys, 'stops', 'tests', 'docs']);
+    for (const part of [step.tests, step.docs]) if (part !== undefined) checkSupport(part, outline);
     check(Array.isArray(step.stops) && step.stops.length >= 2 && step.stops.length <= 8, 'A route needs 2–8 stops');
     for (const stop of step.stops) {
       shape(stop, ['claim', 'verb']);

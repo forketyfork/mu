@@ -294,8 +294,9 @@ export class Store extends EventEmitter {
   // `attachment` is a checked HTML attachment, { type, title, html }; see src/attachments.mjs. `images` are checked
   // pictures, { type, width, height, bytes, data, key? }; see src/images.mjs. `files` are private upload records
   // that keep their original display name and generated key; see src/uploads.mjs. `choices` are the
-  // labelled answers an agent offers the user; `answers` and `choice` mark the user's message that picked one of them,
-  // by the ID of the question. Messages never change, so whether a question is answered is read from its answer.
+  // labelled answers an agent offers the user; `answers` marks the user's response by the ID of the question, and
+  // `choice` holds its label when the user clicked a button. Messages never change, so whether a question is answered
+  // is read from its response.
   addMessage(transportId, from, text, conversationId = 'common', meta = {}) {
     /** @type {{ autoRouted?: boolean, attachment?: { type: string, title: string, html: string }, images?: {type: string, width: number, height: number, bytes?: number, data?: Buffer, key?: string, path?: string, name?: string}[], files?: (import('./uploads.mjs').UploadedFile | import('./uploads.mjs').StoredUploadReference)[], choices?: string[], answers?: number, choice?: string, turnConversationId?: string }} */
     const { autoRouted = false, attachment, images, files, choices, answers, choice, turnConversationId } = meta;

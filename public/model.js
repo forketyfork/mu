@@ -22,7 +22,6 @@ export function summarizeAgents(agents) {
   return {
     active: agents.filter((agent) => ['idle', 'working', 'blocked'].includes(agent.status)).length,
     working: agents.filter((agent) => agent.status === 'working').length,
-    attention: agents.filter((agent) => ['blocked', 'error'].includes(agent.status)).length,
     total: agents.length,
   };
 }
@@ -54,7 +53,7 @@ export function filterAgents(agents, filter, query) {
       const matchesStatus =
         filter === 'all' ||
         (filter === 'working' && agent.status === 'working') ||
-        (filter === 'attention' && ['blocked', 'error'].includes(agent.status)) ||
+        (filter === 'blocked' && ['blocked', 'error'].includes(agent.status)) ||
         (filter === 'finished' && ['done', 'stopped'].includes(agent.status));
       const matchesSearch =
         !search ||
@@ -197,8 +196,8 @@ export function conversationMessages(messages, conversationId) {
   return messages.filter((message) => message.conversationId === conversationId);
 }
 
-// The user's message that picked one of a question's choices. It follows the question in its conversation, so a
-// dashboard that holds the question holds its answer too.
+// The user's message that answered a question's choices, by button or in words. It follows the question in its
+// conversation, so a dashboard that holds the question holds its answer too.
 export function choiceAnswer(messages, question) {
   return (
     messages.find(
