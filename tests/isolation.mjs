@@ -59,9 +59,8 @@ export async function temporaryMuHome(t, root = ROOT) {
   return home;
 }
 
-// createApp derives its URL from the port, so it cannot take port 0; ask the system for a free one.
-// Overlapping test runs get different ports because the system hands out each port only after the
-// previous holder released it.
+// When a caller needs a port before it creates a server, ask the system for one. This listener is closed before return,
+// so the port is not reserved; createApp can bind port 0 and reports its actual address from start().
 export async function freePort() {
   const server = createServer();
   const port = await listenLocal(server);

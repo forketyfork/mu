@@ -255,7 +255,8 @@ export async function createApp({
   };
   const chat = chatFactory ? chatFactory(options) : new Chat(options);
   const evals = createEvals({ store, home: resolvedHome, root, runner: evalRunner ?? containerRunner(env, pricing) });
-  const url = `http://127.0.0.1:${port}`;
+  let boundPort = port;
+  let url = `http://127.0.0.1:${boundPort}`;
   const sockets = new AgentSockets({
     dataDir,
     handler: (request, response, binding) => handle(request, response, binding),
@@ -876,7 +877,7 @@ export async function createApp({
       if (binding) {
         if (request.headers.origin) throw bad('Browser requests are not accepted on an agent socket', 403);
       } else {
-        const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+        const allowedHosts = [`127.0.0.1:${boundPort}`, `localhost:${boundPort}`];
         if (!allowedHosts.includes(request.headers.host)) throw bad('Host must be the local Mu address', 403);
         if (!frameAsset) {
           if (request.headers.origin && !allowedHosts.map((host) => `http://${host}`).includes(request.headers.origin))
@@ -1603,13 +1604,33 @@ export async function createApp({
     dashboard,
     identity,
     sockets,
-    signInUrl: `${url}/?token=${identity.token}`,
+    get signInUrl() {
+      return `${url}/?token=${identity.token}`;
+    },
     async start() {
       await runner.sweepImages();
       await sweepPausedProcesses({ store });
       await new Promise((resolveListen, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => resolveListen());
+        server.listen(port, '127.0.0.1', () => {
+          try {
+            const address = server.address();
+            if (!address || typeof address === 'string') throw new Error('Mu did not bind a TCP port');
+            boundPort = address.port;
+            if (port === 0) {
+              url = `http://127.0.0.1:${boundPort}`;
+              runner.url = url;
+              lock.updatePort(boundPort);
+            }
+            resolveListen();
+          } catch (error) {
+            server.close((closeError) => {
+              reject(
+                closeError ? new AggregateError([error, closeError], 'Could not finish starting the Mu server') : error,
+              );
+            });
+          }
+        });
       });
       stopEventLoopMonitor = startSleepNotices({ store, chat, turnRecords: () => runner.turnRecords() });
       await pricing.start();
