@@ -125,6 +125,7 @@ function checkContext(step, keys) {
 
 export function checkStep(step, log, outline) {
   check(log.length < 150, 'An analysis holds at most 150 steps including revisions');
+  check(!log.some((item) => item.id === step.id), 'Step id already taken. Use a new id.');
   const steps = activeSteps(log);
   if (step.kind === 'revise' || step.kind === 'retract') {
     check(step.v === 1 && typeof step.id === 'string' && ID.test(step.id), 'Use v: 1 and a new lowercase id');

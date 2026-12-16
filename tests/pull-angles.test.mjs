@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkStep, questionText } from '../src/pull-steps.mjs';
+import { activeSteps } from '../public/pull-timeline.js';
 import { fetchPull } from '../src/pull-snapshot.mjs';
 import { sampleSteps, diff, metadata } from './pulls-fixture.mjs';
 
@@ -96,4 +97,16 @@ test('the context can be revised but not retracted, and a question about it carr
     /instead of retracting/,
   );
   assert.match(questionText('run', { question: 'Why?', target: item.id }, log, outline), /context background/);
+});
+
+test('an id belongs to one record of the log, whatever its kind, so no record can displace another', () => {
+  const context = record('context');
+  const overview = { ...record('overview'), id: context.id };
+  assert.throws(() => checkStep(overview, [context], outline), /already taken/);
+  assert.equal(activeSteps([context, overview]).length, 1, 'the collision is what makes a record vanish');
+  const revise = { v: 1, kind: 'revise', id: context.id, step: { ...context, scene: null } };
+  assert.throws(() => checkStep(revise, [context], outline), /already taken/);
+  const retract = { v: 1, kind: 'retract', id: context.id, target: 'save' };
+  assert.throws(() => checkStep(retract, [context, ...guide], outline), /already taken/);
+  checkStep({ ...revise, id: 'new-id' }, [context], outline);
 });
