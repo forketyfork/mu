@@ -860,3 +860,21 @@
     gap: var(--space-6px);
   }
 }
+
+.pr-topic-title {
+  margin: var(--space-24px) 0 0;
+}
+
+.pr-topic > details,
+.pr-extra > details {
+  margin-top: var(--space-12px);
+}
+
+#pulls .pr-note {
+  max-width: 80ch;
+  margin: var(--space-12px) var(--space-4px) 0;
+}
+
+.pr-extra > details {
+  margin-inline-start: var(--space-16px);
+}

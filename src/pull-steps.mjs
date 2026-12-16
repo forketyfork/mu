@@ -48,6 +48,7 @@ const limits = {
   overview: 1,
   claim: 40,
   route: 8,
+  other: 1,
   concern: 15,
   architecture: 1,
   scenario: 5,
@@ -88,6 +89,14 @@ function checkAngle(step, steps, outline, keys) {
   }
   shape(step, [...keys, 'scene']);
   checkScene(step.scene, 'no architectural change');
+}
+
+// The tests or the documentation that belong to one part of the change, with the reason they matter.
+function checkSupport(value, outline) {
+  shape(value, ['why', 'anchors']);
+  label(value.why, 'why', 240);
+  check(Array.isArray(value.anchors) && value.anchors.length >= 1 && value.anchors.length <= 50, 'Give 1–50 anchors');
+  for (const anchor of value.anchors) checkAnchor(anchor, outline);
 }
 
 function checkScene(scene, absence) {
@@ -173,6 +182,12 @@ function validate(step, steps, outline) {
     check(!missing.length, 'Before finish, write the missing records: ' + missing.join(', ') + '. See pr guide.');
     return;
   }
+  if (kind === 'other') {
+    shape(step, [...keys, 'tests', 'docs']);
+    check(step.tests !== undefined || step.docs !== undefined, 'Give tests, docs or both');
+    for (const part of [step.tests, step.docs]) if (part !== undefined) checkSupport(part, outline);
+    return;
+  }
   label(step.title, 'title');
   keys.push('title');
   if (kind === 'context') {
@@ -184,7 +199,8 @@ function validate(step, steps, outline) {
     label(step.before, 'before', 150);
     label(step.after, 'after', 150);
   } else if (kind === 'route') {
-    shape(step, [...keys, 'stops']);
+    shape(step, [...keys, 'stops', 'tests', 'docs']);
+    for (const part of [step.tests, step.docs]) if (part !== undefined) checkSupport(part, outline);
     check(Array.isArray(step.stops) && step.stops.length >= 2 && step.stops.length <= 8, 'A route needs 2–8 stops');
     for (const stop of step.stops) {
       shape(stop, ['claim', 'verb']);
