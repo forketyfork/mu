@@ -1,8 +1,12 @@
 import { anchorLabel } from './pull-diff.js';
-import { FRAME_PAGE, themeTokens } from './visuals-view.js';
 
-export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document }) {
-  let frame;
+export function missingNote(status, name) {
+  if (status === 'loading') return 'Loading analysis…';
+  if (status === 'working') return 'Waiting for the agent to add this view…';
+  return 'This analysis does not include the ' + name + ' view. Ask the agent to add it or choose Analyze again.';
+}
+
+export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab, document, diagram }) {
   let steps = [];
   let status = 'loading';
   const views = [];
@@ -15,41 +19,6 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
     panel.tabIndex = -1;
     addTab(name, kind, panel);
     views.push({ kind, name, panel, shown: [] });
-  }
-
-  function theme() {
-    frame?.contentWindow?.postMessage({ type: 'theme', tokens: themeTokens(document.documentElement) }, '*');
-  }
-  document.addEventListener('mu-theme-change', theme);
-  function dispose() {
-    document.removeEventListener('mu-theme-change', theme);
-    frame?.remove();
-  }
-
-  function diagram(item) {
-    const player = node('iframe', 'pr-scene');
-    player.title = item.title;
-    player.setAttribute('sandbox', 'allow-scripts');
-    player.src = FRAME_PAGE;
-    player.addEventListener(
-      'load',
-      () => {
-        // A single line of JSON inside a fixed fence keeps every label inside the scene.
-        const body = '~~~scene\n' + JSON.stringify(item.scene) + '\n~~~';
-        player.contentWindow.postMessage(
-          {
-            type: 'render',
-            fitScene: true,
-            tokens: themeTokens(document.documentElement),
-            sections: [{ id: item.id, rev: 1, body }],
-          },
-          '*',
-        );
-      },
-      { once: true },
-    );
-    frame = player;
-    return player;
   }
 
   function pair(left, leftText, right, rightText) {
@@ -105,15 +74,9 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
     const { kind, name, panel } = view;
     const items = steps.filter((s) => s.kind === kind);
     if (!items.length) {
-      if (kind === 'architecture') frame = null;
       const focus = panel.contains(document.activeElement);
       view.shown = [];
-      const note =
-        status === 'loading'
-          ? 'Loading analysis…'
-          : status === 'working'
-            ? 'Waiting for the agent to add this view…'
-            : 'This analysis does not include the ' + name + ' view. Ask the agent to add it or choose Analyze again.';
+      const note = missingNote(status, name);
       if (panel.textContent !== note) panel.replaceChildren(node('p', 'pr-empty', note));
       if (focus) panel.focus({ preventScroll: true });
       return;
@@ -123,7 +86,6 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
     const shown = [...items, ...groups.flat()];
     if (view.shown.length === shown.length && shown.every((s, i) => view.shown[i] === s)) return;
     view.shown = shown;
-    if (kind === 'architecture') frame = null;
     const focus = panel.contains(document.activeElement);
     const body = node('div', 'pr-angle-body');
     if (kind === 'check')
@@ -134,5 +96,5 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
     panel.replaceChildren(body);
     if (focus) panel.focus({ preventScroll: true });
   }
-  return { render, dispose };
+  return { render };
 }

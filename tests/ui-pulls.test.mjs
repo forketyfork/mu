@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture, initialState, settle } from './ui-fixture.mjs';
 import { readingOrder } from '../public/pull-story.js';
 import { fetchPull } from '../src/pull-snapshot.mjs';
-import { url, metadata, diff, sampleSteps } from './pulls-fixture.mjs';
+import { url, metadata, diff, sampleSteps, guideSteps } from './pulls-fixture.mjs';
 
 test('both layouts decorate PR links in chat and tasks without making controls from arbitrary text', async (t) => {
   const initial = initialState();
@@ -60,7 +60,7 @@ async function openGuide(t, steps, changes = [], run = { status: 'complete', rea
 }
 
 test('only further implementation ranges belong under Additional evidence', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   steps[1].anchors.push(...steps[2].anchors);
   const { $ } = await openGuide(t, steps);
   const extra = $('.pr-evidence');
@@ -73,7 +73,7 @@ test('only further implementation ranges belong under Additional evidence', asyn
 });
 
 test('docs and tests in mixed citations never displace code or appear as additional evidence', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const claim = steps[1];
   claim.anchors.unshift(...steps[2].anchors, ...claim.tests);
   claim.tests = [];
@@ -103,7 +103,7 @@ test('docs and tests in mixed citations never displace code or appear as additio
 });
 
 test('uncited docs and test hunks get their own closed sections and full diff links', async (t) => {
-  const steps = (await sampleSteps()).slice(0, 2);
+  const steps = (await guideSteps()).slice(0, 2);
   delete steps[1].tests;
   const { $ } = await openGuide(t, steps, [], undefined, [
     'editor.js',
@@ -124,7 +124,7 @@ test('uncited docs and test hunks get their own closed sections and full diff li
 });
 
 test('the guide shows cited lines, keeps tests folded, opens the full diff and asks about ranges and steps', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const { $, window, sent } = await openGuide(t, steps);
   assert.equal($('#pulls h1').textContent, metadata.title);
   assert.equal($('#pulls img, #pulls script'), null);
@@ -159,7 +159,7 @@ test('the guide shows cited lines, keeps tests folded, opens the full diff and a
 });
 
 test('angles share live guide claims, test ranges and question addresses, keeping diagram state across tabs', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const scenario = steps.find((s) => s.kind === 'scenario');
   const { $, window, sent } = await openGuide(t, steps, [
     { kind: 'revise', step: { ...scenario, basis: 'inference', after: 'May restore <img src=x>' } },
@@ -197,7 +197,7 @@ test('angles share live guide claims, test ranges and question addresses, keepin
 });
 
 test('an explicit architecture assessment is distinct from a saved or unfinished run with no assessment', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const architecture = steps.find((s) => s.kind === 'architecture');
   architecture.scene = null;
   architecture.why = 'Only labels changed.';
@@ -217,7 +217,7 @@ test('an explicit architecture assessment is distinct from a saved or unfinished
 });
 
 test('a short guide marks the chosen step even when there is no room to scroll it to the top', async (t) => {
-  const { $ } = await openGuide(t, await sampleSteps());
+  const { $ } = await openGuide(t, await guideSteps());
   for (const [i, id] of ['save', 'restore'].entries()) {
     const card = $('[data-step="' + id + '"]');
     card.getBoundingClientRect = () => ({ top: 100 + i * 160, bottom: 260 + i * 160 });
@@ -227,7 +227,7 @@ test('a short guide marks the chosen step even when there is no room to scroll i
 });
 
 test('saved guides fold mixed test paths, prioritize uncertain changes and keep open evidence across updates', async (t) => {
-  const steps = await sampleSteps();
+  const steps = await guideSteps();
   const claim = steps[1];
   claim.anchors.unshift(...claim.tests);
   delete claim.tests;
@@ -281,4 +281,66 @@ test('before the first step the guide shows the fetched snapshot and real file r
   const failed = await openGuide(t, [], [], { status: 'error', read: [], error: 'Could not start the worker' });
   assert.equal(failed.$('.pr-wait'), null);
   assert.match(failed.$('.pr-guide-status').textContent, /Could not start the worker/);
+});
+
+test('the context opens first with its terms and diagram, and a reader can ask about it', async (t) => {
+  const steps = await sampleSteps();
+  const context = steps.find((s) => s.kind === 'context');
+  const { $, window, sent } = await openGuide(t, steps);
+  const all = (selector) => [...window.document.querySelectorAll(selector)];
+  const tabs = all('.pr-tabs .pr-tab').map((tab) => tab.textContent.replace(/ · .*/, ''));
+  assert.deepEqual(tabs, ['Context', 'Guide', 'Architecture', 'Scenarios', 'Checks', 'Full diff']);
+  assert.equal($('.pr-context-tab').getAttribute('aria-pressed'), 'true');
+  assert.equal($('.pr-guide').hidden, true);
+  assert.equal($('.pr-angle-context').hidden, false);
+  assert.equal($('.pr-angle-context h2').textContent, context.title);
+  assert.deepEqual(
+    all('.pr-angle-context .pr-angle-item > p').map((p) => p.textContent),
+    context.background,
+  );
+  assert.deepEqual(
+    all('.pr-terms dt').map((dt) => dt.textContent),
+    context.terms.map((item) => item.term),
+  );
+  assert.equal($('.pr-angle-context .pr-scene').getAttribute('sandbox'), 'allow-scripts');
+  $('.pr-angle-context .pr-action').click();
+  assert.equal($('.pr-quote').textContent, context.title);
+  assert.equal($('.pr-excerpt').textContent, context.background[0]);
+  $('.pr-ask textarea').value = 'What is a draft?';
+  $('.pr-ask button').click();
+  await settle();
+  assert.deepEqual(sent, [{ question: 'What is a draft?', target: context.id }]);
+});
+
+test('a context without a diagram or terms shows only its text', async (t) => {
+  const steps = await sampleSteps();
+  const context = steps.find((s) => s.kind === 'context');
+  Object.assign(context, { scene: null, terms: [] });
+  const { $ } = await openGuide(t, steps);
+  assert.equal($('.pr-angle-context .pr-scene'), null);
+  assert.equal($('.pr-angle-context .pr-terms'), null);
+  assert.match($('.pr-angle-context').textContent, /page reload lost it/);
+});
+
+test('an analysis without context opens on the guide, and a running one waits on the context tab', async (t) => {
+  const old = await openGuide(t, await guideSteps());
+  assert.equal(old.$('.pr-guide').hidden, false);
+  assert.equal(old.$('.pr-context-tab').getAttribute('aria-pressed'), 'false');
+  old.$('.pr-context-tab').click();
+  assert.match(old.$('.pr-angle-context').textContent, /does not include the Context view/);
+  const running = await openGuide(t, [], [], { status: 'working', read: [] });
+  assert.equal(running.$('.pr-angle-context').hidden, false);
+  assert.match(running.$('.pr-angle-context').textContent, /Waiting/);
+});
+
+test('a run that ends without context moves a waiting reader to the guide but not one who chose a tab', async (t) => {
+  const waiting = { status: 'working', read: [] };
+  const first = await openGuide(t, [], [], waiting);
+  const chosen = await openGuide(t, [], [], waiting);
+  chosen.$('.pr-check-tab').click();
+  waiting.status = 'complete';
+  await new Promise((resolve) => chosen.window.setTimeout(resolve, 1200));
+  assert.equal(first.$('.pr-guide').hidden, false);
+  assert.equal(chosen.$('.pr-angle-check').hidden, false);
+  assert.equal(chosen.$('.pr-guide').hidden, true);
 });
