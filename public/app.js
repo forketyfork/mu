@@ -1383,7 +1383,6 @@ function renderMetrics() {
   $('active-detail').textContent = `${summary.total} ${summary.total === 1 ? 'agent' : 'agents'} in your team`;
   const tasks = Array.isArray(state.tasks) ? state.tasks.filter((task) => visible('tasks', task)) : [];
   const working = tasksOfAgents(tasks, agents, ['working']);
-  const attention = tasksOfAgents(tasks, agents, ['blocked', 'error']);
   $('active-list').replaceChildren(
     ...inlineList(
       agents
@@ -1393,9 +1392,6 @@ function renderMetrics() {
   );
   $('working-count').textContent = working.length;
   $('working-list').replaceChildren(...working.map(taskItem));
-  $('attention-count').textContent = attention.length;
-  $('attention-list').replaceChildren(...attention.map(taskItem));
-  $('attention-detail').textContent = summary.attention ? 'Blocked or error' : 'No blockers';
   $('team-count').textContent = summary.total;
 }
 

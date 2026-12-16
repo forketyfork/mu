@@ -476,6 +476,33 @@ export async function createApp({
       console.error(`Could not post in ${conversationId}: ${error.message}\n${text}`);
     }
   };
+  const notifyBlockedWorker = async (agent) => {
+    const reportConversationId = runner.active.get(agent.id)?.conversationId ?? agent.conversationId;
+    const reportConversation = store.conversation(reportConversationId);
+    const conversationId = reportConversation?.members.includes('lead') ? reportConversationId : 'dm-lead';
+    const taskIds = tasks
+      .list()
+      .filter(
+        (task) =>
+          task.conversationId === reportConversationId &&
+          task.status !== 'verified' &&
+          task.agentIds.includes(agent.id),
+      )
+      .map((task) => task.id);
+    const taskText = taskIds.length ? ` on ${taskIds.map((id) => `task \`${id}\``).join(', ')}` : '';
+    if (!store.conversation(conversationId)?.members.includes('lead'))
+      throw bad('Cannot notify @lead that this worker is blocked because the lead chat is unavailable.', 503);
+    try {
+      await chat.send(
+        'system',
+        `@lead Worker ${agent.id} is blocked${taskText}. Read its latest report and decide the next step.`,
+        conversationId,
+        { transportId: `blocked:${agent.id}:${agent.updatedAt}` },
+      );
+    } catch (error) {
+      throw bad(`Could not notify @lead that @${agent.id} is blocked: ${error.message}`, 503);
+    }
+  };
   const working = (except) =>
     store
       .agents()
@@ -1407,6 +1434,7 @@ export async function createApp({
           const input = await body(request),
             patch = {};
           const from = actor(request, input);
+          const current = store.agent(id);
           if (store.agent(id).analysis && Object.keys(input).some((key) => !['from', 'status'].includes(key)))
             throw bad('Analysis workers have a fixed configuration', 403);
           for (const key of Object.keys(input))
@@ -1497,6 +1525,8 @@ export async function createApp({
             tasks.guardAgentStop(from, id);
             runner.stop(id);
           }
+          if (input.status === 'blocked' && from === id && current.role === 'worker' && current.status !== 'blocked')
+            await notifyBlockedWorker(current);
           const agent = store.updateAgent(id, patch);
           runner.kick();
           return send(response, 200, agent);

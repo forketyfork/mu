@@ -22,7 +22,6 @@ export function summarizeAgents(agents) {
   return {
     active: agents.filter((agent) => ['idle', 'working', 'blocked'].includes(agent.status)).length,
     working: agents.filter((agent) => agent.status === 'working').length,
-    attention: agents.filter((agent) => ['blocked', 'error'].includes(agent.status)).length,
     total: agents.length,
   };
 }
@@ -54,7 +53,7 @@ export function filterAgents(agents, filter, query) {
       const matchesStatus =
         filter === 'all' ||
         (filter === 'working' && agent.status === 'working') ||
-        (filter === 'attention' && ['blocked', 'error'].includes(agent.status)) ||
+        (filter === 'blocked' && ['blocked', 'error'].includes(agent.status)) ||
         (filter === 'finished' && ['done', 'stopped'].includes(agent.status));
       const matchesSearch =
         !search ||
