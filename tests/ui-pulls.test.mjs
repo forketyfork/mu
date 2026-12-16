@@ -414,3 +414,60 @@ test('tests and documentation that fit no topic are explained under Also changed
   assert.match(group.querySelector('code').textContent, /reloadAfterEdit/);
   assert.equal($('.pr-reading > .pr-tests'), null);
 });
+
+test('overlapping ranges of one hunk fold as one range that keeps every cited line', async (t) => {
+  const steps = await guideSteps();
+  const route = steps.find((s) => s.kind === 'route');
+  const claim = steps.find((s) => s.id === 'save');
+  route.tests = {
+    why: 'The first lines of the edit.',
+    anchors: [{ file: 1, hunk: 1, side: 'new', start: 1, end: 2 }],
+  };
+  claim.tests = [{ file: 1, hunk: 1, side: 'new', start: 2, end: 3 }];
+  const { $ } = await openGuide(t, steps);
+  const tests = $('.pr-topic > .pr-tests');
+  assert.equal(tests.querySelector('.pr-count').textContent, '1');
+  tests.querySelector('summary').click();
+  await settle();
+  const previews = tests.querySelectorAll('.pr-preview');
+  assert.equal(previews.length, 1);
+  assert.match(previews[0].querySelector('strong').textContent, /new 1–3/);
+  assert.equal(previews[0].querySelectorAll('.pr-line').length, 3);
+});
+
+test('a route outside the topics still explains its tests under Also changed', async (t) => {
+  const steps = await guideSteps();
+  const first = steps.find((s) => s.kind === 'route');
+  steps.splice(steps.indexOf(first) + 1, 0, {
+    ...first,
+    id: 'again',
+    title: 'Once more',
+    tests: { why: 'Covers a second look at the reload.', anchors: first.tests.anchors },
+  });
+  const { $, window } = await openGuide(t, steps);
+  assert.equal(
+    window.document.querySelectorAll('.pr-topic').length,
+    1,
+    'the second route has no claim left for a topic of its own',
+  );
+  const more = $('.pr-reading > .pr-extra');
+  more.querySelector('summary').click();
+  const group = more.querySelector('.pr-tests');
+  group.querySelector('summary').click();
+  await settle();
+  assert.equal(group.querySelector('.pr-note').textContent, 'Once more · Covers a second look at the reload.');
+  assert.match(group.querySelector('code').textContent, /reloadAfterEdit/);
+});
+
+test('a saved run that cites tests only in its claims folds them under the topic without a note', async (t) => {
+  const steps = await guideSteps();
+  const route = steps.find((s) => s.kind === 'route');
+  route.tests = undefined;
+  const { $ } = await openGuide(t, steps);
+  const tests = $('.pr-topic > .pr-tests');
+  tests.querySelector('summary').click();
+  await settle();
+  assert.equal(tests.querySelector('.pr-note'), null);
+  assert.match(tests.querySelector('code').textContent, /reloadAfterEdit/);
+  assert.equal($('.pr-reading > .pr-tests, .pr-reading > .pr-docs'), null);
+});

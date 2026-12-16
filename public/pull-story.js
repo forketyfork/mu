@@ -74,14 +74,34 @@ function citedTests(step) {
   return Array.isArray(step.tests) ? step.tests : [];
 }
 
-// Test and documentation ranges of one part of the change, each shown once, with the explanation the worker gave.
+// The range that covers two overlapping anchors, so that no cited line drops out of the fold.
+function cover(a, b) {
+  if (!a.hunk || !b.hunk) return { file: a.file };
+  if (!a.side || !b.side) return { file: a.file, hunk: a.hunk };
+  return { file: a.file, hunk: a.hunk, side: a.side, start: Math.min(a.start, b.start), end: Math.max(a.end, b.end) };
+}
+
+// Test and documentation ranges of one part of the change, each line shown once, with the explanations the
+// worker gave. A note is a route or the other record; a route outside the topics names itself.
 function supportFor(items, notes, pr) {
-  const groups = { tests: { why: notes?.tests?.why, items: [] }, docs: { why: notes?.docs?.why, items: [] } };
-  function add(kind, a) {
-    if (!groups[kind].items.some((known) => overlaps(known, a))) groups[kind].items.push(a);
+  const groups = { tests: { notes: [], items: [] }, docs: { notes: [], items: [] } };
+  function add(kind, anchor) {
+    const list = groups[kind].items;
+    let merged = anchor;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (!overlaps(list[i], merged)) continue;
+      merged = cover(list[i], merged);
+      list.splice(i, 1);
+    }
+    list.push(merged);
   }
-  for (const a of notes?.tests?.anchors ?? []) add('tests', a);
-  for (const a of notes?.docs?.anchors ?? []) add('docs', a);
+  for (const note of notes) {
+    for (const kind of ['tests', 'docs']) {
+      if (!note[kind]) continue;
+      groups[kind].notes.push({ title: note.named ? note.title : '', why: note[kind].why });
+      for (const a of note[kind].anchors) add(kind, a);
+    }
+  }
   for (const item of items) {
     const { tests, docs } = evidence(item, pr);
     for (const a of tests) add('tests', a);
@@ -205,14 +225,19 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
   }
   // Open folds survive the rebuild that every new step causes.
   const opened = new Set();
-  function fold(title, style, items, { why = '', key }) {
+  function fold(title, style, items, { notes = [], key }) {
     const name = pr.files[items[0].file - 1].path.split('/').at(-1);
     const details = disclosure(title, style, items.length, name);
     let filled = false;
     function fill() {
       if (filled || !details.open) return;
       filled = true;
-      if (why) details.append(node('p', 'pr-note', why));
+      for (const { title: route, why } of notes) {
+        const note = node('p', 'pr-note');
+        if (route) note.append(node('strong', '', route + ' · '));
+        note.append(why);
+        details.append(note);
+      }
       for (const a of items) details.append(preview(a));
     }
     details.addEventListener('toggle', () => {
@@ -232,8 +257,8 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       ['tests', 'Tests'],
       ['docs', 'Documentation'],
     ]) {
-      const { items, why } = groups[kind];
-      if (items.length) parent.append(fold(title, 'pr-' + kind, items, { why, key: scope + '|' + kind }));
+      const { items, notes } = groups[kind];
+      if (items.length) parent.append(fold(title, 'pr-' + kind, items, { notes, key: scope + '|' + kind }));
     }
   }
   function build(item) {
@@ -345,12 +370,13 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       part.append(node('h2', 'pr-topic-title', title));
       body.append(part);
       for (const item of items) entry(item.title, add(item, part));
-      supporting(part, supportFor(items, route, pr), title);
+      supporting(part, supportFor(items, route ? [route] : [], pr), title);
     }
     const remaining = remainingEvidence(steps, pr.outline);
+    const rest = steps.find((s) => s.kind === 'other');
     const other = supportFor(
       extra,
-      steps.find((s) => s.kind === 'other'),
+      [...(rest ? [rest] : []), ...extraRoutes.map((route) => ({ ...route, named: true }))],
       pr,
     );
     other.tests.items.push(...remaining.tests);

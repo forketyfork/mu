@@ -114,7 +114,12 @@ test('an id belongs to one record of the log, whatever its kind, so no record ca
 test('a route explains its tests and documentation, and one record covers what fits no route', () => {
   const route = record('route');
   const part = { why: 'It reloads a saved draft.', anchors: [{ file: 3, hunk: 1, side: 'new', start: 1, end: 1 }] };
-  const submit = (change) => checkStep({ ...route, ...change }, guide, outline);
+  const submit = (change) =>
+    checkStep(
+      { ...route, ...change },
+      guide.filter((s) => s !== route),
+      outline,
+    );
   submit({ tests: part, docs: { ...part, anchors: [{ file: 1 }] } });
   assert.throws(() => submit({ tests: { ...part, why: '' } }), /why/);
   assert.throws(() => submit({ tests: { ...part, why: 'x'.repeat(241) } }), /why/);
