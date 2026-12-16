@@ -2,9 +2,20 @@
 // reveal it in Finder. The endpoints run a local command on a click in a browser, so every decision here is made on
 // the server and refuses by default. See "Local file links" in docs/architecture.md.
 import { execFile } from 'node:child_process';
-import { mkdir, opendir, realpath, rm, stat as statPath, writeFile } from 'node:fs/promises';
+import {
+  link as linkPath,
+  lstat,
+  mkdir,
+  mkdtemp,
+  opendir,
+  readdir,
+  realpath,
+  rm,
+  stat as statPath,
+  writeFile,
+} from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, extname, join, normalize } from 'node:path';
+import { basename, extname, join, normalize, resolve } from 'node:path';
 import { httpError as bad } from './http-error.mjs';
 
 const OPEN = '/usr/bin/open';
@@ -21,10 +32,24 @@ const CHECK_CONCURRENCY = 2;
 const RUNNER_APPLICATIONS = new Set([
   'Terminal.app',
   'iTerm.app',
+  'Warp.app',
+  'Ghostty.app',
+  'kitty.app',
+  'Alacritty.app',
+  'WezTerm.app',
+  'Hyper.app',
+  'Tabby.app',
+  'Python Launcher.app',
   'Script Editor.app',
   'Automator.app',
   'Shortcuts.app',
 ]);
+// The folders that the applications of the system and of the user live in. Launch Services answers for a type that
+// no installed application claims with any application that was registered for it, and a program in a workspace that
+// a message names can be registered by being shown in Finder, so an application elsewhere is not trusted to open anything.
+const APPLICATION_FOLDERS = ['/Applications/', '/System/Applications/', '/System/Library/CoreServices/'];
+// A staged file stays for a day, so that a viewer that is still open on it keeps a name that is there.
+const STAGED_KEEP_MS = 24 * 3600 * 1000;
 
 // Opening a file asks Launch Services for its default application, as a double click does. That is safe only for
 // types whose default application displays them. The list is closed on purpose: a type that is not here, including
@@ -77,6 +102,8 @@ export async function inspectLocalPath(input, home) {
   }
   if (!stat.isFile() && !stat.isDirectory()) throw bad(`${path} is neither a file nor a folder`, 400);
   // Launch Services decides by the name of the target, so a link is judged by what it points to.
+  if (/[\p{Cc}\p{Cf}]/u.test(basename(real)))
+    throw bad(`${path} points to a name with control or formatting characters`);
   const extension = extname(basename(real)).toLowerCase();
   const kind = stat.isDirectory() ? 'directory' : 'file';
   let reason;
@@ -115,38 +142,67 @@ export function defaultApplication(probe) {
 }
 
 /**
- * @param {{ platform?: string, home?: string, run?: RunOpen, probeDir: string, defaultApp?: typeof defaultApplication, inspect?: typeof inspectLocalPath, checkBudgetMs?: number }} options
- * `probeDir` is a directory of Mu's own for the probes that tell the default application of a type.
+ * @param {{ platform?: string, home?: string, run?: RunOpen, directory: string, defaultApp?: typeof defaultApplication, inspect?: typeof inspectLocalPath, link?: typeof linkPath, checkBudgetMs?: number }} options
+ * `directory` is Mu's own: `probes/` holds the files that tell the default application of a type, and `opened/` the files
+ * that are being opened.
  */
 export function createLocalFiles({
   platform = process.platform,
   home = homedir(),
   run = execFile,
-  probeDir,
+  directory,
   defaultApp = defaultApplication,
   inspect = inspectLocalPath,
+  link = linkPath,
   checkBudgetMs = CHECK_BUDGET_MS,
 }) {
   // `open` and Finder exist on macOS only. On another system Mu would have to guess at a desktop's opener, and a
   // wrong guess runs the wrong program, so the dashboard offers no file chips there.
   const supported = platform === 'darwin';
+  const probes = join(directory, 'probes');
+  const opened = join(directory, 'opened');
+  const applicationFolders = [...APPLICATION_FOLDERS, `${join(home, 'Applications')}/`];
+
+  // Entries of `opened/` that only name a file that is still where it was are no longer needed; one that holds a file
+  // with no other name may hold what a viewer saved by replacing it, and stays.
+  const pruneOnce = async () => {
+    const cutoff = Date.now() - STAGED_KEEP_MS;
+    for (const name of await readdir(opened)) {
+      const folder = join(opened, name);
+      if ((await lstat(folder)).mtimeMs > cutoff) continue;
+      const files = await Promise.all((await readdir(folder)).map((file) => lstat(join(folder, file))));
+      if (files.every((file) => file.nlink > 1)) await rm(folder, { recursive: true });
+    }
+  };
+  let pruned = Promise.resolve();
+  const prune = () => (pruned = pruned.catch(() => {}).then(pruneOnce));
+
   const ready = supported
-    ? rm(probeDir, { recursive: true, force: true }).then(() => mkdir(probeDir, { recursive: true, mode: 0o700 }))
+    ? rm(probes, { recursive: true, force: true })
+        .then(() =>
+          Promise.all([
+            mkdir(probes, { recursive: true, mode: 0o700 }),
+            mkdir(opened, { recursive: true, mode: 0o700 }),
+          ]),
+        )
+        .then(prune)
     : Promise.resolve();
 
   let running = 0;
   /** @type {(() => void)[]} */
   const queue = [];
   // Resolving a path is a call into the file system, and the thread pool that serves it is shared with the rest of the
-  // service, so only a few run at a time, across all requests.
-  const limited = async (task) => {
-    if (running >= CHECK_CONCURRENCY) await new Promise((resolve) => queue.push(() => resolve(undefined)));
-    running += 1;
+  // service, so only a few run at a time, across all requests. A finished lookup hands its place to the next in line,
+  // which skips its task when the request that wanted it has already been answered.
+  const limited = async (task, abandoned) => {
+    if (running < CHECK_CONCURRENCY) running += 1;
+    else await new Promise((resolve) => queue.push(() => resolve(undefined)));
     try {
-      return await task();
+      return abandoned.value ? undefined : await task();
     } finally {
-      running -= 1;
-      queue.shift()?.();
+      const next = queue.shift();
+      if (next) next();
+      else running -= 1;
     }
   };
 
@@ -155,6 +211,7 @@ export function createLocalFiles({
       throw bad(`paths must be an array of at most ${MAX_CHECKED_PATHS} paths`);
     if (!supported) return { supported, files: [] };
     const files = input.paths.map(() => null);
+    const abandoned = { value: false };
     const inspections = input.paths.map((path, index) =>
       limited(async () => {
         try {
@@ -164,7 +221,7 @@ export function createLocalFiles({
           // A path the viewer cannot use, or that is no path at all, stays plain text.
           if (!(error.status >= 400 && error.status < 500)) throw error;
         }
-      }),
+      }, abandoned),
     );
     /** @type {NodeJS.Timeout | undefined} */
     let timer;
@@ -175,6 +232,7 @@ export function createLocalFiles({
       await Promise.race([Promise.all(inspections), expired]);
     } finally {
       clearTimeout(timer);
+      abandoned.value = true;
       // A path that is still being resolved stays text, and its late failure is not an error of this request.
       for (const inspection of inspections) inspection.catch(() => {});
     }
@@ -182,28 +240,67 @@ export function createLocalFiles({
   };
 
   // `open` resolves its argument by name some tens of milliseconds after it starts, and Launch Services decides the
-  // application at that moment, from the file's own extended attributes as well as its name, and runs an application
-  // that the name has come to point to. Anything that another process can rename, replace or annotate in that time must
-  // not choose what runs:
+  // application at that moment, from the file's own extended attributes as well as its name, and opens whatever the
+  // name has come to point to. Anything that another process can rename, replace or annotate in that time must not
+  // choose what is opened, or what opens it:
   // - A file is opened with `open -a APPLICATION`, the application that the type has by default (read for a probe of
   //   Mu's own, not for the file). With an explicit application, a replaced path is a document for it and nothing else,
   //   whatever the file's own binding or mode says (measured on macOS). A type with no application, or one that runs
   //   documents, is not opened.
+  // - It is opened by a hard link that Mu made in its own folder, so that what the application gets is the file that
+  //   Mu checked and not what the path names a moment later: an editor takes a folder as a project, and a folder can
+  //   be put in place of the file in time. A link names a file and never a folder, and macOS refuses to link a folder.
   // - A folder is not opened at all. Finder shows it when the first item in it is revealed, and revealing selects
   //   and never runs anything, whatever the path has become.
   const applicationOf = async (file) => {
     const extension = extname(basename(file.real)).toLowerCase();
     await ready;
-    const probe = join(probeDir, `probe${extension}`);
+    const probe = join(probes, `probe${extension}`);
     await writeFile(probe, '', { flag: 'a', mode: 0o600 });
     const application = await defaultApp(probe);
     const refuse = (why) => {
       throw bad(`Mu cannot open ${file.path}: ${why}. Reveal it in Finder instead.`, 409);
     };
     if (!application) refuse(`no application is set to open ${extension} files`);
-    if (!application.startsWith('/') || !application.endsWith('.app')) refuse('macOS named no application for it');
+    if (!application.startsWith('/') || !application.endsWith('.app') || resolve(application) !== application)
+      refuse('macOS named no application for it');
+    if (!applicationFolders.some((folder) => application.startsWith(folder)))
+      refuse(`${application} is not in an applications folder`);
     if (RUNNER_APPLICATIONS.has(basename(application))) refuse(`${basename(application)} would run it`);
     return application;
+  };
+
+  /**
+   * The folder of `opened/` that holds the link, and the link.
+   * @param {LocalFile & { real: string }} file
+   */
+  const stage = async (file) => {
+    await ready;
+    await prune();
+    const folder = await mkdtemp(join(opened, 'open-'));
+    const staged = join(folder, basename(file.real));
+    const refuse = (why) =>
+      bad(
+        `Mu cannot open ${file.path}: ${why}, so it cannot be sure which file it opens. Reveal it in Finder instead.`,
+        409,
+      );
+    try {
+      try {
+        await link(file.real, staged);
+      } catch (error) {
+        throw refuse(
+          error.code === 'EXDEV'
+            ? 'it is on another volume than the data folder of Mu'
+            : `it could not be linked into the data folder of Mu (${error.code ?? error.message})`,
+        );
+      }
+      const pinned = await lstat(staged);
+      if (!pinned.isFile() || pinned.mode & 0o111) throw refuse('it was replaced while Mu prepared it');
+      return { folder, staged };
+    } catch (error) {
+      await rm(folder, { recursive: true, force: true });
+      throw error;
+    }
   };
 
   // The loop closes the directory when it ends and when it returns early.
@@ -221,15 +318,25 @@ export function createLocalFiles({
       throw bad(`Mu does not open ${file.path}: ${file.reason}. Reveal it in Finder instead.`, 403);
     // The path is absolute, so it cannot read as an option; the `--` states that to `open` as well. No shell reads it.
     let args;
+    let staged = null;
     if (input.action === 'reveal') args = ['-R', '--', file.real];
-    else if (file.kind === 'file') args = ['-a', await applicationOf(file), '--', file.real];
-    else args = ['-R', '--', (await firstItem(file.real)) ?? file.real];
-    await new Promise((resolve, reject) => {
-      run(OPEN, args, { timeout: OPEN_TIMEOUT_MS }, (error, _stdout, stderr) => {
-        if (error) reject(bad(`open failed for ${file.path}: ${String(stderr || error.message).trim()}`, 502));
-        else resolve(undefined);
+    else if (file.kind === 'file') {
+      const application = await applicationOf(file);
+      staged = await stage(file);
+      args = ['-a', application, '--', staged.staged];
+    } else args = ['-R', '--', (await firstItem(file.real)) ?? file.real];
+    try {
+      await new Promise((resolve, reject) => {
+        run(OPEN, args, { timeout: OPEN_TIMEOUT_MS }, (error, _stdout, stderr) => {
+          if (error) reject(bad(`open failed for ${file.path}: ${String(stderr || error.message).trim()}`, 502));
+          else resolve(undefined);
+        });
       });
-    });
+    } catch (error) {
+      // No application got the link.
+      if (staged) await rm(staged.folder, { recursive: true, force: true });
+      throw error;
+    }
     return { ok: true, action: input.action, path: file.path };
   };
 

@@ -4,6 +4,7 @@
 // protocol. It is not part of `npm test`, because it needs Google Chrome; `npm run test:browser` runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, ROOT } from '../../src/server.mjs';
@@ -108,7 +109,9 @@ test('a path in a message opens or reveals its item from the dashboard, and an e
   await until('open', () => runs.length === 1 || undefined);
   await evaluate(`document.querySelectorAll('#messages .local-file-reveal')[2].click()`);
   await until('reveal', () => runs.length === 2 || undefined);
-  assert.deepEqual(runs[0], ['/usr/bin/open', '-a', '/System/Applications/QuickTime Player.app', '--', video]);
+  assert.deepEqual(runs[0].slice(0, 4), ['/usr/bin/open', '-a', '/System/Applications/QuickTime Player.app', '--']);
+  assert.notEqual(runs[0][4], video, 'the application gets a link that Mu made, not the path of the agent');
+  assert.equal(statSync(runs[0][4]).ino, statSync(video).ino, 'to the file that Mu checked');
   assert.deepEqual(runs[1], ['/usr/bin/open', '-R', '--', script]);
 
   // Whatever script runs in the page, a request to open the executable is refused.

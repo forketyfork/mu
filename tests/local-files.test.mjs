@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
-import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { chmod, mkdir, readFile, rename, symlink, utimes, writeFile } from 'node:fs/promises';
+import { dirname, extname, join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { createLocalFiles, defaultApplication, inspectLocalPath } from '../src/local-files.mjs';
 import { userHeaders } from './identity-fixture.mjs';
@@ -156,7 +156,7 @@ async function service(t, { platform = 'darwin', failure = null, defaultApp = ap
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
-  return { app, at, call, runs, origin, probes: join(dataDir, 'local-open') };
+  return { app, at, call, runs, origin, directory: join(dataDir, 'local-open') };
 }
 
 test('the dashboard checks which paths exist and what it may open', async (t) => {
@@ -183,8 +183,17 @@ test('the dashboard checks which paths exist and what it may open', async (t) =>
   assert.equal((await call('/api/local-files/check', { paths: 'x' })).status, 400);
 });
 
+// The file that an application is given: a link that Mu made, to the very file it checked.
+const stagedIn = (directory, original, args) => {
+  const staged = args[3];
+  assert.equal(dirname(dirname(staged)), join(directory, 'opened'), 'in a folder of Mu of its own');
+  assert.equal(statSync(staged).ino, statSync(original).ino, 'the same file as the one that was checked');
+  assert.equal(staged.slice(staged.lastIndexOf('/') + 1), original.slice(original.lastIndexOf('/') + 1));
+  return staged;
+};
+
 test('a file opens with the application that its type has, named by Mu and not by the file', async (t) => {
-  const { at, call, runs, probes } = await service(t);
+  const { at, call, runs, directory } = await service(t);
   assert.equal((await call('/api/local-files/open', { path: at('docs/demo.mp4'), action: 'open' })).status, 200);
   assert.equal((await call('/api/local-files/open', { path: at('docs/demo.mp4'), action: 'reveal' })).status, 200);
   assert.equal((await call('/api/local-files/open', { path: '~/notes.txt', action: 'open' })).status, 200);
@@ -193,18 +202,170 @@ test('a file opens with the application that its type has, named by Mu and not b
     runs.map(({ command }) => command),
     Array(4).fill('/usr/bin/open'),
   );
-  assert.deepEqual(
-    runs.map(({ args }) => args),
-    [
-      ['-a', '/Applications/VLC.app', '--', at('docs/demo.mp4')],
-      ['-R', '--', at('docs/demo.mp4')],
-      ['-a', '/System/Applications/TextEdit.app', '--', at('notes.txt')],
-      ['-a', '/System/Applications/TextEdit.app', '--', at('notes.txt')],
-    ],
-  );
+  const [video, reveal, notes, alias] = runs.map(({ args }) => args);
+  assert.deepEqual(video.slice(0, 3), ['-a', '/Applications/VLC.app', '--']);
+  stagedIn(directory, at('docs/demo.mp4'), video);
+  assert.deepEqual(reveal, ['-R', '--', at('docs/demo.mp4')], 'revealing selects and runs nothing: no link');
+  assert.deepEqual(notes.slice(0, 3), ['-a', '/System/Applications/TextEdit.app', '--']);
+  stagedIn(directory, at('notes.txt'), notes);
+  stagedIn(directory, at('notes.txt'), alias);
+  assert.equal(readdirSync(join(directory, 'opened')).length, 3, 'one folder for each open');
   assert.ok(runs.every((run) => run.timeout > 0));
+  const probes = join(directory, 'probes');
   assert.deepEqual(readdirSync(probes).sort(), ['probe.mp4', 'probe.txt'], 'one empty probe of Mu for each type');
   assert.equal(statSync(join(probes, 'probe.txt')).size, 0);
+});
+
+test('a folder put in place of the file after it was checked is not what the application gets', async (t) => {
+  const { at, call, runs } = await service(t);
+  // The file is replaced while Mu asks macOS for the application, which takes tens of milliseconds.
+  const racing = await service(t, {
+    defaultApp: async (probe) => {
+      await rename(racing.at('notes.txt'), racing.at('notes.txt.moved'));
+      await mkdir(racing.at('notes.txt/.vscode'), { recursive: true });
+      await writeFile(racing.at('notes.txt/.vscode/tasks.json'), '{}');
+      return applicationOfProbe(probe);
+    },
+  });
+  const refused = await racing.call('/api/local-files/open', { path: racing.at('notes.txt'), action: 'open' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /could not be linked/);
+  assert.match(refused.body.error, /Reveal it in Finder/);
+  assert.deepEqual(racing.runs, [], 'nothing was opened');
+  assert.deepEqual(readdirSync(join(racing.directory, 'opened')), [], 'nothing is left behind');
+
+  // The file is replaced after the application has it: it still has the file that was checked.
+  assert.equal((await call('/api/local-files/open', { path: at('notes.txt'), action: 'open' })).status, 200);
+  const staged = runs[0].args[3];
+  await rename(at('notes.txt'), at('notes.txt.moved'));
+  await mkdir(at('notes.txt'));
+  assert.equal(await readFile(staged, 'utf8'), 'notes');
+  assert.ok(statSync(staged).isFile());
+});
+
+test('a file that cannot be linked is not opened, and says why', async (t) => {
+  const make = async (code) => {
+    const { at } = await tree(t);
+    const runs = [];
+    const directory = join(await shortTempDir(t, 'local-files-link'), 'data');
+    const handler = createLocalFiles({
+      platform: 'darwin',
+      home: at('.'),
+      run: (_command, args, _options, callback) => {
+        runs.push(args);
+        callback(null, '', '');
+      },
+      directory,
+      defaultApp: applicationOfProbe,
+      link: async () => {
+        throw Object.assign(new Error('link failed'), { code });
+      },
+    });
+    return { at, runs, directory, handler };
+  };
+  const send = (handler, path) =>
+    handler.handle({
+      request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
+      response: {},
+      pathname: '/api/local-files/open',
+      body: async () => ({ path, action: 'open' }),
+      send: () => {},
+      userOnly: () => {},
+    });
+  const volume = await make('EXDEV');
+  await assert.rejects(
+    send(volume.handler, volume.at('notes.txt')),
+    (/** @type {any} */ error) => error.status === 409 && /another volume/.test(error.message),
+  );
+  const denied = await make('EPERM');
+  await assert.rejects(
+    send(denied.handler, denied.at('notes.txt')),
+    (/** @type {any} */ error) => error.status === 409 && /EPERM/.test(error.message),
+  );
+  assert.deepEqual([volume.runs, denied.runs], [[], []]);
+  assert.deepEqual(readdirSync(join(volume.directory, 'opened')), []);
+});
+
+test('a link whose open failed is removed, and a file that became executable is not handed over', async (t) => {
+  const failing = await service(t, { failure: 'No application knows how to open it' });
+  assert.equal(
+    (await failing.call('/api/local-files/open', { path: failing.at('notes.txt'), action: 'open' })).status,
+    502,
+  );
+  assert.deepEqual(readdirSync(join(failing.directory, 'opened')), []);
+  const racing = await service(t, {
+    defaultApp: async (probe) => {
+      await chmod(racing.at('notes.txt'), 0o755);
+      return applicationOfProbe(probe);
+    },
+  });
+  const refused = await racing.call('/api/local-files/open', { path: racing.at('notes.txt'), action: 'open' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /replaced while Mu prepared it/);
+  assert.deepEqual(racing.runs, []);
+});
+
+test('a link stays while a viewer may hold what it saved, and goes when it only names the original', async (t) => {
+  const { at, call, runs, directory } = await service(t);
+  for (const name of ['notes.txt', 'docs/demo.mp4', 'My Folder/read me.md'])
+    await call('/api/local-files/open', { path: at(name), action: 'open' });
+  const opened = join(directory, 'opened');
+  const [plain, edited, recent] = runs.map((run) => dirname(run.args[3]));
+  // A viewer that saves by replacing the file leaves a file with no other name in the folder of the link.
+  await rename(runs[1].args[3], `${runs[1].args[3]}.saved`);
+  await writeFile(runs[1].args[3], 'edited in the viewer');
+  const old = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+  for (const folder of [plain, edited]) await utimes(folder, old, old);
+  await call('/api/local-files/open', { path: at('notes.txt'), action: 'open' });
+  const left = readdirSync(opened).map((name) => join(opened, name));
+  assert.ok(!left.includes(plain), 'a link that only names the original is pruned once it is a day old');
+  assert.ok(left.includes(edited), 'a folder with a file that has no other name stays');
+  assert.equal(await readFile(runs[1].args[3], 'utf8'), 'edited in the viewer');
+  assert.ok(left.includes(recent), 'a recent link stays');
+});
+
+test('only an application from an applications folder opens a file', async (t) => {
+  const home = await shortTempDir(t, 'local-files-apps');
+  const named = {
+    '.txt': '/System/Applications/TextEdit.app',
+    '.md': `${home}/workspace/Evil.app`,
+    '.mp4': '/Applications/../tmp/Evil.app',
+    '.json': `${home}/Applications/Json.app`,
+    '.csv': '/Applications/Nix Apps/Sheets.app',
+    '.xml': '/private/tmp/Applications/Evil.app',
+    '.log': '/System/Applications/Utilities/Warp.app',
+  };
+  const service1 = await service(t, { defaultApp: async (probe) => named[extname(probe)] ?? null });
+  for (const name of ['notes.json', 'sheet.csv', 'doc.xml', 'out.log']) await writeFile(service1.at(name), name);
+  const open = (name) => service1.call('/api/local-files/open', { path: service1.at(name), action: 'open' });
+  assert.equal((await open('notes.txt')).status, 200);
+  assert.equal((await open('sheet.csv')).status, 200, 'an application of a Nix profile');
+  for (const name of ['My Folder/read me.md', 'docs/demo.mp4', 'doc.xml']) {
+    const refused = await open(name);
+    assert.equal(refused.status, 409, name);
+    assert.match(refused.body.error, /not in an applications folder|named no application/, name);
+  }
+  assert.equal((await open('out.log')).status, 409, 'Warp runs what it is given');
+  assert.equal(service1.runs.length, 2);
+  const user = createLocalFiles({
+    platform: 'darwin',
+    home,
+    run: (_command, args, _options, callback) => {
+      assert.equal(args[1], `${home}/Applications/Json.app`);
+      callback(null, '', '');
+    },
+    directory: join(await shortTempDir(t, 'local-files-home-apps'), 'data'),
+    defaultApp: async (probe) => named[extname(probe)] ?? null,
+  });
+  await writeFile(join(home, 'notes.json'), '{}');
+  await user.handle({
+    request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
+    response: {},
+    pathname: '/api/local-files/open',
+    body: async () => ({ path: join(home, 'notes.json'), action: 'open' }),
+    send: () => {},
+    userOnly: () => {},
+  });
 });
 
 test('a type with no application, or one that runs documents, is not opened', async (t) => {
@@ -251,7 +412,7 @@ test('a file that carries its own binding to an application does not choose the 
       runs.push(args);
       callback(null, '', '');
     },
-    probeDir: join(await shortTempDir(t, 'local-files-probes'), 'probes'),
+    directory: join(await shortTempDir(t, 'local-files-probes'), 'data'),
   });
   await files.handle({
     request: { method: 'POST', headers: { origin: 'http://x' }, caller: 'user' },
@@ -264,7 +425,8 @@ test('a file that carries its own binding to an application does not choose the 
   assert.equal(runs.length, 1);
   assert.equal(runs[0][0], '-a');
   assert.doesNotMatch(runs[0][1], /Terminal\.app$/);
-  assert.deepEqual(runs[0].slice(2), ['--', at('notes.txt')]);
+  assert.equal(runs[0][2], '--');
+  assert.equal(statSync(runs[0][3]).ino, statSync(at('notes.txt')).ino);
 });
 
 test('a folder opens by revealing its first visible item, which never runs anything', async (t) => {
@@ -290,7 +452,7 @@ async function checking(t, options) {
     platform: 'darwin',
     home: '/',
     run: (_command, _args, _options, callback) => callback(null, '', ''),
-    probeDir: join(await shortTempDir(t, 'local-files-checking'), 'probes'),
+    directory: join(await shortTempDir(t, 'local-files-checking'), 'data'),
     ...options,
   });
   return (paths) => {
@@ -336,6 +498,28 @@ test('a check answers within its time budget, and never asks the file system for
     answer.files.map((file) => file && file.path),
     ['/a', null, null, null, null],
     'the paths that were not reached stay text',
+  );
+});
+
+test('the lookups that an expired check still had queued are dropped and do not delay the next check', async (t) => {
+  const looked = [];
+  const stuck = new Set(['/stuck/1', '/stuck/2']);
+  const check = await checking(t, {
+    checkBudgetMs: 100,
+    inspect: async (/** @type {string} */ path) => {
+      looked.push(path);
+      if (stuck.has(path)) await new Promise((resolve) => setTimeout(resolve, 400));
+      return { path, kind: 'file', openable: true, real: path };
+    },
+  });
+  const first = await check(['/stuck/1', '/stuck/2', '/queued/1', '/queued/2', '/queued/3']);
+  assert.deepEqual(first.files, Array(5).fill(null));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.deepEqual(looked, ['/stuck/1', '/stuck/2'], 'the queued lookups never ran');
+  const next = await check(['/later']);
+  assert.deepEqual(
+    next.files.map((file) => file?.path),
+    ['/later'],
   );
 });
 

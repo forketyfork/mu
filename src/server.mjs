@@ -322,7 +322,7 @@ export async function createApp({
     platform,
     home: localFileHome,
     run: runOpen,
-    probeDir: join(dataDir, 'local-open'),
+    directory: join(dataDir, 'local-open'),
     defaultApp,
   });
   const visuals = createVisuals({
