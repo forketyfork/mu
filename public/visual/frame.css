@@ -578,6 +578,30 @@ textarea.form-input {
   height: auto;
 }
 
+/* A standalone architecture diagram keeps both ends of each animated link in view. */
+.fit-scene body {
+  padding: var(--space-12px);
+}
+
+.fit-scene .visual-document {
+  max-width: none;
+}
+
+.fit-scene .visual-section {
+  margin: 0;
+  padding: 0;
+}
+
+.fit-scene .visual-scene {
+  margin: 0;
+  padding: var(--space-12px);
+  cursor: auto;
+}
+
+.fit-scene .scene-picture {
+  max-height: 60vh;
+}
+
 /* The tone of a part is the color of its edge, which its lines take as the current color, and a fill. */
 .scene-node,
 .scene-link {

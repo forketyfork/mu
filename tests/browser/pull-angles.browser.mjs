@@ -10,7 +10,14 @@ test('PR architecture plays inside the visual sandbox and other views lead back 
     run: async ({ cli, turn }) => {
       if (turn > 1) return;
       for (const step of await sampleSteps()) {
-        if (step.scene) step.scene.steps[0].caption = 'An inert label ~~~ <img src=x>';
+        if (step.scene) {
+          step.scene.steps[0].caption = 'An inert label ~~~ <img src=x>';
+          step.scene.nodes.push(
+            { id: 'backup', at: [5, 0], label: 'Backup' },
+            { id: 'archive', at: [8, 0], label: 'Archive' },
+          );
+          step.scene.links.push({ from: 'store', to: 'backup' }, { from: 'backup', to: 'archive' });
+        }
         await cli('step', '--json', JSON.stringify(step));
       }
     },
@@ -50,6 +57,17 @@ test('PR architecture plays inside the visual sandbox and other views lead back 
   assert.equal(await inside('window.origin'), 'null');
   assert.equal(await inside("document.querySelector('.scene-caption').textContent"), 'An inert label ~~~ <img src=x>');
   assert.equal(await inside("!!document.querySelector('img')"), false);
+  const checkFit = async () => {
+    const bounds = await inside(`(()=>{
+      const stage=document.querySelector('.scene-stage').getBoundingClientRect();
+      return [...document.querySelectorAll('.scene-node[data-part]')].map(node=>{
+        const box=node.getBoundingClientRect();
+        return box.width>0 && box.left>=Math.max(stage.left,0) && box.right<=Math.min(stage.right,innerWidth) && box.top>=0 && box.bottom<=innerHeight;
+      });
+    })()`);
+    assert.deepEqual(bounds, [true, true, true, true], 'all nodes fit inside the frame and stage');
+  };
+  await checkFit();
   await inside("document.querySelectorAll('.scene-jump')[1].click()");
   await until('the draft moves along the link', () => inside("!!document.querySelector('.scene-message')"));
   await shot('architecture');
@@ -65,6 +83,8 @@ test('PR architecture plays inside the visual sandbox and other views lead back 
   await click('.pr-architecture-tab');
   assert.equal(await inside("document.querySelector('.scene-progress').textContent"), 'Step 2 of 3');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await until('narrow architecture frame', () => inside('innerWidth<500'));
+  await checkFit();
   for (const tab of ['architecture', 'scenario', 'check']) {
     await click('.pr-' + tab + '-tab');
     assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));

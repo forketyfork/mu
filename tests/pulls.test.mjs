@@ -5,6 +5,7 @@ import { activeSteps } from '../public/pull-timeline.js';
 import { archivedItems } from '../public/model.js';
 import { fetchPull } from '../src/pull-snapshot.mjs';
 import { checkStep } from '../src/pull-steps.mjs';
+import { parseModels } from '../src/pull-models.mjs';
 import { until } from './wait.mjs';
 import { diff, metadata, pullFixture, url, sampleSteps, fakeAnalysis } from './pulls-fixture.mjs';
 
@@ -44,6 +45,7 @@ test('imports deduplicate, keep previous revisions and refuse incomplete or chan
   const other = agent('other');
   for (const [path, input] of [
     ['/api/pulls', undefined],
+    ['/api/pulls/models?adapter=codex', undefined],
     ['/api/pulls/open', { url }],
     ['/api/pulls/analyze', { snapshot: pr.snapshot, adapter: 'codex' }],
   ])
@@ -57,10 +59,71 @@ test('imports deduplicate, keep previous revisions and refuse incomplete or chan
   );
 });
 
+test('CLI catalogs use visible Codex slugs and qualified pi names', () => {
+  assert.deepEqual(
+    parseModels(
+      'codex',
+      JSON.stringify({
+        models: [
+          { slug: 'hidden', visibility: 'hide' },
+          { slug: 'visible', visibility: 'list' },
+        ],
+      }),
+    ),
+    ['visible'],
+  );
+  assert.deepEqual(
+    parseModels(
+      'pi',
+      'provider  model   context  max-out  thinking  images\nlocal    test-id  128K     16K      yes       no\n',
+    ),
+    ['local/test-id'],
+  );
+  assert.deepEqual(parseModels('pi', 'No models available. Use /login to log in.'), []);
+  assert.throws(() => parseModels('pi', 'unexpected output'), /table/);
+});
+
+test('Claude Code alone can launch a private analysis worker', async (t) => {
+  const { open, user, app } = await pullFixture(t, { installed: (name) => name === 'claude', run: fakeAnalysis });
+  const { snapshot, adapters } = await open();
+  assert.deepEqual(adapters, ['claude']);
+  assert.equal((await user('/api/pulls/models?adapter=codex')).status, 400);
+  const { status, body } = await user('/api/pulls/analyze', { snapshot, adapter: 'claude' });
+  assert.equal(status, 201);
+  await until(() => app.store.agent(body.id).status === 'idle' && !app.store.agent(body.id).pending, 'Claude analysis');
+  assert.equal(app.store.agent(body.id).analysis, true);
+  assert.equal((await user('/api/pulls/runs/' + body.id)).body.complete, true);
+});
+
+test('analysis model choices are scoped to installed harnesses and report catalog failures', async (t) => {
+  const probes = [];
+  const { user, app } = await pullFixture(t, {
+    cliArgs: { claude: ['--model', 'configured-alias'], codex: ['-m', 'configured'], pi: ['--model=local/test'] },
+    pullModels: async (adapter) => {
+      probes.push(adapter);
+      if (adapter === 'pi') throw new Error('private CLI output');
+      return ['configured', 'available', 'invalid name'];
+    },
+  });
+  app.store.createAgent({ id: 'prior', role: 'worker', adapter: 'codex', model: 'previous' });
+  app.store.updateAgent('prior', {
+    usage: { a: { adapter: 'codex', model: 'reported' }, b: { adapter: 'pi', model: 'short' } },
+  });
+  const choices = (adapter) => user('/api/pulls/models?adapter=' + adapter);
+  assert.equal((await choices('manual')).status, 400);
+  assert.deepEqual((await choices('claude')).body.models, ['configured-alias']);
+  assert.deepEqual((await choices('codex')).body.models, ['configured', 'previous', 'reported', 'available']);
+  const pi = (await choices('pi')).body;
+  assert.deepEqual(pi.models, ['local/test']);
+  assert.match(pi.warning, /pi --list-models/);
+  assert.doesNotMatch(pi.warning, /private CLI output/);
+  assert.deepEqual(probes, ['codex', 'pi']);
+});
+
 test('the shipped guide runs through the CLI, updates the guide and keeps Q&A in its own session', async (t) => {
   const { app, user, open, turns } = await pullFixture(t, { run: fakeAnalysis });
   const { snapshot } = await open();
-  for (const adapter of ['manual', 'claude', 'pi'])
+  for (const adapter of ['manual', 'demo', 'pi'])
     assert.equal((await user('/api/pulls/analyze', { snapshot, adapter })).status, 400);
   const launch = await user('/api/pulls/analyze', { snapshot, adapter: 'codex', model: 'test-model' });
   assert.equal(launch.status, 201, JSON.stringify(launch.body));

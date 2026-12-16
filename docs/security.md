@@ -13,7 +13,7 @@ The service identifies every caller by its credential, never by a `--from` optio
 
 [PR analysis](pull-requests.md) has a narrower role than the team workers in the table below. Only the user imports a GitHub diff, selects an adapter or starts an analysis. The service calls the local `gh` with a fixed host and validated path components. It never checks out PR code. An analysis worker gets only its own run through `pr read` and `pr step` while its private turn is active. Its final reply goes to the user with mentions neutralized. It cannot join Common or task rooms, post messages through the API, publish visuals or see other analyses.
 
-The worker uses Codex or pi in a new directory without configured extra writable roots. Codex runs with escalation disabled. Both workers can read many local files. Codex has network access, and pi can reach configured local ports. These controls cannot guarantee that a model ignores malicious instructions in code. Choose whether to send the diff to your model provider and whether to trust the input in that environment.
+Every worker starts in a new directory. **Use Claude Code only for changes you trust.** It runs without an OS sandbox, with the service user's permissions. The service limits what its analysis credential can do, but this does not isolate the process from the host. Codex and pi run without configured extra writable roots. Both can read many local files. Codex runs with escalation disabled and has network access. Pi can reach configured local ports. These controls cannot guarantee that a model ignores malicious instructions in code. Choose whether to send the diff to your model provider and whether to trust the input in that environment.
 
 ## Who may do what
 

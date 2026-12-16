@@ -7,7 +7,14 @@ import { randomUUID } from 'node:crypto';
 import { Store, STATUSES, mentions } from './store.mjs';
 import { Chat, MAX_MESSAGE_BYTES } from './chat.mjs';
 import { Runner } from './runner.mjs';
-import { MODEL_REQUIRED_ADAPTERS, SANDBOXED_ADAPTERS, claudeLeadArgs, effortError, modelError } from './adapters.mjs';
+import {
+  MODEL_ADAPTERS,
+  MODEL_REQUIRED_ADAPTERS,
+  SANDBOXED_ADAPTERS,
+  claudeLeadArgs,
+  effortError,
+  modelError,
+} from './adapters.mjs';
 import { AgentSockets, Identity, bearer } from './identity.mjs';
 import { createTasks } from './tasks.mjs';
 import { createWaiting } from './waiting.mjs';
@@ -168,6 +175,7 @@ export async function createApp({
   transcriptHomes = {},
   evalRunner = null,
   github = undefined,
+  pullModels = undefined,
   installed = (name) => Boolean(commandPath(name)),
   pullWorkspaces = resolve(home) + '-workspaces',
   launchd = null,
@@ -791,8 +799,9 @@ export async function createApp({
     store,
     runner,
     github,
+    pullModels,
     workspaces: pullWorkspaces,
-    adapters: SANDBOXED_ADAPTERS.filter((adapter) => installed(adapter) && (adapter !== 'pi' || platform === 'darwin')),
+    adapters: MODEL_ADAPTERS.filter((adapter) => installed(adapter) && (adapter !== 'pi' || platform === 'darwin')),
     register: async (input) => {
       if (!chat.state.connected) throw bad(chat.state.error || 'IRC unavailable', 503);
       const misplaced = sandboxedWorkspaceError(input.adapter, input.cwd);

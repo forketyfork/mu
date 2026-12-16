@@ -39,6 +39,7 @@ export function createAngles({ pr, node, button, flow, ask, jump, reveal, addTab
         player.contentWindow.postMessage(
           {
             type: 'render',
+            fitScene: true,
             tokens: themeTokens(document.documentElement),
             sections: [{ id: item.id, rev: 1, body }],
           },
