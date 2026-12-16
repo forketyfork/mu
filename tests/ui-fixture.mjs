@@ -14,6 +14,7 @@ import { createVisualsView } from '../public/visuals-view.js';
 import { createAttachments } from '../public/attachments.js';
 import { createComposerFiles, createMessageImages } from '../public/images.js';
 import { createMessageFiles } from '../public/files.js';
+import { createLocalFileLinks } from '../public/local-files.js';
 import { createMessageContexts } from '../public/message-context.js';
 import { createEvalsView } from '../public/evals-view.js';
 import { createWorkspace } from '../public/workspace.js';
@@ -237,6 +238,7 @@ export async function fixture(
     createAttachments,
     createMessageImages,
     createMessageFiles,
+    createLocalFileLinks,
     createComposerFiles,
     createMessageContexts,
     createEvalsView,

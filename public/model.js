@@ -131,6 +131,38 @@ export function splitTaskIds(text) {
   return parts;
 }
 
+// An absolute path, or one under `~/`, written bare in text. It starts where no name, URL or path is running, so that
+// `https://host/path`, `a/b` and `and/or` give no match, and ends at a space or a delimiter of prose. A `:12` that
+// follows names a line and stays text. Whether such a path names anything is for the service to say; this only finds
+// what might.
+const LOCAL_PATH_IN_TEXT = /(?<![\p{L}\p{N}_@.~/:%+=\\-])(?:~\/|\/)[^\s<>"'`()[\]{}|*?;,:]+/gu;
+const TRAILING_PUNCTUATION = /[.!…]+$/u;
+// A whole inline code span that is a path. A code span may hold spaces; the service decides whether the path exists.
+const LOCAL_PATH_CODE = /^(?:~\/|\/)[^\p{Cc}]+$/u;
+
+export function splitLocalPaths(text) {
+  const parts = [];
+  let cursor = 0;
+  for (const match of text.matchAll(LOCAL_PATH_IN_TEXT)) {
+    const path = match[0].replace(TRAILING_PUNCTUATION, '');
+    if (path.length < 2 || path === '~/') continue;
+    if (match.index > cursor) parts.push({ text: text.slice(cursor, match.index), path: false });
+    parts.push({ text: path, path: true });
+    cursor = match.index + path.length;
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor), path: false });
+  return parts;
+}
+
+export function localPathOfCode(text) {
+  return LOCAL_PATH_CODE.test(text) && text.length > 1 && text !== '~/' ? text : null;
+}
+
+// The name a path shows: its last segment, without a trailing slash.
+export function localPathName(path) {
+  return path.replace(/\/+$/, '').split('/').at(-1) || path;
+}
+
 // Only an exact identifier, or a message ID written as `#123`, becomes a reference; any other inline code, including near misses, stays literal.
 // The dashboard holds only the messages of the chats it opened, so a message it does not hold is a reference when Mu has
 // issued its ID: message IDs count up from 1 without gaps, and no message is deleted. Its conversation is then unknown.

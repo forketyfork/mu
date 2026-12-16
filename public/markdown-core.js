@@ -1,5 +1,5 @@
 import { pullKey, pullLabel } from './pull-link.js';
-import { splitMentions, splitTaskIds } from './model.js';
+import { localPathOfCode, splitLocalPaths, splitMentions, splitTaskIds } from './model.js';
 
 export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
   return sanitize(parse(source, { gfm: true, breaks: true }), {
@@ -42,8 +42,10 @@ export function sanitizeMarkdown(source, { parse, sanitize, forbidTags = [] }) {
 
 // Adds application-built decorations to sanitized Markdown. Code blocks and links stay literal, so a decoration
 // never nests a control inside another control. `resolveCode` returns an element for a known identifier or null; it
-// also resolves a task ID written in plain text, so that an ID that lost its backticks still links.
-export function decorateMarkdown(root, { recipients = [], resolveCode = undefined } = {}) {
+// also resolves a task ID written in plain text, so that an ID that lost its backticks still links. `resolvePath` gets
+// a path written in plain text or as a whole code span, with the node it stands in (a copy that it may keep), and
+// returns an element for it or null; it is the application's to say whether the path names anything.
+export function decorateMarkdown(root, { recipients = [], resolveCode = undefined, resolvePath = undefined } = {}) {
   const document = root.ownerDocument;
   for (const link of root.querySelectorAll('a[href]')) {
     link.target = '_blank';
@@ -78,12 +80,23 @@ export function decorateMarkdown(root, { recipients = [], resolveCode = undefine
     text.replaceWith(fragment);
   }
   // Runs after mention highlighting so the `@name` label of an agent reference is not wrapped as a mention.
-  if (!resolveCode) return;
   for (const code of root.querySelectorAll('code')) {
     if (code.closest('pre, a')) continue;
-    const reference = resolveCode(code.textContent);
-    if (reference) code.replaceWith(reference);
+    const reference = resolveCode?.(code.textContent) ?? null;
+    if (reference) {
+      code.replaceWith(reference);
+      continue;
+    }
+    const path = resolvePath && localPathOfCode(code.textContent);
+    const link = path && resolvePath(path, code.cloneNode(true));
+    if (link) code.replaceWith(link);
   }
+  if (resolveCode) linkTaskIds(root, resolveCode);
+  if (resolvePath) linkPaths(root, resolvePath);
+}
+
+function linkTaskIds(root, resolveCode) {
+  const document = root.ownerDocument;
   const plain = document.createTreeWalker(root, document.defaultView.NodeFilter.SHOW_TEXT);
   const plainNodes = [];
   while (plain.nextNode()) {
@@ -96,6 +109,26 @@ export function decorateMarkdown(root, { recipients = [], resolveCode = undefine
       const reference = part.taskId ? resolveCode(part.text) : null;
       if (reference) linked = true;
       fragment.append(reference ?? document.createTextNode(part.text));
+    }
+    if (linked) text.replaceWith(fragment);
+  }
+}
+
+function linkPaths(root, resolvePath) {
+  const document = root.ownerDocument;
+  const walker = document.createTreeWalker(root, document.defaultView.NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) {
+    if (!walker.currentNode.parentElement.closest('pre, code, a')) nodes.push(walker.currentNode);
+  }
+  for (const text of nodes) {
+    const fragment = document.createDocumentFragment();
+    let linked = false;
+    for (const part of splitLocalPaths(text.textContent)) {
+      const original = document.createTextNode(part.text);
+      const link = part.path ? resolvePath(part.text, original) : null;
+      if (link) linked = true;
+      fragment.append(link ?? original);
     }
     if (linked) text.replaceWith(fragment);
   }
