@@ -64,10 +64,36 @@ function evidence(item, pr) {
   return groups;
 }
 
+// A route or the other record can explain the tests and documentation of its part of the change.
+function supportAnchors(step) {
+  return [...(step.tests?.anchors ?? []), ...(step.docs?.anchors ?? [])];
+}
+
+// A claim lists its test ranges in an array. A route lists them in an object with an explanation.
+function citedTests(step) {
+  return Array.isArray(step.tests) ? step.tests : [];
+}
+
+// Test and documentation ranges of one part of the change, each shown once, with the explanation the worker gave.
+function supportFor(items, notes, pr) {
+  const groups = { tests: { why: notes?.tests?.why, items: [] }, docs: { why: notes?.docs?.why, items: [] } };
+  function add(kind, a) {
+    if (!groups[kind].items.some((known) => overlaps(known, a))) groups[kind].items.push(a);
+  }
+  for (const a of notes?.tests?.anchors ?? []) add('tests', a);
+  for (const a of notes?.docs?.anchors ?? []) add('docs', a);
+  for (const item of items) {
+    const { tests, docs } = evidence(item, pr);
+    for (const a of tests) add('tests', a);
+    for (const a of docs) add('docs', a);
+  }
+  return groups;
+}
+
 function remainingEvidence(steps, outline) {
   const cited = new Map();
   for (const step of steps) {
-    for (const a of [...(step.anchors ?? []), ...(step.tests ?? [])]) {
+    for (const a of [...(step.anchors ?? []), ...citedTests(step), ...supportAnchors(step)]) {
       if (!cited.has(a.file)) cited.set(a.file, new Set());
       cited.get(a.file).add(a.hunk);
     }
@@ -177,19 +203,38 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
     details.append(summary);
     return details;
   }
-  function fold(title, style, items) {
+  // Open folds survive the rebuild that every new step causes.
+  const opened = new Set();
+  function fold(title, style, items, { why = '', key }) {
     const name = pr.files[items[0].file - 1].path.split('/').at(-1);
     const details = disclosure(title, style, items.length, name);
+    let filled = false;
+    function fill() {
+      if (filled || !details.open) return;
+      filled = true;
+      if (why) details.append(node('p', 'pr-note', why));
+      for (const a of items) details.append(preview(a));
+    }
     details.addEventListener('toggle', () => {
-      if (details.open && details.childElementCount === 1) {
-        for (const a of items) details.append(preview(a));
-      }
+      if (details.open) opened.add(key);
+      else opened.delete(key);
+      fill();
     });
+    if (opened.has(key)) {
+      details.open = true;
+      fill();
+    }
     return details;
   }
-  function supporting(parent, { tests, docs }) {
-    if (tests.length) parent.append(fold('Tests', 'pr-tests', tests));
-    if (docs.length) parent.append(fold('Documentation', 'pr-docs', docs));
+  // The tests and documentation of one part of the change sit with that part, never in sections of their own.
+  function supporting(parent, groups, scope) {
+    for (const [kind, title] of [
+      ['tests', 'Tests'],
+      ['docs', 'Documentation'],
+    ]) {
+      const { items, why } = groups[kind];
+      if (items.length) parent.append(fold(title, 'pr-' + kind, items, { why, key: scope + '|' + kind }));
+    }
   }
   function build(item) {
     const section = node('section', 'pr-step');
@@ -208,8 +253,7 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
     const groups = evidence(item, pr);
     const [first, ...rest] = groups.code;
     if (first) section.append(preview(first));
-    if (rest.length) section.append(fold('Additional evidence', 'pr-evidence', rest));
-    supporting(section, groups);
+    if (rest.length) section.append(fold('Additional evidence', 'pr-evidence', rest, { key: item.id + '|more' }));
     return section;
   }
   function receive(data) {
@@ -295,19 +339,30 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
       outline.append(link);
     }
     for (const { title, items, route } of topics) {
-      const heading = node('strong', 'pr-kicker', title);
-      outline.append(heading);
+      outline.append(node('strong', 'pr-kicker', title));
       if (route) outline.append(button('Ask about topic', 'pr-action', () => ask(route)));
-      for (const item of items) entry(item.title, add(item, body));
+      const part = node('section', 'pr-topic');
+      part.append(node('h2', 'pr-topic-title', title));
+      body.append(part);
+      for (const item of items) entry(item.title, add(item, part));
+      supporting(part, supportFor(items, route, pr), title);
     }
     const remaining = remainingEvidence(steps, pr.outline);
-    supporting(body, remaining);
-    const count = extra.length + extraRoutes.length + remaining.code.length;
+    const other = supportFor(
+      extra,
+      steps.find((s) => s.kind === 'other'),
+      pr,
+    );
+    other.tests.items.push(...remaining.tests);
+    other.docs.items.push(...remaining.docs);
+    const count =
+      extra.length + extraRoutes.length + remaining.code.length + other.tests.items.length + other.docs.items.length;
     if (count) {
       const more = disclosure('Also changed', 'pr-extra', count);
       for (const item of extra) add(item, more);
       for (const route of extraRoutes) more.append(button('Ask about ' + route.title, 'pr-action', () => ask(route)));
       for (const a of remaining.code) more.append(button(anchorLabel(pr, a) + ' →', 'pr-action', () => jump(a)));
+      supporting(more, other, 'Also changed');
       body.append(more);
     }
     for (const group of body.querySelectorAll(':scope > details')) {

@@ -110,3 +110,28 @@ test('an id belongs to one record of the log, whatever its kind, so no record ca
   assert.throws(() => checkStep(retract, [context, ...guide], outline), /already taken/);
   checkStep({ ...revise, id: 'new-id' }, [context], outline);
 });
+
+test('a route explains its tests and documentation, and one record covers what fits no route', () => {
+  const route = record('route');
+  const part = { why: 'It reloads a saved draft.', anchors: [{ file: 3, hunk: 1, side: 'new', start: 1, end: 1 }] };
+  const submit = (change) => checkStep({ ...route, ...change }, guide, outline);
+  submit({ tests: part, docs: { ...part, anchors: [{ file: 1 }] } });
+  assert.throws(() => submit({ tests: { ...part, why: '' } }), /why/);
+  assert.throws(() => submit({ tests: { ...part, why: 'x'.repeat(241) } }), /why/);
+  assert.throws(() => submit({ tests: { ...part, anchors: [] } }), /1–50 anchors/);
+  assert.throws(() => submit({ tests: { ...part, anchors: [{ file: 9 }] } }), /file number/);
+  assert.throws(
+    () => submit({ tests: { ...part, anchors: [{ file: 3, hunk: 1, side: 'old', start: 1, end: 1 }] } }),
+    /old lines/,
+  );
+  assert.throws(() => submit({ tests: { ...part, extra: 1 } }), /no property/);
+  assert.throws(() => submit({ tests: [part.anchors[0]] }), /Expected an object/);
+  const other = { v: 1, kind: 'other', id: 'rest', tests: part };
+  const reviewable = log.filter((s) => s.kind !== 'finish');
+  checkStep(other, reviewable, outline);
+  checkStep({ ...other, tests: undefined, docs: part }, reviewable, outline);
+  assert.throws(() => checkStep({ v: 1, kind: 'other', id: 'rest' }, reviewable, outline), /tests, docs or both/);
+  assert.throws(() => checkStep({ ...other, title: 'Rest' }, reviewable, outline), /no property/);
+  assert.throws(() => checkStep({ ...other, id: 'rest-two' }, [...reviewable, other], outline), /At most 1 other/);
+  checkStep({ v: 1, kind: 'revise', id: 'fix-route', step: { ...route, tests: part } }, log, outline);
+});
