@@ -21,6 +21,9 @@ const held = new Set();
  */
 export function lockDataDir(dataDir, holder) {
   const file = join(dataDir, LOCK_FILE);
+  const holderFile = join(dataDir, HOLDER_FILE);
+  let currentHolder = holder;
+  const writeHolder = () => writeFileSync(holderFile, `${JSON.stringify(currentHolder)}\n`, { mode: 0o600 });
   const db = new DatabaseSync(file, { timeout: 0 });
   try {
     db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE');
@@ -36,13 +39,17 @@ export function lockDataDir(dataDir, holder) {
     );
   }
   try {
-    writeFileSync(join(dataDir, HOLDER_FILE), `${JSON.stringify(holder)}\n`, { mode: 0o600 });
+    writeHolder();
   } catch (error) {
     db.close();
     throw error;
   }
   held.add(db);
   return {
+    updatePort(port) {
+      currentHolder = { ...currentHolder, port };
+      writeHolder();
+    },
     release() {
       if (!held.delete(db)) return;
       db.close();

@@ -9,24 +9,22 @@ import { join } from 'node:path';
 import { createApp, ROOT } from '../../src/server.mjs';
 import { offlinePricing } from '../offline-pricing.mjs';
 import { userHeaders } from '../identity-fixture.mjs';
-import { freePort, shortTempDir, temporaryMuHome } from '../isolation.mjs';
+import { shortTempDir, temporaryMuHome } from '../isolation.mjs';
 import { FakeChat, messageTint, sleep, startBrowser, until } from './support.mjs';
 
 const SHOTS = process.env.SHOTS;
 const LIGHT_THEME = 'seed-2533678612';
 
 test('neighboring tinted messages do not overlap, and the tint moves nothing', async (t) => {
-  const port = await freePort();
   const app = await createApp({
     home: await temporaryMuHome(t),
-    port,
+    port: 0,
     dataDir: await shortTempDir(t, 'adjacent-tints'),
     chatFactory: (options) => new FakeChat(options),
     pricing: offlinePricing(),
   });
-  await app.start();
   t.after(() => app.close());
-  const url = `http://127.0.0.1:${port}`;
+  const url = await app.start();
   const post = async (path, data) => {
     const response = await fetch(`${url}${path}`, {
       method: 'POST',
