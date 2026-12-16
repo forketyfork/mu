@@ -44,7 +44,15 @@ export async function sampleSteps() {
   return sample.split('\n').map((line) => JSON.parse(line));
 }
 
-export async function pullFixture(t, { installed = /** @returns {boolean} */ () => true, run = undefined } = {}) {
+export async function pullFixture(
+  t,
+  {
+    installed = /** @returns {boolean} */ () => true,
+    run = undefined,
+    pullModels = async (adapter) => (adapter === 'codex' ? ['demo-model'] : ['local/demo']),
+    cliArgs = {},
+  } = {},
+) {
   const port = await freePort();
   const calls = [];
   const source = { metadata: structuredClone(metadata), diff };
@@ -56,6 +64,8 @@ export async function pullFixture(t, { installed = /** @returns {boolean} */ () 
     pricing: offlinePricing(),
     platform: 'darwin',
     installed,
+    pullModels,
+    cliArgs,
     privatePaths: [],
     chatFactory: (options) => new FakeChat(options),
     github: async (path, raw) => {

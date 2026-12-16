@@ -1,3 +1,5 @@
+import { createPicker } from './picker.js';
+import { adapterLabels } from './model.js';
 import { watchSyntax } from './pull-highlight.js';
 import { pullKey, pullLabel, pullFromHash, pullURL } from './pull-link.js';
 import { createDiff, anchorLabel } from './pull-diff.js';
@@ -136,58 +138,106 @@ export function createPullsView({ document, node, request, openConversation, obs
     const breadcrumb = flow(link('← Pull requests', '#pulls'), external);
     const controls = flow();
     const rerender = (options) => show(hash, { snapshot: pr.snapshot, ...options });
-    const revision = node('select', 'pr-select');
-    revision.setAttribute('aria-label', 'Saved revision');
-    for (const { id, head } of pr.revisions) {
-      const option = node('option', '', head.slice(0, 8) + (id === pr.latest ? ' · latest saved' : ' · #' + id));
-      option.value = String(id);
-      option.selected = id === pr.snapshot;
-      revision.append(option);
-    }
+    const revision = createPicker(controls, {
+      id: 'pr-revision',
+      label: 'Saved revision',
+      value: String(pr.snapshot),
+      options: pr.revisions.map(({ id, head }) => [
+        String(id),
+        head.slice(0, 8) + (id === pr.latest ? ' · latest saved' : ' · #' + id),
+      ]),
+    });
     revision.addEventListener('change', () => rerender({ snapshot: Number(revision.value) }));
-    controls.append(
-      revision,
-      button('Refresh', 'pr-btn', () => show(hash, { refresh: true })),
-    );
+    controls.append(button('Refresh', 'pr-btn', () => show(hash, { refresh: true })));
     const current = runId ? pr.runs.find((run) => run.id === runId) : pr.runs[0];
     if (pr.runs.length > 1) {
-      const runs = node('select', 'pr-select');
-      runs.setAttribute('aria-label', 'Analysis run');
-      for (const run of pr.runs) {
-        const opt = node('option', '', new Date(run.created).toLocaleString() + ' · ' + run.status);
-        opt.value = run.id;
-        opt.selected = run.id === current.id;
-        runs.append(opt);
-      }
+      const runs = createPicker(controls, {
+        id: 'pr-run',
+        label: 'Analysis run',
+        value: current.id,
+        options: pr.runs.map((run) => [run.id, new Date(run.created).toLocaleString() + ' · ' + run.status]),
+      });
       runs.addEventListener('change', () => rerender({ runId: runs.value }));
-      controls.append(runs);
     }
     const form = node('form', 'pr-start');
     form.hidden = true;
-    const adapter = node('select', 'pr-select');
-    adapter.setAttribute('aria-label', 'Analysis adapter');
-    const choose = node('option', '', 'Choose adapter');
-    choose.value = '';
-    adapter.append(choose);
-    for (const name of pr.adapters) adapter.append(node('option', '', name));
-    adapter.required = true;
-    const model = node('input', 'pr-input');
-    model.placeholder = 'Model · CLI default';
-    model.setAttribute('aria-label', 'Analysis model');
-    adapter.addEventListener('change', () => {
-      model.required = adapter.value === 'pi';
-      model.placeholder = model.required ? 'Model · required' : 'Model · CLI default';
+    const fields = flow();
+    const adapter = createPicker(fields, {
+      id: 'pr-adapter',
+      label: 'Analysis harness',
+      value: '',
+      options: [['', 'Choose harness'], ...pr.adapters.map((name) => [name, adapterLabels[name]])],
     });
+    adapter.required = true;
+    const model = createPicker(fields, {
+      id: 'pr-model',
+      label: 'Analysis model',
+      value: '',
+      options: [['', 'Choose model']],
+    });
+    model.disabled = true;
+    const manual = node('input', 'pr-input');
+    manual.placeholder = 'Exact model ID';
+    manual.setAttribute('aria-label', 'Exact model ID');
+    manual.maxLength = 100;
+    manual.pattern = '[A-Za-z0-9][A-Za-z0-9._:@\\/\\-]{0,99}';
+    manual.title = 'Use a model ID with no spaces, starting with a letter or digit.';
+    manual.hidden = true;
     const start = node('button', 'button primary', 'Start analysis');
     start.type = 'submit';
-    form.append(
-      flow(adapter, model, start),
-      node(
-        'small',
-        '',
-        'The model receives this diff. Workers can read your files. Codex has open network access. On macOS, pi restricts network access to configured local ports.',
-      ),
-    );
+    start.disabled = true;
+    const warning = node('small', 'pr-warning');
+    warning.setAttribute('role', 'status');
+    const notice = node('small', '');
+    const access = {
+      codex: 'Codex can read local files and has open network access. Escalation is disabled.',
+      claude: 'Claude Code runs without a sandbox, with your user permissions. Choose it only for trusted changes.',
+      pi: 'pi can read local files. Network access is limited to configured local ports.',
+    };
+    fields.append(manual, start);
+    form.append(fields, notice, warning);
+    const custom = ':custom';
+    function updateModel() {
+      manual.hidden = model.value !== custom;
+      manual.required = !manual.hidden;
+      start.disabled = model.disabled || (model.required && !model.value);
+    }
+    model.addEventListener('change', () => {
+      updateModel();
+      if (!manual.hidden) win.queueMicrotask(() => manual.focus());
+    });
+    let query = 0;
+    adapter.addEventListener('change', async () => {
+      const name = adapter.value;
+      const requestId = ++query;
+      warning.textContent = '';
+      notice.textContent = name ? 'The model receives the diff. ' + access[name] : '';
+      notice.classList.toggle('pr-warning', name === 'claude');
+      manual.value = '';
+      model.disabled = true;
+      model.replaceChildren(new win.Option(name ? 'Loading models…' : 'Choose model', ''));
+      updateModel();
+      if (!name) return;
+      try {
+        const result = await request('/api/pulls/models?adapter=' + encodeURIComponent(name));
+        if (requestId !== query || generation !== version) return;
+        model.required = name === 'pi';
+        model.replaceChildren(
+          new win.Option(model.required ? 'Choose model' : 'CLI default', ''),
+          ...result.models.map((id) => new win.Option(id, id)),
+          new win.Option('Enter model ID…', custom),
+        );
+        model.disabled = false;
+        warning.textContent =
+          result.warning ??
+          (model.required && !result.models.length ? 'No models listed. Enter a provider/model ID.' : '');
+        updateModel();
+      } catch (e) {
+        if (requestId !== query || generation !== version) return;
+        model.replaceChildren(new win.Option('Models unavailable', ''));
+        warning.textContent = e.message + ' Select a harness again to retry.';
+      }
+    });
     const analyze = button(current ? 'Analyze again' : 'Analyze', 'button primary', () => {
       form.hidden = !form.hidden;
       if (!form.hidden) adapter.focus();
@@ -199,20 +249,28 @@ export function createPullsView({ document, node, request, openConversation, obs
         node(
           'small',
           'pr-warning',
-          'Analyze needs Codex or pi (macOS). Install and sign in to a CLI on the service PATH, then restart Mu.',
+          'Analyze needs Codex, Claude Code or pi (macOS). Install and sign in to a CLI on the service PATH, then restart Mu.',
         ),
       );
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      if (start.disabled) return;
       error.textContent = '';
       start.disabled = true;
+      adapter.disabled = true;
+      model.disabled = true;
+      manual.disabled = true;
       start.textContent = 'Starting agent…';
-      void post('analyze', { snapshot: pr.snapshot, adapter: adapter.value, model: model.value.trim() || undefined })
+      const id = model.value === custom ? manual.value.trim() : model.value;
+      void post('analyze', { snapshot: pr.snapshot, adapter: adapter.value, model: id || undefined })
         .then(({ id }) => {
           if (version === generation) rerender({ runId: id });
         })
         .catch((e) => {
           start.disabled = false;
+          adapter.disabled = false;
+          model.disabled = false;
+          manual.disabled = false;
           start.textContent = 'Start analysis';
           report(version, e);
         });

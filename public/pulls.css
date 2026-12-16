@@ -79,7 +79,7 @@
   color: var(--muted);
 }
 
-#pulls :where(button:not(.button)) {
+#pulls :where(button:not(.button, .picker-trigger)) {
   cursor: pointer;
   border: 0;
   font: inherit;
@@ -101,7 +101,6 @@
 }
 
 #pulls :is(.pr-btn, .pr-tab),
-.pr-select,
 .pr-input {
   padding: var(--space-8px) var(--space-12px);
   border: 1px solid var(--line);
@@ -256,6 +255,15 @@
   gap: var(--space-10px);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+
+.pr-page .picker,
+.pr-head > .pr-flow {
+  max-width: 100%;
+}
+
+.pr-start .picker {
+  min-width: min(14rem, 100%);
 }
 
 .pr-canvas {
@@ -685,13 +693,55 @@
 }
 
 .pr-guide summary {
-  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: var(--space-10px);
+  padding: var(--space-8px) var(--space-12px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-8px);
   font-size: var(--font-size-14px);
-  width: fit-content;
+  list-style: none;
+}
+
+.pr-guide summary::-webkit-details-marker {
+  display: none;
+}
+
+.pr-guide summary small {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.pr-guide .pr-count {
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: var(--space-2px) var(--space-8px);
+  border-radius: var(--border-radius-24px);
+  font-size: var(--font-size-13px);
+}
+
+.pr-guide summary::after {
+  content: 'Show';
+  color: var(--accent);
+  font-weight: var(--font-weight-600);
+}
+
+.pr-guide details[open] > summary::after {
+  content: 'Hide';
+}
+
+.pr-guide summary:hover,
+.pr-guide details[open] > summary {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .pr-guide details .pr-preview,
-.pr-extra {
+.pr-reading > details {
   margin-top: var(--space-12px);
 }
 
