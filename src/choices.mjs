@@ -34,6 +34,7 @@ export function validChoices(value) {
 }
 
 const CHOICES_LINE = /^Choices:[ \t]+(\S.*?)[ \t]*$/;
+const CHOICE_REPLY = /^>[ \t]*Re:[ \t]+(?:`#([1-9]\d{0,15})`|#([1-9]\d{0,15}))(?:[ \t]|$)/m;
 // The line above the choices ends a sentence: the question, or the recommendation that often follows it. Text that
 // introduces the line as an example ("Write it like this:", "Then use") does not.
 const SENTENCE_END = /[.!?。！？][)"'”’*_\s]*$/;
@@ -89,6 +90,17 @@ export function splitChoices(text) {
  */
 export function endsWithChoicesLine(text) {
   return splitChoices(text.trim()).choices !== undefined;
+}
+
+/**
+ * The message ID of a choice question quoted by a written reply, or null.
+ * @param {string} text
+ */
+export function choiceReplyId(text) {
+  const match = CHOICE_REPLY.exec(text);
+  if (!match) return null;
+  const id = Number(match[1] ?? match[2]);
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 /**

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createApp, ROOT } from '../src/server.mjs';
-import { answerText, splitChoices } from '../src/choices.mjs';
+import { answerText, choiceReplyId, splitChoices } from '../src/choices.mjs';
 import { readTurn, turnReply } from '../src/adapters.mjs';
 import { mentions } from '../src/store.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
@@ -31,12 +31,14 @@ const agent = (id) => ({ id, role: id === 'lead' ? 'lead' : 'worker', adapter: '
 
 async function startApp(t) {
   const port = await freePort();
+  const home = await temporaryMuHome(t);
+  const dataDir = await shortTempDir(t, 'choices');
   /** @type {FakeChat} */
   let chat;
   const app = await createApp({
-    home: await temporaryMuHome(t),
+    home,
     port,
-    dataDir: await shortTempDir(t, 'choices'),
+    dataDir,
     chatFactory: (options) => (chat = new FakeChat(options)),
     pricing: offlinePricing(),
   });
@@ -53,7 +55,7 @@ async function startApp(t) {
   await post('/api/agents', agent('lead'));
   await post('/api/agents', agent('worker'));
   await post('/api/conversations', { kind: 'room', id: 'issue-7', name: 'Issue 7', from: 'lead', members: ['worker'] });
-  return { app, post, chat };
+  return { app, post, chat, home, dataDir };
 }
 
 test('an agent offers choices with a message, and the user picks one with a reply that only the asker receives', async (t) => {
@@ -104,6 +106,57 @@ test('in a direct chat the answer needs no mention', async (t) => {
     app.store.inbox('lead').map((message) => message.id),
     [answered.body.id],
   );
+});
+
+test('a written reply that quotes a choice question is stored as its answer', async (t) => {
+  const { app, post, home, dataDir } = await startApp(t);
+  const asked = await post('/api/messages', {
+    from: 'worker',
+    conversationId: 'issue-7',
+    text: 'Which branch should I use?',
+    choices: ['main', 'release'],
+  });
+
+  const agentReply = await post('/api/messages', {
+    from: 'worker',
+    conversationId: 'issue-7',
+    text: `> Re: \`#${asked.body.id}\` Which branch should I use?\n\nUse the hotfix branch.`,
+  });
+  assert.equal(agentReply.body.answers, undefined);
+
+  const replied = await post('/api/messages', {
+    conversationId: 'issue-7',
+    text: `@worker\n\n> Re: \`#${asked.body.id}\` Which branch should I use?\n\nUse the hotfix branch.`,
+  });
+  assert.equal(replied.status, 201, JSON.stringify(replied.body));
+  assert.equal(replied.body.answers, asked.body.id);
+  assert.equal(replied.body.choice, undefined);
+  assert.equal(app.store.answerTo(app.store.message(asked.body.id)).id, replied.body.id);
+
+  const unrelated = await post('/api/messages', {
+    conversationId: 'issue-7',
+    text: 'I will send the full notes shortly.',
+  });
+  assert.equal(unrelated.body.answers, undefined);
+
+  const inAnotherConversation = await post('/api/messages', {
+    conversationId: 'dm-lead',
+    text: `> Re: \`#${asked.body.id}\` Which branch should I use?\n\nUse main.`,
+  });
+  assert.equal(inAnotherConversation.body.answers, undefined);
+
+  await app.close();
+  const port = await freePort();
+  const restarted = await createApp({
+    home,
+    port,
+    dataDir,
+    chatFactory: (options) => new FakeChat(options),
+    pricing: offlinePricing(),
+  });
+  await restarted.start();
+  t.after(() => restarted.close());
+  assert.equal(restarted.store.answerTo(restarted.store.message(asked.body.id)).id, replied.body.id);
 });
 
 test('two clicks while the first answer is on its way send one answer', async (t) => {
@@ -181,6 +234,13 @@ test('the answer quotes the last line of the question, without fences, quote mar
   assert.deepEqual(mentions(quoted), []);
   const long = answerText(question('x'.repeat(300)), 'Yes', true);
   assert.equal(long, `> Re: \`#5\` ${'x'.repeat(199)}…\n\nYes`);
+});
+
+test('a written reply identifies a message reference after `> Re:`', () => {
+  assert.equal(choiceReplyId('Draft\n\n> Re: `#5` A question?\n\nMy answer.'), 5);
+  assert.equal(choiceReplyId('> Re: #12\n\nMy answer.'), 12);
+  for (const text of ['> Reply: `#5`', '> Re: `#0`', '> Re: `#5x`', 'A reply to #5'])
+    assert.equal(choiceReplyId(text), null, text);
 });
 
 test('a final reply offers choices on a last line `Choices: A | B`', () => {

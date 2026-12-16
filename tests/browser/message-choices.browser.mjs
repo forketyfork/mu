@@ -212,7 +212,7 @@ test('the user answers a question by a click, or in words', async (t) => {
     'the question shows the answer instead of its buttons',
     async () =>
       (await evaluate(`document.querySelector('${block(question.id)}.answered')?.textContent`)) ===
-      'You choseWait for CI',
+      `You choseWait for CI#${answer.id}`,
   );
   assert.deepEqual(await labels(question.id), []);
   await until('the answer shows as the user message', () =>
@@ -220,7 +220,11 @@ test('the user answers a question by a click, or in words', async (t) => {
   );
   assert.equal(
     await evaluate(`document.querySelector('${block(question.id)}.answered')?.textContent`),
-    'You choseWait for CI',
+    `You choseWait for CI#${answer.id}`,
+  );
+  assert.equal(
+    await evaluate(`document.querySelector('${block(question.id)} a.message-ref')?.getAttribute('aria-label')`),
+    `Show message ${answer.id}`,
   );
   await shot('answered');
 
@@ -243,7 +247,8 @@ test('the user answers a question by a click, or in words', async (t) => {
     app.store.messages(300, 'work').find((message) => message.from === 'user'),
   );
   assert.equal(reply.text, `@worker\n\n> Re: \`#${roomQuestion.id}\`\n\nNeither: rebase on the hotfix branch.`);
-  assert.equal(reply.answers, undefined, 'words are not a click');
+  assert.equal(reply.answers, roomQuestion.id, 'a quote links the written reply to its question');
+  assert.equal(reply.choice, undefined, 'a written reply has no button label');
   assert.deepEqual(
     app.store.inbox('worker').map((message) => message.id),
     [reply.id],
@@ -251,6 +256,14 @@ test('the user answers a question by a click, or in words', async (t) => {
   await until('the reply is shown', () =>
     evaluate(`Boolean(document.querySelector('#messages [data-message="${reply.id}"]'))`),
   );
-  assert.deepEqual(await labels(roomQuestion.id), ['main', 'release', 'Reply in words'], 'words leave the buttons');
+  assert.equal(
+    await evaluate(`document.querySelector('${block(roomQuestion.id)}.answered')?.textContent`),
+    `You replied#${reply.id}`,
+  );
+  assert.equal(
+    await evaluate(`document.querySelector('${block(roomQuestion.id)} a.message-ref')?.getAttribute('aria-label')`),
+    `Show message ${reply.id}`,
+  );
+  assert.deepEqual(await labels(roomQuestion.id), [], 'words close the buttons');
   await shot('replied');
 });
