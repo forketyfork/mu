@@ -94,6 +94,27 @@ test('a second app on one data directory is refused with its holder named, until
   assert.ok(second.app.identity.token, 'the lock passes to the next app once the first one has closed');
 });
 
+test('an app can bind an available port and publish its actual address', async (t) => {
+  const home = await temporaryMuHome(t);
+  const dataDir = await shortTempDir(t, 'ephemeral-port');
+  const app = await createApp({
+    home,
+    port: 0,
+    dataDir,
+    chatFactory: () => new FakeChat(),
+    pricing: offlinePricing(),
+  });
+  t.after(() => app.close());
+
+  const url = await app.start();
+  const port = Number(new URL(url).port);
+  assert.ok(port > 0);
+  assert.equal(app.signInUrl, `${url}/?token=${app.identity.token}`);
+  assert.equal(JSON.parse(await readFile(join(dataDir, HOLDER_FILE), 'utf8')).port, port);
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+});
+
 // The lock decides before anything else is opened: a refused service must not run migrations on the holder's database
 // or write a credential next to it.
 test('a refused app opens neither the database nor the credential of the data directory it found locked', async (t) => {

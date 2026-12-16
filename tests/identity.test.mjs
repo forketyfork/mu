@@ -160,6 +160,13 @@ test('a worker credential acts only as that worker and cannot create, reconfigur
   for (const patch of [{ adapter: 'manual' }, { cwd: homedir() }, { model: 'opus' }, { newSession: true }])
     assert.equal((await call('PATCH', '/api/agents/worker', patch, worker)).status, 403, JSON.stringify(patch));
   assert.equal((await call('PATCH', '/api/agents/worker', { status: 'blocked' }, worker)).status, 200);
+  const blockedNotices = () =>
+    app.store.messages(300, 'work').filter((message) => message.from === 'system' && message.mentions.includes('lead'));
+  assert.equal(blockedNotices().length, 1);
+  assert.ok(blockedNotices()[0].text.includes(`Worker worker is blocked on task \`${task.id}\``));
+  assert.ok(app.store.inbox('lead').some((message) => message.id === blockedNotices()[0].id));
+  assert.equal((await call('PATCH', '/api/agents/worker', { status: 'blocked' }, worker)).status, 200);
+  assert.equal(blockedNotices().length, 1, 'repeating the blocked status does not alert the lead again');
   assert.equal((await call('GET', '/api/agents/lead/inbox', undefined, worker)).status, 403);
   assert.equal((await call('GET', '/api/agents/worker/inbox', undefined, worker)).status, 200);
   assert.equal(
@@ -171,6 +178,43 @@ test('a worker credential acts only as that worker and cannot create, reconfigur
   assert.equal((await call('GET', '/api/conversations/work/messages', undefined, worker)).status, 200);
   assert.equal(app.tasks.get(task.id).status, 'ready');
   assert.equal(app.store.agent('worker').adapter, 'claude');
+});
+
+test('a blocked worker in a private conversation notifies the lead directly', async (t) => {
+  const { app, call, as } = await team(t, await freePort());
+  app.store.updateAgent('worker', { conversationId: 'dm-worker' });
+  const worker = as(app.identity.issue('worker'));
+  assert.equal((await call('PATCH', '/api/agents/worker', { status: 'blocked' }, worker)).status, 200);
+  const notice = app.store.messages(300, 'dm-lead').find((message) => message.from === 'system');
+  assert.ok(notice);
+  assert.deepEqual(notice.mentions, ['lead']);
+  assert.match(notice.text, /Worker worker is blocked/);
+  assert.equal(
+    app.store.inbox('lead').some((message) => message.id === notice.id),
+    true,
+  );
+
+  const lead = as(app.identity.issue('lead'));
+  assert.equal((await call('PATCH', '/api/agents/worker', { status: 'idle' }, lead)).status, 200);
+  assert.equal((await call('PATCH', '/api/agents/worker', { status: 'blocked' }, lead)).status, 200);
+  assert.equal(app.store.messages(300, 'dm-lead').filter((message) => message.from === 'system').length, 1);
+});
+
+test('a worker stays in its current status when Mu cannot notify the lead', async (t) => {
+  const chatFactory = (options) => {
+    const chat = new FakeChat(options);
+    chat.send = async () => {
+      throw new Error('IRC unavailable');
+    };
+    return chat;
+  };
+  const { app, call, as } = await team(t, await freePort(), { chatFactory });
+  const worker = as(app.identity.issue('worker'));
+  const blocked = await call('PATCH', '/api/agents/worker', { status: 'blocked' }, worker);
+  assert.equal(blocked.status, 503);
+  assert.match(blocked.body.error, /Could not notify @lead/);
+  assert.equal(app.store.agent('worker').status, 'stopped');
+  assert.equal(app.store.messages(300, 'work').filter((message) => message.from === 'system').length, 0);
 });
 
 test('only the user and the lead create and edit tasks, and agents see tasks, rooms and assignments of their own conversations', async (t) => {

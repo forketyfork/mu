@@ -26,6 +26,8 @@ const READERS = {
   'src/visuals.mjs: const turn = runner.active.get(visual.agentId);': 'the comments that a chat turn works on',
   'src/server.mjs: activeConversationId: runner.active.get(agent.id)?.conversationId ?? null,':
     'the agent card shows the conversation of a chat turn; the pid comes from running()',
+  'src/server.mjs: const reportConversationId = runner.active.get(agent.id)?.conversationId ?? agent.conversationId;':
+    'a blocked report notice uses the worker chat turn room to reach its lead',
   "src/server.mjs: const requestingTurn = from === 'user' ? null : (runner.active.get(from) ?? null);":
     'a restart waits for the chat turn that asked for it',
   "src/server.mjs: const turn = from === 'user' ? null : runner.active.get(from);":

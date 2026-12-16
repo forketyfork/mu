@@ -134,7 +134,7 @@ test('the composer hint describes the message input and shares its controls row'
   assert.match(hint.textContent, /64 KiB/);
 });
 
-test('summary blocks list the active agents and the tasks they count, with untrusted text as text', async (t) => {
+test('summary blocks list work in progress, while blocked work stays in the team and task views', async (t) => {
   const hostile = '<img src=x onerror=alert(1)>';
   const worker = (id, status) => ({ ...agent, id, role: 'worker', status });
   const initial = {
@@ -155,12 +155,11 @@ test('summary blocks list the active agents and the tasks they count, with untru
     [hostile],
   );
   assert.equal($('#working-list img'), null);
-  assert.deepEqual(
-    items('attention-list').map((li) => li.textContent),
-    ['Title task-stuck'],
-  );
   assert.equal($('#working-count').textContent, '1');
-  assert.equal($('#attention-count').textContent, '1');
+  assert.equal($('#attention-count'), null);
+  assert.equal($('#attention-list'), null);
+  assert.equal(window.document.querySelector('[data-agent="w-stuck"] .status-badge').textContent, 'Blocked');
+  assert.ok(window.document.querySelector('[data-task="task-stuck"]'));
   assert.ok($('#working-list a.task-ref'));
 });
 

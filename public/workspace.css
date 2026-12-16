@@ -498,11 +498,6 @@ html:not(.reimagined) .alternate {
   margin-top: var(--space-8px);
 }
 
-.reimagined .attention-icon {
-  background: var(--agents-icon-surface);
-  color: var(--agents-icon-ink);
-}
-
 .reimagined .activity-lane {
   background: color-mix(in srgb, var(--accent) 4%, var(--canvas));
   border: 0;
