@@ -45,8 +45,8 @@ const LEFT_OUT = {
   conversationId: 'the prompt names the conversation of the turn once, for all of its messages',
   mentions: 'they are read from the text, which the prompt holds',
   autoRouted: 'it records how Mu routed a reply; the text holds the mentions that Mu added',
-  answers: 'the text of an answer quotes the question by its ID',
-  choice: 'the text of an answer is the choice',
+  answers: 'the text of a response quotes the question by its ID',
+  choice: 'the clicked label is also written in the response text',
   turnConversationId: 'it names the session that explains the message, which only Mu uses',
   createdAt: 'a turn gets its messages in order, as they come',
 };
