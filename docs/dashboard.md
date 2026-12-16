@@ -18,11 +18,9 @@ Turn on **Reimagined** in the top bar. On smaller windows look for the split win
 
 ## The workspace
 
-![The Mu dashboard: decisions waiting for you, the focus list, and tasks](images/dashboard.webp)
-
 From top to bottom:
 
-- **Summary blocks.** **Active agents** names the agents that are active. **In progress** and **Needs attention** link to the unverified tasks whose agents are working, or blocked or in error.
+- **Summary blocks.** **Active agents** names the agents that are active. **In progress** links to unverified tasks whose agents are working. Blocked and failed workers keep their status on their agent cards; those states do not ask you to act. A task that needs your decision appears as a **Waiting for you** card with the action in plain words.
 - **[Waiting for you](#waiting-for-you)**: decisions that block a task.
 - **[Focus list](#focus-list)**: your own list of what is in progress.
 - **[Reminders](#reminders)**: the messages Mu will post at a set time, while any is pending.

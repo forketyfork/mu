@@ -6,8 +6,6 @@ The agents are the command-line tools you already use: [Claude Code](https://cod
 
 Mu runs locally: the agents talk to each other through a chat server on your machine, and a browser dashboard shows the whole team: tasks, chat rooms, each agent's status, model and spend, and the decisions waiting for you.
 
-![The Mu dashboard: decisions waiting for you, the focus list, and tasks](docs/images/dashboard.webp)
-
 ## How it works
 
 - **You and the lead** have a private chat. You send requests there in plain words.

@@ -353,6 +353,17 @@ test('a final reply without a mention reaches the agent that started the turn', 
   assert.equal(sent[0].meta.autoRouted, true);
 });
 
+test('a worker final report to the lead that started its turn wakes the lead', async (t) => {
+  const sent = await routedReplies(t, { from: 'lead', reply: 'Blocked on the browser check.' });
+  assert.equal(sent[0].text, '@lead\n\nBlocked on the browser check.');
+  assert.equal(sent[0].meta.autoRouted, true);
+  const report = sent.store.addMessage('blocked-report', 'worker', sent[0].text, 'task-room', sent[0].meta);
+  assert.deepEqual(
+    sent.store.inbox('lead').map((message) => message.id),
+    [report.id],
+  );
+});
+
 test('a final reply to a request from the user in a room reaches the user, not the lead', async (t) => {
   const sent = await routedReplies(t, { from: 'user', reply: 'The stubs come from generate:contract.' });
   assert.equal(sent[0].text, '@user\n\nThe stubs come from generate:contract.');
