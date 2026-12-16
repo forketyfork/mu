@@ -19,9 +19,12 @@ import { until } from './wait.mjs';
 const needsPs = { skip: processInspectionSkip };
 
 const TICKS = 25;
+// Every process that a test here may stop loads the guard, so that it does not stay stopped if the test run dies.
+const GUARD = new URL('stand-in-guard.mjs', import.meta.url).href;
 // A turn that writes a line every 40 ms, TICKS times, and then replies with its process ID. It records each run and
 // each SIGTERM, which it answers by exiting, as a CLI does.
-const ADAPTER = `import { appendFileSync } from 'node:fs';
+const ADAPTER = `import ${JSON.stringify(GUARD)};
+import { appendFileSync } from 'node:fs';
 for await (const _chunk of process.stdin);
 const [ticks, runs, terms] = process.argv.slice(2);
 appendFileSync(runs, process.pid + '\\n');
@@ -225,6 +228,8 @@ test('A run counts only the time it is not paused against its deadline', async (
     const command = {
       command: process.execPath,
       args: [
+        '--import',
+        GUARD,
         '-e',
         `const fs = require('fs'); const t = setInterval(() => { if (fs.existsSync(${JSON.stringify(go)})) { clearInterval(t); console.log('explained'); } }, 10);`,
       ],
@@ -274,6 +279,8 @@ test(
       const child = spawn(
         process.execPath,
         [
+          '--import',
+          GUARD,
           '-e',
           `const fs = require('fs'); process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'term'); process.exit(0); }); fs.writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000);`,
         ],
