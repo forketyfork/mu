@@ -31,6 +31,8 @@ The views beside **Guide** use the same saved revision. **Context** comes first 
 - In **Scenarios**, compare the same situation before and after the change. For example, if you type a draft and reload the page, what text comes back?
 - In **Checks**, see what to try, what to expect and why it matters. **Test in diff** opens the cited lines. The worker does not run tests. A check without a citation may still have a test elsewhere.
 
+The worker can draw a Mermaid diagram in the text of any view: the context, a step of the guide, a scenario, a check, or the note of a topic's tests and documentation. It most often draws one in **Architecture**, such as the flow before and after the change, with a legend for the colors. A diagram appears among the sentences, in a frame of its own that is as tall as the picture. If Mermaid cannot read a diagram, the frame shows the reason and the diagram's source in its place, and the rest of the view is unaffected. Links, HTML and scripts in a diagram are refused when the worker publishes the step.
+
 Each view fills in as the worker publishes it; the worker starts with **Context**. If a saved analysis lacks a view, ask the worker to add it or choose **Analyze again**.
 
 ## Ask a question

@@ -41,12 +41,29 @@ Each line is one complete record for a hypothetical change. Use the actual evide
 - Give at least one implementation anchor and optionally a separate array of test anchors in `tests`. Use at most 50 across both arrays. A file anchor needs only file. Add hunk for a block, then side (`old` or `new`), start and end for an inclusive range of source line numbers inside it. A fact needs a range in `anchors`. Use file anchors for binary or mode changes.
 - A route can explain the tests and the documentation that belong to its topic: `tests` and `docs` are each an object with a `why` of up to 240 characters (what the tests or the text show and why they matter) and 1–50 `anchors`. Mu shows them in the collapsed Tests and Documentation of the topic, together with the test ranges and documentation anchors of the topic's claims. Omit either when the topic has none. Changes that fit no topic go in one optional `other` record: `{"v":1,"kind":"other","id":"rest","tests":{...},"docs":{...}}` with at least one of the two. Mu lists the test and documentation hunks that no record cites under Also changed, so cite them where they belong.
 - Use 2–5 stops per route. The run accepts up to 8 routes of 2–8 stops including follow-ups. Use existing claim IDs and short action verbs up to 36 characters.
+- A text field that explains may hold Mermaid diagrams (see Diagrams): the background paragraphs of the context, `why` of a claim, concern, architecture, route tests and docs, `before` and `after` of a scenario, and `why`, `action` and `expect` of a check. Titles, terms, the overview and verbs hold plain text only.
 - Up to 15 concerns. Use the claim shape without layer, weight or basis.
 - To revise, send a new record with kind `revise` and field `step` holding the complete replacement with its original id and kind. To retract, use `{"v":1,"kind":"retract","id":"withdraw","target":"save"}`. Update dependent records first. Revise the overview in place. Finish is permanent and needs a context, an overview, a claim, architecture, a scenario and a check.
 
 ## Context
 
 Write for a reader who has never seen this project. Explain what the area does, the terms the change relies on and what to know before reading the guide, in plain words and short sentences. Define a term the first time the PR title or the guide would use it, not every word. Describe the situation before the change and the idea of the change. Do not judge the change, praise it or list risks; the guide and the views do that. A `scene` is optional. When it helps, show the parts involved and one before/after flow, using the scene rules below. The scene object is the same as in architecture. Ground project-specific statements in what you read in the diff; explain general concepts from general knowledge, and leave out project details you could not read.
+
+## Diagrams
+
+Mermaid shows a flow, a state or a structure faster than a sentence. Put a diagram in any explaining field where it helps the reader: the context, a claim, a scenario, a check, the tests or documentation of a route. In the architecture, draw one by default; it shows what the scene's animation cannot, such as the whole structure before and after. Use a scene when the reader should step through the messages.
+
+Write the diagram as a fenced block on lines of its own inside the JSON string, after a sentence that says what it shows. Write each line break as `\n`:
+
+```jsonl
+{"v":1,"kind":"architecture","id":"flow","title":"Drafts move out of the editor","why":"The editor now saves to storage; the dashed path is gone.\n```mermaid\nflowchart LR\n  classDef changed stroke:#e11d48,stroke-width:3px\n  classDef removed stroke:#64748b,stroke-dasharray:4\n  Editor:::changed -->|saves| Store[(Draft storage)]:::changed\n  Editor -.->|before| Memory[Memory only]:::removed\n```\nRed edges changed; dashed edges are gone.","claims":["save"],"scene":null}
+```
+
+- A field holds up to two diagrams and the run up to ten. A diagram holds up to 2000 characters. The sentences keep the field's own limit; the diagram does not count toward it.
+- Start with `flowchart`, `graph`, `sequenceDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`, `erDiagram`, `journey`, `pie`, `timeline`, `mindmap` or `gitGraph`. Keep labels short and quote a label that holds symbols.
+- Mu refuses HTML in labels (also `<br/>`), links and addresses, images, `click`, `%%{` directives and code fences. It does not parse the diagram: a diagram that Mermaid cannot read shows its error to the reader in its place, and you do not see it. Keep the syntax simple.
+- Show what changed with a legend. Mark parts with `classDef` and say in the sentence what each style means. Style the outline (`stroke`, `stroke-width`, `stroke-dasharray`) and leave `fill` and `color` to the theme, so labels stay legible in light and dark.
+- Draw the change, not the project: the parts the claims touch and the path between them. Split a large diagram by concern.
 
 ## Architecture, scenarios and checks
 

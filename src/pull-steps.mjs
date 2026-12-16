@@ -2,6 +2,8 @@ import { activeSteps } from '../public/pull-timeline.js';
 import { parseScene } from './visual-scene.mjs';
 import { ID, isObject, onlyKeys, unseen } from './visual-spec.mjs';
 import { httpError as bad } from './http-error.mjs';
+import { DIAGRAM_LIMITS, countDiagrams, splitProse } from '../public/pull-prose.js';
+import { checkDiagram } from './pull-diagram.mjs';
 
 function check(condition, message) {
   if (!condition) throw bad(message);
@@ -21,6 +23,28 @@ function label(value, name, max = 80) {
     typeof value === 'string' && value.trim() && value.length <= max && !unseen(value),
     `${name} needs 1–${max} visible characters on one line`,
   );
+}
+
+// A field of explanation: sentences on single lines, with Mermaid diagrams between them. The limit counts the
+// sentences; a diagram has its own limits. A diagram needs a sentence that says what it shows.
+function prose(value, name, max = 80) {
+  check(typeof value === 'string', `${name} needs text`);
+  const parts = splitProse(value);
+  const diagrams = parts.filter((part) => part.type === 'mermaid');
+  check(diagrams.length <= DIAGRAM_LIMITS.perField, `${name} holds up to ${DIAGRAM_LIMITS.perField} diagrams`);
+  for (const part of diagrams) {
+    try {
+      checkDiagram(part.text);
+    } catch (error) {
+      throw bad(`${name}: ${error.message}`);
+    }
+  }
+  const sentences = parts.filter((part) => part.type === 'text').map((part) => part.text);
+  check(
+    sentences.every((text) => !text.includes('\n') && !text.includes('```')),
+    `${name} keeps each sentence on one line; start a diagram with a line \`\`\`mermaid and end it with a line \`\`\``,
+  );
+  label(sentences.join(' '), name, max);
 }
 
 export function checkAnchor(anchor, outline) {
@@ -70,17 +94,17 @@ function checkAngle(step, steps, outline, keys) {
     );
   if (kind === 'scenario') {
     shape(step, [...keys, 'before', 'after', 'basis']);
-    label(step.before, 'before', 240);
-    label(step.after, 'after', 240);
+    prose(step.before, 'before', 240);
+    prose(step.after, 'after', 240);
     check(['fact', 'inference'].includes(step.basis), 'basis is fact or inference');
     return;
   }
   keys.push('why');
-  label(step.why, 'why', 240);
+  prose(step.why, 'why', 240);
   if (kind === 'check') {
     shape(step, [...keys, 'action', 'expect', 'test']);
-    label(step.action, 'action', 240);
-    label(step.expect, 'expect', 240);
+    prose(step.action, 'action', 240);
+    prose(step.expect, 'expect', 240);
     if (step.test !== undefined) {
       checkAnchor(step.test, outline);
       check(step.test.side === 'new', 'Cite the new lines of the test');
@@ -94,7 +118,7 @@ function checkAngle(step, steps, outline, keys) {
 // The tests or the documentation that belong to one part of the change, with the reason they matter.
 function checkSupport(value, outline) {
   shape(value, ['why', 'anchors']);
-  label(value.why, 'why', 240);
+  prose(value.why, 'why', 240);
   check(Array.isArray(value.anchors) && value.anchors.length >= 1 && value.anchors.length <= 50, 'Give 1–50 anchors');
   for (const anchor of value.anchors) checkAnchor(anchor, outline);
 }
@@ -121,7 +145,7 @@ function checkContext(step, keys) {
     Array.isArray(background) && background.length >= 1 && background.length <= 3,
     'Give 1–3 background paragraphs',
   );
-  for (const paragraph of background) label(paragraph, 'background paragraph', 400);
+  for (const paragraph of background) prose(paragraph, 'background paragraph', 400);
   check(Array.isArray(terms) && terms.length <= 8, 'Give up to 8 terms, or an empty array');
   for (const item of terms) {
     shape(item, ['term', 'meaning']);
@@ -173,6 +197,10 @@ function validate(step, steps, outline) {
     steps.filter((item) => item.kind === kind).length < limits[kind],
     `At most ${limits[kind]} ${kind} records per run`,
   );
+  check(
+    [step, ...steps].reduce((sum, item) => sum + countDiagrams(item), 0) <= DIAGRAM_LIMITS.perRun,
+    `An analysis holds up to ${DIAGRAM_LIMITS.perRun} diagrams in its text`,
+  );
   const keys = ['v', 'id', 'kind'];
   if (kind === 'finish') {
     shape(step, keys);
@@ -214,7 +242,7 @@ function validate(step, steps, outline) {
     keys.push('why', 'anchors', 'tests', 'risk');
     if (kind === 'claim') keys.push('layer', 'weight', 'basis');
     shape(step, keys);
-    label(step.why, 'why', 240);
+    prose(step.why, 'why', 240);
     check(['low', 'medium', 'high'].includes(step.risk), 'risk is low, medium or high');
     if (kind === 'claim') {
       label(step.layer, 'layer', 32);

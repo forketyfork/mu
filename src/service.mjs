@@ -48,7 +48,7 @@ export function launchdJob(env = process.env, parentPid = process.ppid) {
 }
 
 // These dashboard modules are also imported at service startup. All other public files and skills are read on use.
-export const SHARED_MODULES = ['public/pull-link.js', 'public/pull-timeline.js'];
+export const SHARED_MODULES = ['public/pull-link.js', 'public/pull-prose.js', 'public/pull-timeline.js'];
 
 /** @param {string} root @param {{configFile: string}} options */
 export async function codeDigest(root, { configFile }) {

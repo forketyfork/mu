@@ -81,7 +81,20 @@ function mermaidConfig() {
     },
   };
 }
+// A frame that is not shown has no width, and Mermaid measures the labels of a diagram in the page it is drawn in.
+function whenLaidOut() {
+  if (root.clientWidth > 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const watch = new ResizeObserver(() => {
+      if (root.clientWidth === 0) return;
+      watch.disconnect();
+      resolve();
+    });
+    watch.observe(root);
+  });
+}
 async function mermaid(figure, block) {
+  await whenLaidOut();
   mermaidLibrary ??= import('/vendor/mermaid/mermaid.esm.min.mjs').then((module) => module.default);
   const library = await mermaidLibrary;
   library.initialize(mermaidConfig());
@@ -173,8 +186,22 @@ function reportActive() {
 }
 window.addEventListener('scroll', reportActive, { passive: true });
 window.addEventListener('resize', reportActive);
+// A page that holds one diagram of an analysis tells the dashboard how tall the diagram is, and the dashboard sizes the
+// frame to it.
+let fitDiagram = false;
+let reportedHeight = 0;
+function reportHeight() {
+  if (!fitDiagram) return;
+  const height = Math.ceil(container.getBoundingClientRect().height);
+  if (height === reportedHeight) return;
+  reportedHeight = height;
+  tell({ type: 'height', height });
+}
 // A diagram that finishes drawing, or a new text size, moves the sections without a scroll.
-new ResizeObserver(reportActive).observe(container);
+new ResizeObserver(() => {
+  reportActive();
+  reportHeight();
+}).observe(container);
 
 // No link navigates the frame: the dashboard shows the address and the user decides. A link of a diagram is an SVG
 // element, which names its target in the XLink attribute.
@@ -231,6 +258,8 @@ window.addEventListener('message', (event) => {
   const message = event.data;
   if (message?.type === 'render') {
     root.classList.toggle('fit-scene', message.fitScene === true);
+    fitDiagram = message.fitDiagram === true;
+    root.classList.toggle('fit-diagram', fitDiagram);
     if (message.tokens) applyTokens(message.tokens);
     shown = { sections: message.sections };
     renderer.render(container, { sections: message.sections, flash: message.flash ?? [] });

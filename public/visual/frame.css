@@ -602,6 +602,27 @@ textarea.form-input {
   max-height: 60vh;
 }
 
+/* A diagram inside the text of an analysis fills its frame, which the dashboard sizes to the picture. */
+.fit-diagram body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.fit-diagram .visual-document {
+  max-width: none;
+}
+
+.fit-diagram .visual-section {
+  margin: 0;
+  padding: 0;
+}
+
+.fit-diagram .visual-rich {
+  margin: 0;
+  padding: var(--space-12px);
+  cursor: auto;
+}
+
 /* The tone of a part is the color of its edge, which its lines take as the current color, and a fill. */
 .scene-node,
 .scene-link {
