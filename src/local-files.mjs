@@ -9,6 +9,7 @@ import {
   mkdtemp,
   opendir,
   readdir,
+  readFile,
   realpath,
   rm,
   stat as statPath,
@@ -49,6 +50,9 @@ const RUNNER_APPLICATIONS = new Set([
 // a message names can be registered by being shown in Finder, so an application elsewhere is not trusted to open anything.
 const APPLICATION_FOLDERS = ['/Applications/', '/System/Applications/', '/System/Library/CoreServices/'];
 // A staged file stays for a day, so that a viewer that is still open on it keeps a name that is there.
+// What Mu linked, so that a day later it can tell whether the link was replaced.
+// A name with no extension, which no staged file has: a file is staged only when its extension is on the list.
+const PINNED_RECORD = '.pinned';
 const STAGED_KEEP_MS = 24 * 3600 * 1000;
 
 // Opening a file asks Launch Services for its default application, as a double click does. That is safe only for
@@ -163,15 +167,30 @@ export function createLocalFiles({
   const opened = join(directory, 'opened');
   const applicationFolders = [...APPLICATION_FOLDERS, `${join(home, 'Applications')}/`];
 
-  // Entries of `opened/` that only name a file that is still where it was are no longer needed; one that holds a file
-  // with no other name may hold what a viewer saved by replacing it, and stays.
+  // A folder of `opened/` is removed a day after it was made, unless its link no longer names the file that Mu linked:
+  // then a viewer replaced the link with what it saved, and that file stays. What else is in `opened/` or in a folder
+  // (a `.DS_Store` that Finder wrote) is not Mu's and is ignored, and a folder whose record Mu cannot read is kept, so
+  // that one bad entry cannot stop the others from being opened.
   const pruneOnce = async () => {
     const cutoff = Date.now() - STAGED_KEEP_MS;
-    for (const name of await readdir(opened)) {
-      const folder = join(opened, name);
+    for (const entry of await readdir(opened, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const folder = join(opened, entry.name);
       if ((await lstat(folder)).mtimeMs > cutoff) continue;
-      const files = await Promise.all((await readdir(folder)).map((file) => lstat(join(folder, file))));
-      if (files.every((file) => file.nlink > 1)) await rm(folder, { recursive: true });
+      let pinned;
+      try {
+        pinned = JSON.parse(await readFile(join(folder, PINNED_RECORD), 'utf8'));
+      } catch {
+        continue;
+      }
+      if (typeof pinned?.name !== 'string' || typeof pinned.dev !== 'string' || typeof pinned.ino !== 'string')
+        continue;
+      const now = await lstat(join(folder, pinned.name), { bigint: true }).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (!now || (String(now.dev) === pinned.dev && String(now.ino) === pinned.ino))
+        await rm(folder, { recursive: true });
     }
   };
   let pruned = Promise.resolve();
@@ -294,8 +313,10 @@ export function createLocalFiles({
             : `it could not be linked into the data folder of Mu (${error.code ?? error.message})`,
         );
       }
-      const pinned = await lstat(staged);
-      if (!pinned.isFile() || pinned.mode & 0o111) throw refuse('it was replaced while Mu prepared it');
+      const pinned = await lstat(staged, { bigint: true });
+      if (!pinned.isFile() || pinned.mode & 0o111n) throw refuse('it was replaced while Mu prepared it');
+      const record = { name: basename(staged), dev: String(pinned.dev), ino: String(pinned.ino) };
+      await writeFile(join(folder, PINNED_RECORD), JSON.stringify(record), { mode: 0o600, flag: 'wx' });
       return { folder, staged };
     } catch (error) {
       await rm(folder, { recursive: true, force: true });

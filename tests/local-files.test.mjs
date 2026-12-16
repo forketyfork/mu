@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
-import { chmod, mkdir, readFile, rename, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { createLocalFiles, defaultApplication, inspectLocalPath } from '../src/local-files.mjs';
@@ -322,6 +322,35 @@ test('a link stays while a viewer may hold what it saved, and goes when it only 
   assert.ok(left.includes(edited), 'a folder with a file that has no other name stays');
   assert.equal(await readFile(runs[1].args[3], 'utf8'), 'edited in the viewer');
   assert.ok(left.includes(recent), 'a recent link stays');
+});
+
+test('what else is in the folder of the links does not stop a file from opening, and a deleted original is not kept', async (t) => {
+  const { at, call, runs, directory } = await service(t, {
+    defaultApp: async () => '/System/Applications/TextEdit.app',
+  });
+  const opened = join(directory, 'opened');
+  await mkdir(at('ws'));
+  await writeFile(at('ws/demo.mp4'), 'x'.repeat(1000));
+  await writeFile(at('ws/pinned.json'), '{"a":1}');
+  const open = (path) => call('/api/local-files/open', { path, action: 'open' });
+  assert.equal((await open(at('ws/demo.mp4'))).status, 200);
+  assert.equal((await open(at('ws/pinned.json'))).status, 200);
+  assert.equal(await readFile(at('ws/pinned.json'), 'utf8'), '{"a":1}', 'the record of Mu never writes into a link');
+  const [video, json] = runs.map((run) => dirname(run.args[3]));
+  // The worktree of the file is removed, and Finder leaves its marks in the folders that the user looked at.
+  await rm(at('ws'), { recursive: true });
+  await writeFile(join(video, '.DS_Store'), 'finder');
+  await writeFile(join(opened, '.DS_Store'), 'finder');
+  await mkdir(join(opened, 'open-broken'));
+  await writeFile(join(opened, 'open-broken', '.pinned'), 'not json');
+  const old = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  for (const folder of [video, json, join(opened, 'open-broken')]) await utimes(folder, old, old);
+  assert.equal((await open(at('notes.txt'))).status, 200, 'a file and a bad folder in opened/ do not stop an open');
+  const left = readdirSync(opened);
+  assert.ok(!left.includes(video.slice(video.lastIndexOf('/') + 1)), 'a link whose original was deleted goes');
+  assert.ok(!left.includes(json.slice(json.lastIndexOf('/') + 1)));
+  assert.ok(left.includes('.DS_Store') && left.includes('open-broken'), "what is not Mu's is left alone");
+  assert.equal(left.length, 3);
 });
 
 test('only an application from an applications folder opens a file', async (t) => {
