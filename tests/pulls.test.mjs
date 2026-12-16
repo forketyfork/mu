@@ -76,7 +76,7 @@ test('the shipped guide runs through the CLI, updates the guide and keeps Q&A in
   assert.equal(result.status, 'complete', result.error);
   assert.deepEqual(result.steps, await sampleSteps());
   assert.deepEqual(result.read, [1, 2, 3]);
-  assert.deepEqual((await user(path + '?after=4')).body.steps, [result.steps.at(-1)]);
+  assert.deepEqual((await user(path + '?after=' + (result.steps.length - 1))).body.steps, [result.steps.at(-1)]);
   assert.equal(result.messages[0].text, 'Ready ＠lead ＠all');
   assert.deepEqual(app.store.messages(1, 'dm-' + id)[0].mentions, []);
   assert.ok(turns[0].command.args.includes('approval_policy="never"'));
@@ -140,7 +140,7 @@ test('analysis turns are isolated from team chat, other PRs, tasks and user-only
     assert.equal((await submit(step[0])).body.seq, 1);
     assert.equal((await submit({ ...step[0], title: 'overwrite' })).status, 409);
     assert.equal((await submit(step[3])).status, 400);
-    assert.equal((await submit(step[4])).status, 400);
+    assert.equal((await submit(step.at(-1))).status, 400);
     assert.equal((await user('/api/agents/' + id, { adapter: 'claude' }, 'PATCH')).status, 403);
     assert.equal(
       (await user('/api/conversations', { id: 'attack', kind: 'room', name: 'Room', members: [id] })).status,
@@ -180,7 +180,11 @@ test('fact citations, route dependencies and corrections are validated against t
   assert.equal(activeSteps(log)[1].title, 'Revised');
   const remove = { v: 1, kind: 'retract', id: 'remove', target: claim.id };
   assert.throws(() => checkStep(remove, log, outline), /routes/);
-  log.push({ ...remove, id: 'remove-route', target: 'reload' });
+  for (const item of log.filter((s) => s.kind === 'route' || s.claims?.includes(claim.id))) {
+    const retract = { ...remove, id: 'remove-' + item.id, target: item.id };
+    checkStep(retract, log, outline);
+    log.push(retract);
+  }
   checkStep(remove, log, outline);
   assert.ok(!activeSteps([...log, remove]).some((step) => step.id === claim.id));
 });

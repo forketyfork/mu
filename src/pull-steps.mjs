@@ -1,4 +1,5 @@
 import { activeSteps } from '../public/pull-timeline.js';
+import { parseScene } from './visual-scene.mjs';
 import { ID, isObject, onlyKeys, unseen } from './visual-spec.mjs';
 import { httpError as bad } from './http-error.mjs';
 
@@ -42,7 +43,53 @@ export function checkAnchor(anchor, outline) {
   );
 }
 
-const limits = { overview: 1, claim: 40, route: 8, concern: 15, finish: 1 };
+const limits = { overview: 1, claim: 40, route: 8, concern: 15, architecture: 1, scenario: 5, check: 5, finish: 1 };
+
+function checkAngle(step, steps, outline, keys) {
+  const { kind, claims } = step;
+  keys.push('claims');
+  check(
+    Array.isArray(claims) && claims.length >= 1 && claims.length <= 5 && new Set(claims).size === claims.length,
+    'Give 1–5 distinct claim IDs in claims',
+  );
+  for (const id of claims)
+    check(
+      steps.some((item) => item.kind === 'claim' && item.id === id),
+      'Use the id of an existing claim for each reference',
+    );
+  if (kind === 'scenario') {
+    shape(step, [...keys, 'before', 'after', 'basis']);
+    label(step.before, 'before', 240);
+    label(step.after, 'after', 240);
+    check(['fact', 'inference'].includes(step.basis), 'basis is fact or inference');
+    return;
+  }
+  keys.push('why');
+  label(step.why, 'why', 240);
+  if (kind === 'check') {
+    shape(step, [...keys, 'action', 'expect', 'test']);
+    label(step.action, 'action', 240);
+    label(step.expect, 'expect', 240);
+    if (step.test !== undefined) {
+      checkAnchor(step.test, outline);
+      check(step.test.side === 'new', 'Cite the new lines of the test');
+    }
+    return;
+  }
+  shape(step, [...keys, 'scene']);
+  if (step.scene === null) return;
+  check(isObject(step.scene), 'Give a scene object or null for no architectural change');
+  let scene;
+  try {
+    scene = parseScene(JSON.stringify(step.scene));
+  } catch (error) {
+    throw bad(error.message);
+  }
+  check(
+    scene.steps.some((s) => s.actions.length),
+    'Give the scene at least one action',
+  );
+}
 
 export function checkStep(step, log, outline) {
   check(log.length < 150, 'An analysis holds at most 150 steps including revisions');
@@ -63,8 +110,8 @@ export function checkStep(step, log, outline) {
       );
     } else {
       check(
-        !steps.some((item) => item.stops?.some((stop) => stop.claim === target)),
-        'Revise or retract routes using this claim first',
+        !steps.some((item) => item.stops?.some((stop) => stop.claim === target) || item.claims?.includes(target)),
+        'Revise or retract routes and other steps using this claim first',
       );
       check(previous.kind !== 'overview', 'Revise the overview instead of retracting it');
     }
@@ -76,7 +123,7 @@ function validate(step, steps, outline) {
   const { kind, id } = step;
   check(step.v === 1, 'Use v: 1');
   check(typeof id === 'string' && ID.test(id), 'Use a short lowercase id starting with a letter');
-  check(typeof kind === 'string' && Object.hasOwn(limits, kind), 'Expected overview, claim, route, concern or finish');
+  check(typeof kind === 'string' && Object.hasOwn(limits, kind), 'Expected one of ' + Object.keys(limits).join(', '));
   check(
     steps.filter((item) => item.kind === kind).length < limits[kind],
     `At most ${limits[kind]} ${kind} records per run`,
@@ -84,15 +131,17 @@ function validate(step, steps, outline) {
   const keys = ['v', 'id', 'kind'];
   if (kind === 'finish') {
     shape(step, keys);
-    check(
-      steps.some((item) => item.kind === 'overview') && steps.some((item) => item.kind === 'claim'),
-      'Write an overview and a claim before finish',
+    const missing = ['overview', 'claim', 'architecture', 'scenario', 'check'].filter(
+      (required) => !steps.some((item) => item.kind === required),
     );
+    check(!missing.length, 'Before finish, write the missing records: ' + missing.join(', ') + '. See pr guide.');
     return;
   }
   label(step.title, 'title');
   keys.push('title');
-  if (kind === 'overview') {
+  if (kind === 'architecture' || kind === 'scenario' || kind === 'check') {
+    checkAngle(step, steps, outline, keys);
+  } else if (kind === 'overview') {
     shape(step, [...keys, 'before', 'after']);
     label(step.before, 'before', 150);
     label(step.after, 'after', 150);

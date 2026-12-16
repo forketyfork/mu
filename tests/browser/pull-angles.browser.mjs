@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { startBrowser, until } from './support.mjs';
+import { pullFixture, sampleSteps } from '../pulls-fixture.mjs';
+
+test('PR architecture plays inside the visual sandbox and other views lead back to their evidence', async (t) => {
+  const { app, base, user, open } = await pullFixture(t, {
+    run: async ({ cli, turn }) => {
+      if (turn > 1) return;
+      for (const step of await sampleSteps()) {
+        if (step.scene) step.scene.steps[0].caption = 'An inert label ~~~ <img src=x>';
+        await cli('step', '--json', JSON.stringify(step));
+      }
+    },
+  });
+  const { snapshot } = await open();
+  const launch = await user('/api/pulls/analyze', { snapshot, adapter: 'codex' });
+  assert.equal(launch.status, 201);
+  await until('complete analysis', async () => (await user('/api/pulls/runs/' + launch.body.id)).body.complete);
+  const browser = await startBrowser(t);
+  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  let frame;
+  browser.on((message) => {
+    if (message.method === 'Target.attachedToTarget' && message.params.targetInfo.type === 'iframe')
+      frame = message.params.sessionId;
+  });
+  const send = (method, params) => browser.send(method, params, sessionId);
+  await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  const evaluate = async (expression, session = sessionId) => {
+    const result = await browser.send('Runtime.evaluate', { expression, returnByValue: true }, session);
+    if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  };
+  const shot = async (name) => {
+    if (!process.env.SHOTS) return;
+    const { data } = await send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(join(process.env.SHOTS, 'pull-' + name + '.png'), Buffer.from(data, 'base64'));
+  };
+  const click = (selector) => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  await send('Page.navigate', { url: base + '/?token=' + app.identity.token + '#pulls/example/app/21' });
+  await until('guide', () => evaluate("!!document.querySelector('.pr-guide .pr-step')"));
+  await click('.pr-architecture-tab');
+  await until('opaque scene frame', () => frame);
+  const inside = (expression) => evaluate(expression, frame);
+  await until('animated diagram', () => inside("!!document.querySelector('.scene-picture')"));
+  assert.equal(await evaluate("document.querySelector('.pr-scene').getAttribute('sandbox')"), 'allow-scripts');
+  assert.equal(await inside('window.origin'), 'null');
+  assert.equal(await inside("document.querySelector('.scene-caption').textContent"), 'An inert label ~~~ <img src=x>');
+  assert.equal(await inside("!!document.querySelector('img')"), false);
+  await inside("document.querySelectorAll('.scene-jump')[1].click()");
+  await until('the draft moves along the link', () => inside("!!document.querySelector('.scene-message')"));
+  await shot('architecture');
+  await click('.pr-scenario-tab');
+  assert.match(await evaluate("document.querySelector('.pr-pair').innerText"), /disappears.*saved paragraph/s);
+  await shot('scenarios');
+  await click('.pr-angle-scenario .pr-flow:last-child button');
+  assert.equal(await evaluate('document.activeElement.dataset.step'), 'save');
+  await click('.pr-check-tab');
+  await shot('checks');
+  await click('.pr-test-link');
+  assert.match(await evaluate("document.querySelector('.pr-diff .pr-selection').textContent"), /reloadAfterEdit/);
+  await click('.pr-architecture-tab');
+  assert.equal(await inside("document.querySelector('.scene-progress').textContent"), 'Step 2 of 3');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  for (const tab of ['architecture', 'scenario', 'check']) {
+    await click('.pr-' + tab + '-tab');
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
+  }
+});

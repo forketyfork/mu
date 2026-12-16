@@ -67,6 +67,8 @@ Diffs stay out of the dashboard event stream. The open analysis page requests or
 
 The guide gives each explanation one place in reading order. Routes supply the topic order. Shared claims appear once. Up to three topics of five steps keep the outline short, with further material under **Also changed**. The first implementation citation stays visible, and separate test citations use the same validated addresses and open on demand. For saved records without a test list the viewer groups conventional test paths when implementation citations are present. The full diff and previews share the line renderer and question addresses, so switching views never needs a second import.
 
+Architecture, scenarios and checks reference guide claims by ID. The service checks these dependencies on write and retraction. Finishing a run requires all three views. An explicit assessment of no architectural change is distinct from a missing record in a partial or saved run. The worker supplies a declarative scene for an architectural change. The service validates the scene and its actions with the [visual format](#visuals), and the dashboard passes only that scene and theme settings to the sandboxed visual frame. Evidence and questions stay in the dashboard.
+
 Before the first step, the guide shows the saved diff and distinct file reads. These receipts report activity without estimating completion. Visible code blocks load the local highlight.js grammar for the path on demand. Each side is parsed separately so that deleted syntax cannot change the highlighting of added lines. Only token classes and matching text reach the code cells. Line addresses, selection and questions always refer to the saved diff.
 
 ## Dashboard updates

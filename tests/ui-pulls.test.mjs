@@ -91,6 +91,64 @@ test('the guide shows cited lines, keeps tests folded, opens the full diff and a
   assert.equal($('.pr-quote').textContent, 'Save on input');
 });
 
+test('angles share live guide claims, test ranges and question addresses, keeping diagram state across tabs', async (t) => {
+  const steps = await sampleSteps();
+  const scenario = steps.find((s) => s.kind === 'scenario');
+  const { $, window, sent } = await openGuide(t, steps, [
+    { kind: 'revise', step: { ...scenario, basis: 'inference', after: 'May restore <img src=x>' } },
+    { kind: 'revise', step: { ...steps[2], title: 'Reopen the draft' } },
+    { kind: 'retract', target: 'isolation' },
+  ]);
+  assert.equal($('.pr-check'), null, 'a verification recipe is not a guide finding');
+  assert.equal($('.pr-scene'), null);
+  $('.pr-architecture-tab').click();
+  const frame = $('.pr-scene');
+  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
+  assert.equal(frame.getAttribute('src'), '/visual/frame.html');
+  $('.pr-check-tab').click();
+  assert.match($('.pr-angle-check').textContent, /No test cited/);
+  $('.pr-test-link').click();
+  assert.match($('.pr-diff .pr-selection').textContent, /reloadAfterEdit/);
+  $('.pr-architecture-tab').click();
+  assert.equal($('.pr-scene'), frame);
+  assert.equal($('.pr-selection-tools').hidden, true);
+  $('.pr-scenario-tab').click();
+  assert.match($('.pr-pair p').textContent, /disappears/);
+  $('.pr-angle-scenario button').click();
+  $('.pr-ask textarea').value = 'How?';
+  $('.pr-ask button').click();
+  await settle();
+  assert.deepEqual(sent, [{ question: 'How?', target: scenario.id }]);
+  assert.match($('.pr-angle-scenario').textContent, /Inference.*May restore <img src=x>/);
+  assert.equal($('.pr-angle img'), null);
+  const link = $('.pr-angle-scenario .pr-flow:last-child button:last-child');
+  assert.match(link.textContent, /Reopen the draft/);
+  link.click();
+  assert.equal(window.document.activeElement.dataset.step, 'restore');
+  $('.pr-check-tab').click();
+  assert.doesNotMatch($('.pr-angle-check').textContent, /No test cited/);
+});
+
+test('an explicit architecture assessment is distinct from a saved or unfinished run with no assessment', async (t) => {
+  const steps = await sampleSteps();
+  const architecture = steps.find((s) => s.kind === 'architecture');
+  architecture.scene = null;
+  architecture.why = 'Only labels changed.';
+  const { $ } = await openGuide(t, steps);
+  $('.pr-architecture-tab').click();
+  assert.match($('.pr-angle-architecture').textContent, /No architectural change.*Only labels changed/);
+  assert.equal($('.pr-scene'), null);
+  const old = await openGuide(
+    t,
+    steps.filter((s) => !s.claims),
+  );
+  old.$('.pr-architecture-tab').click();
+  assert.match(old.$('.pr-angle-architecture').textContent, /Analyze again/);
+  const partial = await openGuide(t, [], [], { status: 'working', read: [] });
+  partial.$('.pr-architecture-tab').click();
+  assert.match(partial.$('.pr-angle-architecture').textContent, /Waiting/);
+});
+
 test('a short guide marks the chosen step even when there is no room to scroll it to the top', async (t) => {
   const { $ } = await openGuide(t, await sampleSteps());
   for (const [i, id] of ['save', 'restore'].entries()) {
