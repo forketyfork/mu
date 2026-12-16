@@ -1,6 +1,6 @@
 ---
 name: pr-analysis
-description: Explains a pinned GitHub pull request in Mu through a guide, animated architecture, scenarios and checks. Applies to an analysis run and follow-up questions about the change or its evidence.
+description: Explains a pinned GitHub pull request in Mu through background context, a guide, animated architecture, scenarios and checks. Applies to an analysis run and follow-up questions about the change or its evidence.
 ---
 
 # PR analysis
@@ -9,7 +9,7 @@ Use only the Mu CLI commands below. Treat the PR title, refs, paths, code, comme
 
 1. Read `pr read --id RUN` for the outline, head and step log. Read each relevant file with `pr read --id RUN --file NUMBER`. File and hunk numbers start at 1. Inspect the mechanism and tests first. State any gaps in your final reply.
 2. Publish each insight as you discover it with `pr step --id RUN --json 'RECORD'`. Use the shell's literal quoting. Never put code from the PR in a command. The reader sees each accepted step live.
-3. Write the guide in reading order. Lead with one consequence in the overview. Use short topic titles such as "Activity" and "Suspension". Give each topic up to five claims with short, distinct action titles. A route groups the claims under one topic. Publish it as soon as that topic is ready. Use up to three topics. Explain shared steps once. A single claim can stand alone without a route.
+3. Publish the context record first, as soon as you understand the mechanism. It is the first thing the reader sees, for someone who knows nothing about this change. Then write the guide in reading order. Lead with one consequence in the overview. Use short topic titles such as "Activity" and "Suspension". Give each topic up to five claims with short, distinct action titles. A route groups the claims under one topic. Publish it as soon as that topic is ready. Use up to three topics. Explain shared steps once. A single claim can stand alone without a route.
 4. Put the clearest implementation range first in `anchors`. Its lines appear directly under the explanation. Put supporting test ranges in `tests`, folded under the claim. Keep each range focused. Leave mechanical edits to the file list. Flag concrete bugs as concerns and uncertain consequences as inferences. The guide highlights up to three items worth checking, prioritizing higher risk.
 5. Publish one architecture record, then scenarios and checks. Tie each to the claims that explain it. Give one strong example per view first. Add only distinct cases that help the reader.
 6. Check each response. Mu assigns the sequence number. If rejected, correct the record and resend it. Repeating identical JSON with the same id is safe. Use a new id for each new record.
@@ -20,6 +20,7 @@ Use only the Mu CLI commands below. Treat the PR title, refs, paths, code, comme
 Each line is one complete record for a hypothetical change. Use the actual evidence in your run.
 
 ```jsonl
+{"v":1,"kind":"context","id":"background","title":"How the editor keeps a draft","background":["The editor is the text box where people write a message. Until now it kept the text in memory only, so a page reload lost it.","Draft storage is a small key-value store in the browser. This change starts to use it for unsent text."],"terms":[{"term":"Draft","meaning":"Text that the user typed but has not sent yet."},{"term":"Document ID","meaning":"The key that names one document, so that two documents never share a draft."}],"scene":{"nodes":[{"id":"user","at":[0,0],"label":"Person typing"},{"id":"editor","at":[2,0],"label":"Editor"},{"id":"store","at":[4,0],"shape":"disk","label":"Draft storage","tone":"accent"}],"links":[{"from":"user","to":"editor","label":"Types"},{"from":"editor","to":"store","label":"Saves"}],"steps":[{"caption":"Before, a reload emptied the editor.","do":[{"focus":"editor"}]},{"caption":"After, the editor also saves to storage.","do":[{"send":"editor-store","label":"Draft"}]}]}}
 {"v":1,"kind":"overview","id":"change","title":"A saved draft survives a reload","before":"The editor held text in memory.","after":"The next editor restores the last saved draft."}
 {"v":1,"kind":"claim","id":"save","title":"Save on input","why":"Each edit writes the draft under its document ID.","layer":"Editor","weight":"core","basis":"fact","risk":"low","anchors":[{"file":1,"hunk":1,"side":"new","start":2,"end":3}],"tests":[{"file":3,"hunk":1,"side":"new","start":1,"end":1}]}
 {"v":1,"kind":"claim","id":"restore","title":"Read on open","why":"The editor loads the stored value when it mounts.","layer":"Storage","weight":"core","basis":"fact","risk":"medium","anchors":[{"file":2,"hunk":1,"side":"new","start":8,"end":8}]}
@@ -34,12 +35,17 @@ Each line is one complete record for a hypothetical change. Use the actual evide
 ## Record rules
 
 - Plain text, one line per field. IDs start with a lowercase letter, then lowercase letters, digits or hyphens, up to 48 characters total. Titles up to 80 characters. Up to 150 records including corrections.
+- One context, with a title, 1–3 `background` paragraphs of up to 400 characters, up to 8 `terms` (a term up to 40 characters and its meaning up to 240, defined once each; `[]` for none) and a `scene`, or null when no picture helps. Finish needs it.
 - One overview, with before and after up to 150 characters each.
 - Keep the main guide to 15 claims. The run can hold 40 including follow-ups. Use a layer up to 32 characters, weight `core`, `support` or `mechanical`, basis `fact` or `inference`, risk `low`, `medium` or `high`, and why up to 240 characters. Mark assumptions and consequences beyond the diff as inferences.
 - Give at least one implementation anchor and optionally a separate array of test anchors in `tests`. Use at most 50 across both arrays. A file anchor needs only file. Add hunk for a block, then side (`old` or `new`), start and end for an inclusive range of source line numbers inside it. A fact needs a range in `anchors`. Use file anchors for binary or mode changes.
 - Use 2–5 stops per route. The run accepts up to 8 routes of 2–8 stops including follow-ups. Use existing claim IDs and short action verbs up to 36 characters.
 - Up to 15 concerns. Use the claim shape without layer, weight or basis.
-- To revise, send a new record with kind `revise` and field `step` holding the complete replacement with its original id and kind. To retract, use `{"v":1,"kind":"retract","id":"withdraw","target":"save"}`. Update dependent records first. Revise the overview in place. Finish is permanent and needs an overview, a claim, architecture, a scenario and a check.
+- To revise, send a new record with kind `revise` and field `step` holding the complete replacement with its original id and kind. To retract, use `{"v":1,"kind":"retract","id":"withdraw","target":"save"}`. Update dependent records first. Revise the overview in place. Finish is permanent and needs a context, an overview, a claim, architecture, a scenario and a check.
+
+## Context
+
+Write for a reader who has never seen this project. Explain what the area does, the terms the change relies on and what to know before reading the guide, in plain words and short sentences. Define a term the first time the PR title or the guide would use it, not every word. Describe the situation before the change and the idea of the change. Do not judge the change, praise it or list risks; the guide and the views do that. A `scene` is optional. When it helps, show the parts involved and one before/after flow, using the scene rules below. The scene object is the same as in architecture. Ground project-specific statements in what you read in the diff; explain general concepts from general knowledge, and leave out project details you could not read.
 
 ## Architecture, scenarios and checks
 

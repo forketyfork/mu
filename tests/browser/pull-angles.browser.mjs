@@ -10,7 +10,7 @@ test('PR architecture plays inside the visual sandbox and other views lead back 
     run: async ({ cli, turn }) => {
       if (turn > 1) return;
       for (const step of await sampleSteps()) {
-        if (step.scene) {
+        if (step.kind === 'architecture') {
           step.scene.steps[0].caption = 'An inert label ~~~ <img src=x>';
           step.scene.nodes.push(
             { id: 'backup', at: [5, 0], label: 'Backup' },
@@ -29,10 +29,10 @@ test('PR architecture plays inside the visual sandbox and other views lead back 
   const browser = await startBrowser(t);
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
-  let frame;
+  const frames = [];
   browser.on((message) => {
     if (message.method === 'Target.attachedToTarget' && message.params.targetInfo.type === 'iframe')
-      frame = message.params.sessionId;
+      frames.push(message.params.sessionId);
   });
   const send = (method, params) => browser.send(method, params, sessionId);
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
@@ -49,9 +49,22 @@ test('PR architecture plays inside the visual sandbox and other views lead back 
   const click = (selector) => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
   await send('Page.navigate', { url: base + '/?token=' + app.identity.token + '#pulls/example/app/21' });
   await until('guide', () => evaluate("!!document.querySelector('.pr-guide .pr-step')"));
+  assert.deepEqual(
+    await evaluate(
+      "[...document.querySelectorAll('.pr-tabs .pr-tab')].map((tab) => tab.textContent.replace(/ · .*/, ''))",
+    ),
+    ['Context', 'Guide', 'Architecture', 'Scenarios', 'Checks', 'Full diff'],
+  );
+  assert.equal(await evaluate("document.querySelector('.pr-context-tab').getAttribute('aria-pressed')"), 'true');
+  await until('opaque context frame', () => frames.length === 1);
+  const insideContext = (expression) => evaluate(expression, frames[0]);
+  await until('context diagram', () => insideContext("!!document.querySelector('.scene-picture')"));
+  assert.equal(await insideContext('window.origin'), 'null');
+  assert.match(await evaluate("document.querySelector('.pr-angle-context').innerText"), /Draft storage is a small/);
+  await shot('context');
   await click('.pr-architecture-tab');
-  await until('opaque scene frame', () => frame);
-  const inside = (expression) => evaluate(expression, frame);
+  await until('opaque scene frame', () => frames.length === 2);
+  const inside = (expression) => evaluate(expression, frames[1]);
   await until('animated diagram', () => inside("!!document.querySelector('.scene-picture')"));
   assert.equal(await evaluate("document.querySelector('.pr-scene').getAttribute('sandbox')"), 'allow-scripts');
   assert.equal(await inside('window.origin'), 'null');

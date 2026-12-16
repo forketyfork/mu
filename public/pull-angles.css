@@ -89,3 +89,30 @@
     padding: var(--space-6px) var(--space-8px);
   }
 }
+
+.pr-terms {
+  display: grid;
+  grid-template-columns: minmax(min(10ch, 100%), max-content) minmax(0, 1fr);
+  gap: var(--space-8px) var(--space-16px);
+  max-width: 85ch;
+  margin: 0;
+}
+
+.pr-terms dt {
+  font-weight: var(--font-weight-600);
+}
+
+.pr-terms dd {
+  margin: 0;
+}
+
+@media (width<=960px) {
+  .pr-terms {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2px) 0;
+  }
+
+  .pr-terms dd {
+    margin-bottom: var(--space-8px);
+  }
+}

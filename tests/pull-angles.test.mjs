@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkStep, questionText } from '../src/pull-steps.mjs';
+import { activeSteps } from '../public/pull-timeline.js';
 import { fetchPull } from '../src/pull-snapshot.mjs';
 import { sampleSteps, diff, metadata } from './pulls-fixture.mjs';
 
@@ -54,4 +55,58 @@ test('architecture accepts an explicit absence and checks every scene action bef
   assert.throws(() => submit({ ...item.scene, steps: [{ caption: 'Bad link', do: [{ send: 'missing' }] }] }), /link/);
   assert.throws(() => checkStep({ ...item, id: 'again' }, log, outline), /At most 1/);
   checkStep({ v: 1, kind: 'revise', id: 'fix', step: { ...item, scene: null } }, log, outline);
+});
+
+test('context is required before finish and keeps a reader-sized shape', () => {
+  const item = record('context');
+  const submit = (change) => checkStep({ ...item, ...change }, [], outline);
+  assert.throws(
+    () =>
+      checkStep(
+        record('finish'),
+        log.filter((s) => s.kind !== 'context' && s.kind !== 'finish'),
+        outline,
+      ),
+    /context/,
+  );
+  submit({});
+  submit({ scene: null, terms: [] });
+  assert.throws(() => submit({ background: [] }), /1–3 background/);
+  assert.throws(() => submit({ background: Array(4).fill('Text.') }), /1–3 background/);
+  assert.throws(() => submit({ background: ['x'.repeat(401)] }), /background paragraph/);
+  assert.throws(() => submit({ background: ['Two\nlines'] }), /one line/);
+  assert.throws(
+    () => submit({ terms: Array.from({ length: 9 }, (_, i) => ({ term: 'T' + i, meaning: 'M' })) }),
+    /8 terms/,
+  );
+  assert.throws(() => submit({ terms: [item.terms[0], item.terms[0]] }), /once/);
+  assert.throws(() => submit({ terms: [{ term: 'A', meaning: 'B', extra: 1 }] }), /no property/);
+  assert.throws(() => submit({ terms: [{ term: 'A', meaning: 'invisible\u200b' }] }), /visible/);
+  assert.throws(() => submit({ terms: undefined }), /terms/);
+  assert.throws(() => submit({ scene: undefined }), /scene object/);
+  assert.throws(() => submit({ scene: { ...item.scene, steps: [{ caption: 'Empty' }] } }), /action/);
+  assert.throws(() => submit({ claims: ['save'] }), /no property/);
+  assert.throws(() => checkStep({ ...item, id: 'again' }, log, outline), /At most 1 context/);
+});
+
+test('the context can be revised but not retracted, and a question about it carries its address', () => {
+  const item = record('context');
+  checkStep({ v: 1, kind: 'revise', id: 'fix-context', step: { ...item, scene: null } }, log, outline);
+  assert.throws(
+    () => checkStep({ v: 1, kind: 'retract', id: 'drop-context', target: item.id }, log, outline),
+    /instead of retracting/,
+  );
+  assert.match(questionText('run', { question: 'Why?', target: item.id }, log, outline), /context background/);
+});
+
+test('an id belongs to one record of the log, whatever its kind, so no record can displace another', () => {
+  const context = record('context');
+  const overview = { ...record('overview'), id: context.id };
+  assert.throws(() => checkStep(overview, [context], outline), /already taken/);
+  assert.equal(activeSteps([context, overview]).length, 1, 'the collision is what makes a record vanish');
+  const revise = { v: 1, kind: 'revise', id: context.id, step: { ...context, scene: null } };
+  assert.throws(() => checkStep(revise, [context], outline), /already taken/);
+  const retract = { v: 1, kind: 'retract', id: context.id, target: 'save' };
+  assert.throws(() => checkStep(retract, [context, ...guide], outline), /already taken/);
+  checkStep({ ...revise, id: 'new-id' }, [context], outline);
 });

@@ -24,13 +24,14 @@ Choose **Show** on **Tests**, **Documentation** or **Additional evidence** to re
 
 ## Explore the change
 
-The views beside **Guide** use the same saved revision. Follow a link under **In the guide** to see the code behind an explanation, or choose **Ask about this** to question the worker about that item.
+The views beside **Guide** use the same saved revision. **Context** comes first and is where an analysis opens. It explains the change for someone who has never seen the project: the background, a short list of terms and, where it helps, a small diagram of the parts involved. It explains and does not judge; the other views assess the change. An analysis saved before this view existed opens on **Guide**. Follow a link under **In the guide** to see the code behind an explanation, or choose **Ask about this** to question the worker about that item.
 
+- **Context** gives the background and terms you need before reading the guide. Choose **Play** on its diagram to see the situation before and after.
 - **Architecture** shows where a responsibility or data flow changes. Choose **Play** to trace it, use the arrows to step through, or choose a numbered caption. If the worker finds no architectural change, it explains why.
 - In **Scenarios**, compare the same situation before and after the change. For example, if you type a draft and reload the page, what text comes back?
 - In **Checks**, see what to try, what to expect and why it matters. **Test in diff** opens the cited lines. The worker does not run tests. A check without a citation may still have a test elsewhere.
 
-Each view fills in as the worker publishes it. If a saved analysis lacks a view, ask the worker to add it or choose **Analyze again**.
+Each view fills in as the worker publishes it; the worker starts with **Context**. If a saved analysis lacks a view, ask the worker to add it or choose **Analyze again**.
 
 ## Ask a question
 

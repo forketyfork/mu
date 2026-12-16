@@ -124,6 +124,8 @@ new file mode 100644
   await shot('pickers');
   try {
     await click('.pr-start .primary');
+    await visible('.pr-angle-context .pr-empty');
+    await click('.pr-guide-tab');
     await visible('.pr-wait .pr-ready');
     assert.match(await evaluate(el('.pr-phase') + '.textContent'), /first file/);
     assert.equal(await evaluate(el('.pr-latest') + '.textContent'), '');
