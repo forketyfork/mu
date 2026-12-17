@@ -39,9 +39,17 @@ const MAX_TEXT_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_EVENT_LINE_BYTES = 64 * 1024 * 1024;
 const mebibytes = (bytes) => `${bytes / 1024 / 1024} MiB`;
 const KILL_DELAY_MS = 2000;
-// Claude Code retries a failed request itself for about 3 minutes and Codex for about 25 seconds before the turn fails. The
-// outage of 2026-12-15 lasted more than 3 minutes, so Mu's own delays, 3.5 minutes in all, cover an outage of that length.
-const GATEWAY_RETRY_DELAYS_MS = [30_000, 60_000, 120_000];
+// Claude Code retries a failed request itself for about 3 minutes and Codex for about 25 seconds before the turn fails.
+// Mu's first retries, 3.5 minutes in all, cover a blip. The outages of 2026-12-15 (more than 3 minutes) and 2026-12-17
+// (more than 53 minutes) outlasted them, so the turn then waits for the gateway: every 5 minutes, for 3 hours.
+const GATEWAY_QUICK_RETRIES = 3;
+const GATEWAY_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, ...Array(36).fill(300_000)];
+const duration = (ms) =>
+  ms >= 3_600_000
+    ? `${ms / 3_600_000} ${ms === 3_600_000 ? 'hour' : 'hours'}`
+    : ms >= 60_000
+      ? `${ms / 60_000} ${ms === 60_000 ? 'minute' : 'minutes'}`
+      : `${ms / 1000} seconds`;
 // A failure notice must fit in one chat message; the agent's last error keeps the full text.
 const MAX_NOTICE_DIAGNOSTIC_CHARS = 4000;
 // A turn takes every queued message of one conversation up to this much text, and always at least one message.
@@ -247,6 +255,7 @@ export class Runner {
     now = () => performance.now(),
     processIdentity = readProcessIdentity,
     gatewayRetryDelaysMs = GATEWAY_RETRY_DELAYS_MS,
+    gatewayQuickRetries = GATEWAY_QUICK_RETRIES,
     log = (line) => console.info(line),
   }) {
     if (!identity) throw new Error('The runner needs the identity service that issues turn credentials');
@@ -279,6 +288,7 @@ export class Runner {
     this.explainTimeoutMs = explainTimeoutMs;
     this.now = now;
     this.gatewayRetryDelaysMs = gatewayRetryDelaysMs;
+    this.gatewayQuickRetries = gatewayQuickRetries;
     this.log = log;
     /** @type {(pid: number) => Promise<import('./pause.mjs').ProcessIdentity|null>} */
     this.processIdentity = processIdentity;
@@ -1138,7 +1148,9 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
   async executeWithGatewayRetries(command, agent, message, prompt, entry) {
     for (;;) {
       try {
-        return await this.execute(command, agent, message, prompt, entry);
+        const result = await this.execute(command, agent, message, prompt, entry);
+        if (entry.gatewayWaiting && result !== null) this.noticeGatewayRecovered(agent, entry);
+        return result;
       } catch (error) {
         const retryCount = entry.retryCount || 0;
         if (!error.gatewayRetryable || entry.outputEmitted || retryCount >= this.gatewayRetryDelaysMs.length) {
@@ -1152,6 +1164,10 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         // The process has exited and is reaped: its ID may belong to another group by now, so nothing may signal it.
         entry.child = null;
         this.store.changed(['agents', agent.id]);
+        if (retryCount === this.gatewayQuickRetries && retryCount < this.gatewayRetryDelaysMs.length) {
+          entry.gatewayWaiting = true;
+          this.noticeGatewayWaiting(agent, entry, error);
+        }
         this.log(
           `@${agent.id}: retrying the turn after a local model gateway 5xx (${attempt}/${this.gatewayRetryDelaysMs.length}) in ${delayMs} ms`,
         );
@@ -1162,6 +1178,33 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
         }
       }
     }
+  }
+  // The two notices of a long wait go to the user alone: they ask for nothing, so they wake no agent. The lead's go to
+  // its direct chat, which the user reads. They are posted in order and never hold the turn: a chat that cannot post
+  // one is logged, and the turn goes on.
+  postGatewayNotice(agent, entry, text) {
+    const conversationId = agent.role === 'lead' ? this.store.ensureDirect(agent.id).id : entry.conversationId;
+    entry.gatewayNotices = (entry.gatewayNotices ?? Promise.resolve())
+      .then(() => this.chat.send('system', text, conversationId))
+      .catch((error) =>
+        this.log(`@${agent.id}: could not post a gateway notice in ${conversationId}: ${error.message}`),
+      );
+  }
+  noticeGatewayWaiting(agent, entry, error) {
+    const tail = this.gatewayRetryDelaysMs.slice(this.gatewayQuickRetries);
+    const cause = Array.from(error.message).slice(0, 300).join('').replaceAll('@', '＠');
+    this.postGatewayNotice(
+      agent,
+      entry,
+      `@user Mu runtime: ${agent.id} cannot reach the model gateway: its turn on ${describeMessages(entry.messageIds)} failed with a 5xx before it did anything (${cause}). Mu keeps the turn and tries it again every ${duration(tail[0])}, for up to ${duration(tail.reduce((sum, delay) => sum + delay, 0))}. Nothing needs doing: another notice follows when the turn goes on. Stop the agent to end the wait.`,
+    );
+  }
+  noticeGatewayRecovered(agent, entry) {
+    this.postGatewayNotice(
+      agent,
+      entry,
+      `@user Mu runtime: the model gateway answers again, and ${agent.id}'s turn on ${describeMessages(entry.messageIds)} goes on after ${entry.retryCount} retries.`,
+    );
   }
   // The wait is a timer that pause and continue hold and release through entry.retryWait, and that stop and shutdown cancel.
   waitForGatewayRetry(id, entry, delayMs) {

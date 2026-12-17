@@ -127,7 +127,13 @@ process.stdout.write(outcome.stdout);
 process.exitCode = outcome.code;
 `;
 
-async function fixture(t, adapter, outcomes, { delays = [0, 0, 0] } = {}) {
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {any} adapter
+ * @param {any[]} outcomes
+ * @param {{ delays?: number[], quickRetries?: number, role?: string }} [options]
+ */
+async function fixture(t, adapter, outcomes, { delays = [0, 0, 0], quickRetries, role = 'worker' } = {}) {
   const directory = await shortTempDir(t, 'gateway-retry');
   const runsFile = join(directory, 'runs.txt');
   const outcomesFile = join(directory, 'outcomes.json');
@@ -155,6 +161,7 @@ async function fixture(t, adapter, outcomes, { delays = [0, 0, 0] } = {}) {
     dataDir: directory,
     sockets: adapter.format === 'pi' ? { ensure: async () => join(directory, 'worker.sock') } : null,
     gatewayRetryDelaysMs: delays,
+    ...(quickRetries !== undefined && { gatewayQuickRetries: quickRetries }),
     log: (message) => logs.push(message),
   });
   runner.command = (agent) => {
@@ -166,7 +173,7 @@ async function fixture(t, adapter, outcomes, { delays = [0, 0, 0] } = {}) {
       env: { MU_URL: 'http://127.0.0.1:4310', MU_TOKEN_FILE: join(directory, 'credential') },
     };
   };
-  store.createAgent({ id: 'worker', role: 'worker', adapter: adapter.format, cwd: ROOT, task: 'Handle the request' });
+  store.createAgent({ id: 'worker', role, adapter: adapter.format, cwd: ROOT, task: 'Handle the request' });
   const message = store.addMessage('common', 'user', '@worker Handle the request');
   const pause = createPause({ store, runner });
   t.after(async () => {
@@ -392,4 +399,128 @@ test('a retry backoff waits for Continue when the agent is paused', async (t) =>
   assert.deepEqual(await runs(), ['run', 'run']);
   assert.equal(store.inbox('worker').length, 0);
   assert.equal(runner.active.size, 0);
+});
+
+// The long wait: three quick retries, then a retry on every delay of the tail, with a notice when the tail starts and
+// another when the gateway answers again.
+const longWait = { delays: [0, 0, 0, 0, 0], quickRetries: 3 };
+
+test('a turn that outlasts the quick retries waits for the gateway and goes on when it answers', async (t) => {
+  const adapter = adapters[0];
+  const {
+    store,
+    sent: chat,
+    logs,
+    runs,
+    start,
+    complete,
+  } = await fixture(
+    t,
+    adapter,
+    [
+      failed(adapter),
+      failed(adapter),
+      failed(adapter),
+      failed(adapter),
+      failed(adapter),
+      { stdout: adapter.success, code: 0 },
+    ],
+    longWait,
+  );
+  const notices = () => chat.filter(({ from }) => from === 'system');
+  start();
+  await complete();
+  assert.equal((await runs()).length, 6);
+  assert.equal(logs.length, 5);
+  assert.match(logs[4], /\(5\/5\)/);
+  assert.equal(store.agent('worker').status, 'idle', store.agent('worker').lastError);
+  await until(() => notices().length === 2, 'the two notices');
+  assert.match(
+    notices()[0].text,
+    /^@user Mu runtime: worker cannot reach the model gateway: its turn on message #\d+ failed/,
+  );
+  assert.match(notices()[0].text, /tries it again every 0 seconds, for up to 0 seconds/);
+  assert.match(
+    notices()[1].text,
+    /^@user Mu runtime: the model gateway answers again, and worker's turn on message #\d+ goes on after 5 retries\./,
+  );
+  assert.deepEqual(
+    notices().map(({ from, conversationId }) => [from, conversationId]),
+    [
+      ['system', 'common'],
+      ['system', 'common'],
+    ],
+  );
+  assert.ok(
+    notices().every(({ text }) => !text.includes('@lead')),
+    'a notice that asks for nothing wakes nobody',
+  );
+});
+
+test('a gateway that answers within the quick retries produces no notice', async (t) => {
+  const adapter = adapters[0];
+  const {
+    sent: chat,
+    start,
+    complete,
+  } = await fixture(
+    t,
+    adapter,
+    [failed(adapter), failed(adapter), failed(adapter), { stdout: adapter.success, code: 0 }],
+    longWait,
+  );
+  const notices = () => chat.filter(({ from }) => from === 'system');
+  start();
+  await complete();
+  assert.deepEqual(notices(), []);
+});
+
+test('a gateway that stays down for the whole schedule ends in the failure notice, without a recovery notice', async (t) => {
+  const adapter = adapters[0];
+  const {
+    store,
+    sent: chat,
+    runs,
+    start,
+    complete,
+  } = await fixture(
+    t,
+    adapter,
+    Array.from({ length: 6 }, () => failed(adapter)),
+    longWait,
+  );
+  const notices = () => chat.filter(({ from }) => from === 'system');
+  start();
+  await complete();
+  assert.equal((await runs()).length, 6);
+  assert.equal(store.agent('worker').status, 'error');
+  await until(() => notices().length === 2, 'the two notices');
+  assert.match(notices()[0].text, /cannot reach the model gateway/);
+  assert.match(
+    notices()[1].text,
+    /could not complete message #\d+: .*\nThe message remains pending; Mu retried this turn 5 times after model gateway 5xx errors\./,
+  );
+  assert.ok(!notices().some(({ text }) => text.includes('answers again')));
+});
+
+test('the long-wait notices of the lead go to its direct chat, which the user reads', async (t) => {
+  const adapter = adapters[0];
+  const {
+    sent: chat,
+    start,
+    complete,
+  } = await fixture(
+    t,
+    adapter,
+    [...Array.from({ length: 4 }, () => failed(adapter)), { stdout: adapter.success, code: 0 }],
+    { ...longWait, role: 'lead' },
+  );
+  const notices = () => chat.filter(({ from }) => from === 'system');
+  start();
+  await complete();
+  await until(() => notices().length === 2, 'the two notices');
+  assert.deepEqual(
+    notices().map(({ conversationId }) => conversationId),
+    ['dm-worker', 'dm-worker'],
+  );
 });
