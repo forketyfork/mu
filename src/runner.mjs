@@ -1217,13 +1217,25 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
     const diagnostic = shown.replaceAll('@', '＠');
     const retryNotice = retried ?? 'no automatic retry was started.';
     const notice = `${recipients.map((id) => '@' + id).join(' ')} Mu runtime: agent ${agent.id} could not complete ${describeMessages(batch.map((item) => item.id))}: ${diagnostic}\n${batch.length === 1 ? 'The message remains' : 'The messages remain'} pending; ${retryNotice}${this.store.agent(agent.id).pendingResult ? ' Its completed response is saved; explicitly resuming delivers that response without running the task again.' : ''}`;
+    await this.postFailureNotice(agent, conversationId, notice);
+    if (agent.role === 'lead') await this.noticeLeadFailure(agent, batch, conversationId, diagnostic, retried);
+  }
+  async postFailureNotice(agent, conversationId, notice) {
     try {
       await this.chat.send('system', notice, conversationId);
     } catch (notificationError) {
       this.store.updateAgent(agent.id, {
-        lastError: `${lastError}\nCould not post the failure notice in ${conversationId}: ${notificationError.message}`,
+        lastError: `${this.store.agent(agent.id).lastError}\nCould not post the failure notice in ${conversationId}: ${notificationError.message}`,
       });
     }
+  }
+  // Nobody can resume the lead but the user, and the room where its turn failed is one the user may not read. The user
+  // reads the lead's direct chat, so the notice goes there too. It mentions nobody: an agent that cannot run reads nothing.
+  async noticeLeadFailure(agent, batch, conversationId, diagnostic, retried) {
+    const direct = this.store.ensureDirect(agent.id).id;
+    if (direct === conversationId) return;
+    const notice = `@user Mu runtime: the ${agent.role} stopped with an error and runs no turns until it is resumed, so nothing reaches it: not your messages, reminders or workers' reports. It could not complete ${describeMessages(batch.map((item) => item.id))} in ${conversationId}: ${diagnostic}\n${retried ? `${retried} ` : ''}Resume it from its card, or run \`node src/cli.mjs status --id ${agent.id} --status idle\`. Its messages stay pending, and it takes them again once resumed.`;
+    await this.postFailureNotice(agent, direct, notice);
   }
   agentSocket(id) {
     if (!this.sockets) throw new Error('A pi agent needs the Mu socket service; start it through createApp');

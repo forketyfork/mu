@@ -44,7 +44,7 @@ The agents' own transcripts are stored by their CLIs, as usual for each CLI. Mu 
 
 ## Recover after a failure
 
-A failure shows on the agent's card and in the conversation where it happened.
+A failure shows on the agent's card and in the conversation where it happened. When the agent is the lead, Mu posts the notice in your direct chat with the lead too, because only you can resume it: its own turns are the way a worker's failure, a reminder or your message would reach it. The notice carries the error and the command to resume.
 
 A pause of more than five minutes triggers a check of the turns that were in progress across the gap. If one later fails or ends without a final reply, Mu posts a notice to the lead with the agent, messages and gap. It uses the turn's conversation when the lead is a member, or the lead's direct chat when the turn is in a private agent chat. Inspect the agent's partial work before resuming it; Mu does not restart turns automatically. Normal replies, including an intentional `NO_REPLY`, do not create a notice. The five-minute threshold catches sleep-sized pauses while the existing one-second event-loop warning continues to cover shorter stalls.
 
