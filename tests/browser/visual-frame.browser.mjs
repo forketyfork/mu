@@ -781,6 +781,8 @@ test('the user answers the questions of a visual, reviews the answers beside the
   // An answer in the frame is stored by the dashboard, which shows it for review outside the frame.
   await inFrame(`${control('database', 'input[value="postgres"]')}.click()`);
   await until('the choice in the review', async () => (await evaluate(rows))[0][1] === 'Will be sent');
+  // A stored answer is no error: the panel shows no problem.
+  assert.equal(await evaluate(`document.getElementById('visual-questions-error').hidden`), true);
   await inFrame(`(() => {
     const notes = ${control('notes', 'textarea')};
     notes.focus();
