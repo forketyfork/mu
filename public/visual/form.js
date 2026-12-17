@@ -5,13 +5,12 @@
 
 const TYPING_PAUSE = 700;
 const STATES = {
-  suggested: 'Suggestion of the author, not sent yet',
   unsent: 'Not sent yet',
   sent: 'Sent',
 };
 
 /**
- * @typedef {{ value?: any, state?: string, own?: boolean }} FieldState What the dashboard holds for one question.
+ * @typedef {{ value?: any, state?: string }} FieldState What the dashboard holds for one question.
  * @typedef {{ readOnly: boolean, fields: Record<string, FieldState> }} AnswersState
  */
 
@@ -43,6 +42,12 @@ export function createForms({
     return created;
   };
   const answer = (field, value) => tell({ type: 'answer', field: field.id, value });
+  // The author's suggestion is a hint: it is no answer, and no control shows it as chosen, until the reader chooses it.
+  const suggestion = (text) => {
+    const hint = element('span', 'form-suggested', text);
+    hint.title = 'Suggested by the author. It is not your answer until you choose it.';
+    return hint;
+  };
 
   // One or several of the options; a yes-or-no question is a choice of two.
   function options(field, name, multiple) {
@@ -71,7 +76,7 @@ export function createForms({
       text.append(element('span', 'form-option-label', option.label));
       if (option.hint) text.append(element('span', 'form-option-hint', option.hint));
       label.append(input, text);
-      if (suggested(option.id)) label.append(element('span', 'form-suggested', 'suggested'));
+      if (suggested(option.id)) label.append(suggestion('suggested'));
       list.append(label);
       return input;
     });
@@ -114,7 +119,7 @@ export function createForms({
     const control = element('div', 'form-typed');
     control.append(input);
     if (field.unit) control.append(element('span', 'form-unit', field.unit));
-    if (field.default !== undefined) control.append(element('span', 'form-suggested', `suggested: ${field.default}`));
+    if (field.default !== undefined) control.append(suggestion(`suggested: ${field.default}`));
     let told = null;
     let waiting = null;
     const read = () => {
@@ -182,9 +187,7 @@ export function createForms({
     if (!drawn.control.hasAttribute('aria-labelledby')) drawn.control.setAttribute('aria-labelledby', labelId);
     const foot = element('div', 'form-foot');
     const status = element('span', 'form-state');
-    const reset = /** @type {HTMLButtonElement} */ (
-      element('button', 'form-reset', field.default === undefined ? 'Clear' : 'Back to the suggestion')
-    );
+    const reset = /** @type {HTMLButtonElement} */ (element('button', 'form-reset', 'Clear'));
     reset.type = 'button';
     reset.addEventListener('click', () => {
       problem('');
@@ -198,7 +201,7 @@ export function createForms({
       for (const input of drawn.inputs) input.disabled = readOnly;
       status.textContent = Object.hasOwn(STATES, held.state) ? STATES[held.state] : '';
       wrap.dataset.state = Object.hasOwn(STATES, held.state) ? held.state : 'open';
-      reset.hidden = readOnly || !held.own;
+      reset.hidden = readOnly || held.value === undefined;
     });
     return wrap;
   }

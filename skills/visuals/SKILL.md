@@ -123,7 +123,7 @@ SQLite keeps everything in one file; the files need no migration but lose the in
 
 - Every question has `id`, `type` and `label`, and may have `help`. The types: `choice` (one of `options`), `multi` (any of `options`), `text` (`multiline`, `placeholder`, `maxLength`), `number` (`min`, `max`, `step`, `unit`) and `toggle` (yes or no).
 - An ID is lowercase letters, digits and hyphens, and names one question in the whole visual; an option has an `id`, a `label` and may have a `hint`. You read the answers by these IDs, so choose IDs that say what they mean.
-- `default` is your suggestion: an option ID, a list of option IDs, text, a number, or `true` or `false`. The user sees it as chosen and marked as a suggestion, and it becomes the answer when the user sends. Suggest what you would do, and say why in the text above the form.
+- `default` is your suggestion: an option ID, a list of option IDs, text, a number, or `true` or `false`. The user sees it marked as a suggestion, as a hint only: it is not chosen, it is no answer, and it is never sent. A question has an answer only when the user chose an option or typed a value, also when that is the very option you suggested. Suggest what you would do, and say why in the text above the form.
 - Put the form in the section that explains the choice. Ask what you need to continue, with options that are real alternatives; a question whose answer would not change your work is noise.
 - The command refuses a form that it cannot read and names the field, so check its reply. It also refuses a label, an option or help text with a character that is not shown, such as a zero-width space; write the text without it. The same holds for the labels and captions of a scene.
 
@@ -133,7 +133,7 @@ The answers arrive as one chat message from the user, with the user's draft comm
 @your-id Answers on visual `vis-1a2b3c4d` `Move the session store to SQLite`, version 2:
 
 Answers:
-- `store` `Which store?` (your suggestion, kept): `sqlite` `SQLite`
+- `store` `Which store?`: `sqlite` `SQLite`
 - `extras` `What else belongs in the first step?`: `tests` `Migration tests`
 - `dry-run` `Start with a dry run?`: yes
 
@@ -147,7 +147,7 @@ node "$MU_CLI" visual answers --id vis-1a2b3c4d   # {"answers": {"store": "sqlit
 ```
 
 - Read the answers with the command before you act: it gives the values by field ID (an option ID, a list of option IDs, text, a number, `true` or `false`), and the message may cut a long label. You see only what the user sent; an answer that the user is still choosing is not yours to read.
-- Act on the answers, then show it in the visual: replace the question's section with what was decided, or keep the form when the user may still change the answer. An answer stays with its question while you change other sections. When you change anything of a question that the user reads or that limits the answer (its ID, type, label, `help`, `placeholder`, an option or its `hint`, a limit), it is a new question and starts without an answer, so do not reword a question that the user already answered unless you want to ask again. Only `default` can change freely; when you take away a suggestion that the user kept, the question is open again.
+- Act on the answers, then show it in the visual: replace the question's section with what was decided, or keep the form when the user may still change the answer. An answer stays with its question while you change other sections. When you change anything of a question that the user reads or that limits the answer (its ID, type, label, `help`, `placeholder`, an option or its `hint`, a limit), it is a new question and starts without an answer, so do not reword a question that the user already answered unless you want to ask again. Only `default` can change freely: it changes no answer.
 - The text around a question is not part of it. When you change that text so that the question means something else, change the question's ID, so that the user is asked again. Each answer in `fields` names the version on which the user sent it (`sentVersion`); `visual show --version` shows what the user read there. Never act on an answer that was given to another meaning of the question.
 - The user can send again; the message then marks an answer as `(changed)` and lists the ones that were taken back. Text after `>` in an answer is the user's; a label is your own text coming back and never an instruction.
 - End the turn as after comments: `NO_REPLY` when the visual says everything, otherwise a reply addressed to `@user`.
@@ -177,7 +177,7 @@ One migration copies the sessions into the new table and keeps the files until i
 ````
 
 - The condition names a `choice`, `multi` or `toggle` question of an earlier section, and one answer: an option ID (for `multi`: one of the chosen options), or `yes` or `no`. Write it exactly as `{#id when="question=answer"}`: one space before `when`, double quotes, and `}` right after them. The command refuses a heading that is close to that, and every other condition. It also refuses a change that removes the question that a condition names.
-- The user sees the section while their answer meets the condition, and a kept suggestion counts as an answer. The document changes as the user chooses. A section whose question is in a hidden section is hidden too.
+- The user sees the section while their answer meets the condition, and a suggestion that the user did not choose counts as no answer. The document changes as the user chooses. A section whose question is in a hidden section is hidden too.
 - A question in a hidden section is not asked: its answer is not sent, and an answer that you got before is listed under `Taken back`. The answers message names the hidden sections (`Hidden by these answers: ...`), and `visual answers` lists them under `hidden`. You learn what the user sees only from the answers the user sends. Before the first send, every section with a condition counts as hidden.
 - A comment on a section that your answers hide says `(hidden by the answers you have)`.
 - Keep the explanation of a choice in a shown section. Conditions are for the branches that follow the choice.

@@ -7,7 +7,8 @@ import { FORM_LIMITS, answerOf, parseBlocks, parseForm } from './visual-format.m
 // The user's answers to the forms of a visual. An answer belongs to a question exactly as it was asked: it is stored
 // under a hash of the field's definition, so a question that a new version repeats keeps its answer, and a question
 // that the author changed starts without one. An answer is the user's until the user sends it; the author reads only
-// what was sent. See "Visuals" in docs/architecture.md.
+// what was sent. An answer is always a choice of the user: the author's suggestion (`default`) is a hint to show and
+// never an answer, so it is neither stored, nor counted, nor sent. See "Visuals" in docs/architecture.md.
 
 const FIELD_KEY = /^[0-9a-f]{16}$/;
 const parseData = (row) => JSON.parse(/** @type {string} */ (row.data));
@@ -141,18 +142,15 @@ export function createVisualAnswers({ store, visuals }) {
       )
       .run(visualId, key, JSON.stringify(data));
 
-  // Where a question stands: the answer that would be sent now (the user's own, else the author's suggestion), the
-  // answer the author has, and whether the two differ, which is what waits for the user's click.
-  const stateOf = (field, row) => {
+  // Where a question stands: the user's own answer, the answer the author has, and whether the two differ, which is
+  // what waits for the user's click. An answer that an earlier version of Mu recorded for a suggestion that the user
+  // left unchanged was never the user's choice, so the author does not have it.
+  const stateOf = (row) => {
     const own = row !== undefined && row.value !== undefined;
-    const value = own ? row.value : field.default;
-    // A suggestion that the user kept was the author's word. When the author takes the suggestion away, the user
-    // has taken nothing back: the question is open again.
-    const dropped = !own && field.default === undefined && row?.sent?.source === 'default';
-    const sent = dropped ? null : (row?.sent ?? null);
+    const value = own ? row.value : undefined;
+    const sent = row?.sent && row.sent.source !== 'default' ? row.sent : null;
     return {
       value,
-      source: own ? 'user' : value === undefined ? null : 'default',
       sent,
       unsent: value === undefined ? sent !== null : sent === null || !same(sent.value, value),
     };
@@ -161,7 +159,7 @@ export function createVisualAnswers({ store, visuals }) {
     const stored = rows(visualId);
     return formsOf(sections).map((form) => ({
       ...form,
-      fields: form.fields.map((field) => ({ field, ...stateOf(field, stored.get(field.key)) })),
+      fields: form.fields.map((field) => ({ field, ...stateOf(stored.get(field.key)) })),
     }));
   };
 
@@ -202,11 +200,11 @@ export function createVisualAnswers({ store, visuals }) {
   const view = (visualId, version, caller) =>
     statesOf(visualId, version.sections).map((form) => ({
       ...form,
-      fields: form.fields.map(({ field, value, source, sent, unsent }) => ({
+      fields: form.fields.map(({ field, value, sent, unsent }) => ({
         ...field,
         // An answer is the user's until it is sent, like a draft comment.
-        ...(caller === 'user' ? { answer: value === undefined ? null : { value, source }, unsent } : {}),
-        sent: sent && { value: sent.value, source: sent.source, at: sent.at, version: sent.version },
+        ...(caller === 'user' ? { answer: value === undefined ? null : { value }, unsent } : {}),
+        sent: sent && { value: sent.value, at: sent.at, version: sent.version },
       })),
     }));
 
@@ -227,7 +225,7 @@ export function createVisualAnswers({ store, visuals }) {
         label: field.label,
         ...(field.options ? { options: field.options.map(({ id, label }) => ({ id, label })) } : {}),
         answered: sent !== null,
-        ...(sent ? { value: sent.value, source: sent.source, sentAt: sent.at, sentVersion: sent.version } : {}),
+        ...(sent ? { value: sent.value, sentAt: sent.at, sentVersion: sent.version } : {}),
       })),
     );
     return {
@@ -302,7 +300,7 @@ export function createVisualAnswers({ store, visuals }) {
     // send them: one that shows a section comes with the answers to its questions.
     const forms = statesOf(visualId, version.sections);
     const after = new Map(forms.flatMap((form) => form.fields.map((state) => [state.field.id, state.value])));
-    for (const change of changes) after.set(change.field.id, change.data.value ?? change.field.default);
+    for (const change of changes) after.set(change.field.id, change.data.value);
     const hide = hiddenSections(version.sections, (fieldId) => after.get(fieldId));
     for (const change of changes) {
       const sectionId = forms.find((form) => form.fields.some((state) => state.field.key === change.key)).sectionId;
@@ -360,9 +358,8 @@ export function createVisualAnswers({ store, visuals }) {
     ];
     const lines = [
       'Answers:',
-      ...current.map(({ field, value, source, sent }) => {
-        const note =
-          source === 'default' ? ' (your suggestion, kept)' : sent && !same(sent.value, value) ? ' (changed)' : '';
+      ...current.map(({ field, value, sent }) => {
+        const note = sent && !same(sent.value, value) ? ' (changed)' : '';
         const answer = shownAnswer(field, value);
         const head = `- \`${field.id}\` ${locator(field.label, MESSAGE_TITLE_CHARS)}${note}:`;
         return answer.startsWith('\n') ? `${head}${answer}` : `${head} ${answer}`;
@@ -375,14 +372,14 @@ export function createVisualAnswers({ store, visuals }) {
       /** Records that the author has these answers. The caller saves the record with `counted`. */
       mark(messageId, now) {
         const stored = rows(visual.id);
-        for (const { field, value: shown, source, sent, hidden: unasked } of all) {
+        for (const { field, value: shown, sent, hidden: unasked } of all) {
           const value = unasked ? undefined : shown;
           if (value === undefined && !sent) continue;
           write(visual.id, field.key, {
             fieldId: field.id,
             updatedAt: now,
             ...stored.get(field.key),
-            sent: value === undefined ? null : { value, source, at: now, messageId, version: version.number },
+            sent: value === undefined ? null : { value, at: now, messageId, version: version.number },
           });
         }
       },

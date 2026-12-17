@@ -413,7 +413,6 @@ body {
   overflow-wrap: anywhere;
 }
 
-.form-field[data-state='suggested'],
 .form-field[data-state='unsent'] {
   border-left-color: var(--amber);
 }

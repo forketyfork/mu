@@ -112,11 +112,12 @@ test('the controls show what the dashboard holds, and a redrawn form shows it ag
   forms.set(container, {
     readOnly: false,
     fields: {
-      database: { value: 'sqlite', state: 'suggested', own: false },
-      extras: { value: ['metrics'], state: 'unsent', own: true },
-      notes: { value: 'Keep the files', state: 'sent', own: true },
-      workers: { value: 2, state: 'suggested', own: false },
-      'dry-run': { state: 'open', own: false },
+      // The author suggests SQLite and 2 workers, and the reader has answered neither.
+      database: { state: 'open' },
+      extras: { value: ['metrics'], state: 'unsent' },
+      notes: { value: 'Keep the files', state: 'sent' },
+      workers: { state: 'open' },
+      'dry-run': { state: 'open' },
       // A name that is no question of this form, and one that every object has.
       constructor: { value: 'x' },
     },
@@ -130,13 +131,19 @@ test('the controls show what the dashboard holds, and a redrawn form shows it ag
       field(id).querySelector('.form-reset').hidden,
     ]);
   const expected = [
-    ['database', [true, false], 'suggested', 'Suggestion of the author, not sent yet', true],
+    ['database', [false, false], 'open', '', true],
     ['extras', [false, true], 'unsent', 'Not sent yet', false],
     ['notes', ['Keep the files'], 'sent', 'Sent', false],
-    ['workers', ['2'], 'suggested', 'Suggestion of the author, not sent yet', true],
+    ['workers', [''], 'open', '', true],
     ['dry-run', [false, false], 'open', '', true],
   ];
   assert.deepEqual(shown(), expected);
+  // The suggestion stays visible as a hint, and says that it is no answer yet.
+  assert.deepEqual(
+    [...field('database').querySelectorAll('.form-suggested')].map((hint) => [hint.textContent, hint.title]),
+    [['suggested', 'Suggested by the author. It is not your answer until you choose it.']],
+  );
+  assert.equal(field('workers').querySelector('.form-suggested').textContent, 'suggested: 2');
   assert.equal(container.querySelector('input:disabled, textarea:disabled'), null);
   assert.deepEqual(
     [field('extras').querySelector('.form-reset').textContent, field('notes').querySelector('.form-reset').textContent],
@@ -150,7 +157,7 @@ test('the controls show what the dashboard holds, and a redrawn form shows it ag
   assert.deepEqual(shown(), expected);
 
   // An earlier version shows its answers and takes no change.
-  forms.set(container, { fields: { database: { value: 'postgres', state: 'sent', own: true } } });
+  forms.set(container, { fields: { database: { value: 'postgres', state: 'sent' } } });
   assert.deepEqual(
     inputs('database').map((input) => [input.checked, input.disabled]),
     [
@@ -163,7 +170,7 @@ test('the controls show what the dashboard holds, and a redrawn form shows it ag
 
 test('the frame reports each answer to the dashboard and keeps none', async (t) => {
   const { window, container, forms, told, field, inputs, fire, choose, pause } = await drawn(t);
-  forms.set(container, { readOnly: false, fields: { database: { value: 'sqlite', state: 'suggested' } } });
+  forms.set(container, { readOnly: false, fields: { database: { state: 'open' } } });
   choose('database', 'postgres');
   choose('extras', 'metrics');
   choose('extras', 'backup');
@@ -192,11 +199,11 @@ test('the frame reports each answer to the dashboard and keeps none', async (t) 
   fire(notes, 'change');
   assert.deepEqual(told.splice(0), [{ type: 'answer', field: 'notes', value: 'Keep the files' }]);
   // What the dashboard sends back does not replace the text that the reader is still at.
-  forms.set(container, { readOnly: false, fields: { notes: { value: 'Keep the files', state: 'unsent', own: true } } });
+  forms.set(container, { readOnly: false, fields: { notes: { value: 'Keep the files', state: 'unsent' } } });
   assert.equal(notes.value, '  Keep the files  ');
   assert.equal(window.document.activeElement, notes);
   notes.blur();
-  forms.set(container, { readOnly: false, fields: { notes: { value: 'Keep the files', state: 'unsent', own: true } } });
+  forms.set(container, { readOnly: false, fields: { notes: { value: 'Keep the files', state: 'unsent' } } });
   assert.equal(notes.value, 'Keep the files');
   notes.value = ' ';
   fire(notes, 'change');
@@ -216,9 +223,9 @@ test('the frame reports each answer to the dashboard and keeps none', async (t) 
   assert.deepEqual([told.splice(0), error.hidden], [[{ type: 'answer', field: 'workers', value: 4 }], true]);
 
   // Taking an answer back is an answer too: the dashboard decides what the question shows then.
-  forms.set(container, { readOnly: false, fields: { database: { value: 'postgres', state: 'unsent', own: true } } });
+  forms.set(container, { readOnly: false, fields: { database: { value: 'postgres', state: 'unsent' } } });
   const reset = field('database').querySelector('.form-reset');
-  assert.deepEqual([reset.hidden, reset.textContent], [false, 'Back to the suggestion']);
+  assert.deepEqual([reset.hidden, reset.textContent], [false, 'Clear']);
   reset.click();
   assert.deepEqual(told.splice(0), [{ type: 'answer', field: 'database', value: null }]);
 });
