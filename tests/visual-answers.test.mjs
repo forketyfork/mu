@@ -1167,3 +1167,37 @@ test('a typed answer is sent', async (t) => {
   );
   assert.deepEqual((await read()).answers, { notes: 'Keep the old files.' });
 });
+
+test('one chosen answer out of eight questions is sent alone, and the other seven are named as not answered', async (t) => {
+  const pick = (id) => ({
+    id,
+    type: 'choice',
+    label: `Question ${id}?`,
+    options: [
+      { id: 'a', label: 'A' },
+      { id: 'b', label: 'B' },
+    ],
+    // The author suggests `a` everywhere; the user chooses for one question only.
+    default: 'a',
+  });
+  const ids = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8'];
+  const { answer, send, sentText, read, record } = await asked(t, `# Plan\n\n## Ask {#ask}\n\n${fence(ids.map(pick))}`);
+  await answer({ q1: 'a' });
+  assert.equal((await record()).openQuestions, 8);
+  const sent = await send();
+  assert.equal(sent.status, 200);
+  assert.equal(
+    (await sentText(sent)).split('\n\n').slice(1, -1).join('\n\n'),
+    [
+      'Answers:',
+      '- `q1` `Question q1?`: `a` `A`',
+      '',
+      `Not answered: ${ids
+        .slice(1)
+        .map((id) => `\`${id}\``)
+        .join(', ')}`,
+    ].join('\n'),
+  );
+  assert.deepEqual((await read()).answers, { q1: 'a' });
+  assert.equal((await record()).openQuestions, 7);
+});

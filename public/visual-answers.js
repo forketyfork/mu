@@ -179,11 +179,12 @@ export function createAnswersPanel({ document, request, notify, post, reload, no
     $('visual-questions-bar-text').textContent = `${waiting} ${waiting === 1 ? 'answer' : 'answers'} not sent`;
   }
 
+  /** @param {() => Promise<string | void>} work Returns the warning that stays on the page, if any. */
   async function act(work) {
     let failure = '';
     let warning = '';
     try {
-      warning = (await work()) ?? '';
+      warning = (await work()) || '';
     } catch (error) {
       failure = error.message;
     }
@@ -267,12 +268,13 @@ export function createAnswersPanel({ document, request, notify, post, reload, no
       queue = queue.then(() => {
         // The reader moved on to another visual or version while an earlier change was stored.
         if (data?.id !== id || data.shown.number !== shown.number) return undefined;
-        return act(() =>
-          request(path('answers'), {
+        // The service answers with the forms of the version, which the reload shows; `act` shows only a warning text.
+        return act(async () => {
+          await request(path('answers'), {
             method: 'PATCH',
             body: JSON.stringify({ version: shown.number, answers: [{ key: field.key, value }] }),
-          }),
-        );
+          });
+        });
       });
     },
     close() {

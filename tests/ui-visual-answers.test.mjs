@@ -170,6 +170,8 @@ test('an answer that the frame reports is stored by its question, and nothing el
     ['Notes', 'Will be sent', 'Keep the files'],
     ['Workers', 'Will be sent', '4 workers'],
   ]);
+  // A stored answer is no problem to tell the user about, whatever the service answers it with.
+  assert.deepEqual([ui.$('#visual-questions-error').hidden, ui.$('#visual-questions-error').textContent], [true, '']);
   assert.equal(ui.$('#visual-questions-bar-text').textContent, '3 answers not sent');
   assert.equal(ui.$('#visual-questions-send').textContent, 'Send 3 answers');
   assert.deepEqual(ui.answers.at(-1).fields.database, { value: 'postgres', state: 'unsent' });

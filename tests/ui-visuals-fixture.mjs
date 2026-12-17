@@ -118,7 +118,8 @@ export async function viewer(t, { hash = '', visuals = [record()], versions }) {
         Object.assign(field, { sent: field.answer && { ...field.answer, at: now }, unsent: false });
       for (const comment of served.comments) if (comment.status === 'draft') comment.status = 'sent';
     }
-    return answer(200, part === 'feedback' ? served.delivery : {});
+    // The service answers a stored answer with the forms of the version, and a send with the report of the delivery.
+    return answer(200, part === 'feedback' ? served.delivery : served.versions.latest.shown.forms);
   }
   ui.window.fetch = async (path, options = {}) => {
     const answered = /^\/api\/visuals\/vis-[0-9a-f]{8}\/(answers|feedback)$/.exec(path);
