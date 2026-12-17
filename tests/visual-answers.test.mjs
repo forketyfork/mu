@@ -299,17 +299,17 @@ test("an answer is the user's until it is sent: only the user answers, and the a
   assert.deepEqual(
     body.flatMap((form) => form.fields).map((field) => [field.id, field.answer, field.unsent, field.sent]),
     [
-      ['database', { value: 'postgres', source: 'user' }, true, null],
-      ['extras', { value: ['backup'], source: 'user' }, true, null],
-      ['notes', { value: 'Keep the old files.', source: 'user' }, true, null],
-      // The author's suggestion stands until the user chooses.
-      ['workers', { value: 4, source: 'default' }, true, null],
+      ['database', { value: 'postgres' }, true, null],
+      ['extras', { value: ['backup'] }, true, null],
+      ['notes', { value: 'Keep the old files.' }, true, null],
+      // The author's suggestion is no answer until the user chooses it.
+      ['workers', null, false, null],
       ['dry-run', null, false, null],
     ],
   );
   assert.deepEqual(
     (await fields()).map((field) => field.answer?.value ?? null),
-    ['postgres', ['backup'], 'Keep the old files.', 4, null],
+    ['postgres', ['backup'], 'Keep the old files.', null, null],
   );
   // The author sees its questions, and nothing of an answer that was not sent.
   for (const field of await fields(worker)) {
@@ -335,7 +335,7 @@ test("an answer is the user's until it is sent: only the user answers, and the a
   const bad = await answer({ workers: 3, database: 'mysql' });
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /Question database: the answer is one of sqlite, postgres/);
-  assert.equal((await fields()).find((field) => field.id === 'workers').answer.value, 4);
+  assert.equal((await fields()).find((field) => field.id === 'workers').answer, null);
   const mention = await answer({ notes: 'Ask @outsider about it' });
   assert.equal(mention.status, 400);
   assert.match(mention.body.error, /An answer goes to the author of the visual only\. Write @outsider in a code span/);
@@ -346,23 +346,24 @@ test("an answer is the user's until it is sent: only the user answers, and the a
   assert.equal((await user('PATCH', `${path}/answers`, { version: 1, answers: [] })).status, 400);
   assert.equal((await user('PUT', `${path}/answers`, { version: 1, answers: [] })).status, 405);
 
-  // Null takes an answer back; the suggestion shows again where there is one.
+  // Null takes an answer back, and nothing takes its place: the suggestion stays a hint.
   await answer({ notes: null, database: null });
   assert.deepEqual(
     (await fields()).map((field) => field.answer),
-    [
-      { value: 'sqlite', source: 'default' },
-      { value: ['backup'], source: 'user' },
-      null,
-      { value: 4, source: 'default' },
-      null,
-    ],
+    [null, { value: ['backup'] }, null, null, null],
   );
 });
 
 test('the user sends the reviewed answers as one chat message to the author, which reads them back', async (t) => {
   const { app, url, visual, answer, send, messages, sentText, read, record, fields, worker } = await asked(t);
-  await answer({ extras: ['tests', 'backup'], notes: 'Keep the old files.\nAsk `@outsider` first.', 'dry-run': true });
+  // The user chooses the very options that the author suggested; that is an answer like any other.
+  await answer({
+    database: 'sqlite',
+    extras: ['tests', 'backup'],
+    notes: 'Keep the old files.\nAsk `@outsider` first.',
+    workers: 4,
+    'dry-run': true,
+  });
   const { status, body } = await send();
   assert.equal(status, 200);
   assert.equal(body.answers, true);
@@ -375,10 +376,10 @@ test('the user sends the reviewed answers as one chat message to the author, whi
       `@worker Answers on visual \`${visual.id}\` \`Storage plan\`, version 1:`,
       [
         'Answers:',
-        '- `database` `Which database?` (your suggestion, kept): `sqlite` `SQLite`',
+        '- `database` `Which database?`: `sqlite` `SQLite`',
         '- `extras` `What else belongs in the first step?`: `tests` `Migration tests`, `backup` `A backup command`',
         '- `notes` `Anything I should know?`:\n> Keep the old files.\n> Ask `@outsider` first.',
-        '- `workers` `How many workers?` (your suggestion, kept): 4',
+        '- `workers` `How many workers?`: 4',
         '- `dry-run` `Start with a dry run?`: yes',
       ].join('\n'),
       `Read the answers with \`visual answers --id ${visual.id}\`.`,
@@ -409,7 +410,6 @@ test('the user sends the reviewed answers as one chat message to the author, whi
     ],
     answered: true,
     value: 'sqlite',
-    source: 'default',
     sentAt: report.fields[0].sentAt,
     sentVersion: 1,
   });
@@ -435,7 +435,7 @@ test('the user sends the reviewed answers as one chat message to the author, whi
       'Answers:',
       '- `database` `Which database?` (changed): `postgres` `PostgreSQL`',
       '- `extras` `What else belongs in the first step?` (changed): none of the options',
-      '- `workers` `How many workers?` (your suggestion, kept): 4',
+      '- `workers` `How many workers?`: 4',
       '- `dry-run` `Start with a dry run?`: yes',
       '',
       'Taken back: `notes`',
@@ -537,15 +537,15 @@ test('answers that are in the chat are sent, whatever happened to the delivery n
     [503, `Message #${fromUser[0].id} was saved, but its delivery notice could not be posted: IRC confirmation failed`],
   );
   // The author has the answers, so nothing waits to be sent a second time.
-  assert.deepEqual((await read()).answers, { database: 'postgres', workers: 4 });
-  assert.equal((await record()).openQuestions, 3);
+  assert.deepEqual((await read()).answers, { database: 'postgres' });
+  assert.equal((await record()).openQuestions, 4);
   assert.match((await send()).body.error, /Version 1 has nothing to send/);
   assert.equal((await messages()).filter((message) => message.from === 'user').length, 1);
 });
 
 test('an answer stays with its question across versions, and a changed question starts without one', async (t) => {
   const { worker, startTurn, path, fields, answer, send, read, record } = await asked(t);
-  await answer({ database: 'postgres', 'dry-run': true, extras: ['tests'] });
+  await answer({ database: 'postgres', 'dry-run': true, extras: ['tests'], workers: 4 });
   assert.equal((await send()).status, 200);
   startTurn('worker');
   const patched = await worker('PATCH', path, {
@@ -593,18 +593,18 @@ test('an answer stays with its question across versions, and a changed question 
     ],
   );
   assert.equal((await fields(worker, '2')).find((field) => field.id === 'database').sent.version, 1);
-  // The user's own choice stays; the new suggestion for `workers` is not what the author was sent, so it waits.
+  // The user's own choices stay; the new suggestion for `workers` is a hint and changes no answer.
   assert.deepEqual(
     (await fields(undefined, '2')).map((field) => [field.id, field.answer, field.unsent]),
     [
       ['extras', null, false],
       ['notes', null, false],
-      ['workers', { value: 6, source: 'default' }, true],
+      ['workers', { value: 4 }, false],
       ['dry-run', null, false],
-      ['database', { value: 'postgres', source: 'user' }, false],
+      ['database', { value: 'postgres' }, false],
     ],
   );
-  assert.equal((await record()).openQuestions, 4);
+  assert.equal((await record()).openQuestions, 3);
   // The earlier version still shows what was answered to the questions as it asked them.
   assert.deepEqual(await state(undefined, '1'), {
     database: 'postgres',
@@ -660,7 +660,7 @@ test('a question that explains itself in other words is another question: the an
   assert.deepEqual((await read(worker, '1')).answers, { go: true, mode: 'fast', why: 'It is safe.' });
 });
 
-test('a suggestion that the author takes away opens the question again; the user took nothing back', async (t) => {
+test('a suggestion that the author adds, changes or takes away changes no answer', async (t) => {
   const pick = {
     id: 'pick',
     type: 'choice',
@@ -669,39 +669,63 @@ test('a suggestion that the author takes away opens the question again; the user
       { id: 'a', label: 'A' },
       { id: 'b', label: 'B' },
     ],
-    default: 'a',
   };
   const source = (fields) => `# Plan\n\n## Ask {#ask}\n\n${fence(fields)}`;
   const { worker, startTurn, path, fields, answer, send, sentText, read, record } = await asked(
     t,
-    source([pick, DRY_RUN]),
+    source([{ ...pick, default: 'a' }, DRY_RUN]),
   );
-  // The user keeps the suggestion and sends it.
+  // Nothing is chosen, so there is nothing to send.
+  assert.equal((await send()).status, 400);
+  await answer({ pick: 'a' });
   assert.equal((await send()).status, 200);
   assert.deepEqual((await read()).answers, { pick: 'a' });
   startTurn('worker');
-  await worker('PATCH', path, { source: `## Ask {#ask}\n\n${fence([{ ...pick, default: undefined }, DRY_RUN])}` });
+  await worker('PATCH', path, { source: `## Ask {#ask}\n\n${fence([{ ...pick, default: 'b' }, DRY_RUN])}` });
+  startTurn('worker');
+  await worker('PATCH', path, { source: `## Ask {#ask}\n\n${fence([pick, DRY_RUN])}` });
+  // The user's chosen answer stays the author's, whatever the author suggests, or stops suggesting.
   assert.deepEqual(
-    (await fields(undefined, '2')).map((field) => [field.id, field.answer, field.unsent, field.sent]),
+    (await fields(undefined, '3')).map((field) => [field.id, field.answer, field.unsent, field.sent?.value ?? null]),
     [
-      ['pick', null, false, null],
+      ['pick', { value: 'a' }, false, 'a'],
       ['dry-run', null, false, null],
     ],
   );
-  assert.deepEqual([(await read()).answers, (await read()).unanswered], [{}, ['pick', 'dry-run']]);
-  assert.equal((await record()).openQuestions, 2);
-  await answer({ 'dry-run': true }, 2);
-  const sent = await send(2);
+  assert.deepEqual([(await read()).answers, (await read()).unanswered], [{ pick: 'a' }, ['dry-run']]);
+  assert.equal((await record()).openQuestions, 1);
+  await answer({ 'dry-run': true }, 3);
+  const sent = await send(3);
   assert.equal(
     (await sentText(sent)).split('\n\n').slice(1, -1).join('\n\n'),
-    ['Answers:', '- `dry-run` `Start with a dry run?`: yes', '', 'Not answered: `pick`'].join('\n'),
+    ['Answers:', '- `pick` `Which one?`: `a` `A`', '- `dry-run` `Start with a dry run?`: yes'].join('\n'),
   );
-  // An answer of the user's own stays, whatever the author suggests.
-  await answer({ pick: 'b' }, 2);
-  assert.equal((await send(2)).status, 200);
-  startTurn('worker');
-  await worker('PATCH', path, { source: `## Ask {#ask}\n\n${fence([{ ...pick, default: 'a' }, DRY_RUN])}` });
-  assert.deepEqual((await read()).answers, { pick: 'b', 'dry-run': true });
+});
+
+test('an answer that an earlier Mu recorded for a suggestion that the user left alone is not an answer', async (t) => {
+  const { app, visual, fields, keys, answer, send, read, record } = await asked(t);
+  const key = await keys();
+  // The row as it was stored when a suggestion was sent as the user's answer.
+  const stored = JSON.stringify({
+    fieldId: 'database',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+    sent: { value: 'sqlite', source: 'default', at: '2026-11-01T00:00:00.000Z', messageId: 1, version: 1 },
+  });
+  app.store.db
+    .prepare('INSERT INTO visual_answers (visual_id,field_key,data) VALUES (?,?,?)')
+    .run(visual.id, key.database, stored);
+  const database = async () => (await fields()).find((field) => field.id === 'database');
+  assert.deepEqual(
+    [(await database()).answer, (await database()).unsent, (await database()).sent],
+    [null, false, null],
+  );
+  assert.deepEqual((await read()).answers, {});
+  assert.equal((await record()).openQuestions, 5);
+  assert.equal((await send()).status, 400);
+  // The user's own choice replaces it as any answer does.
+  await answer({ database: 'sqlite' });
+  assert.equal((await send()).status, 200);
+  assert.deepEqual((await read()).answers, { database: 'sqlite' });
 });
 
 test('answers and draft comments of a version go out together, in one message and one turn', async (t) => {
@@ -900,17 +924,21 @@ test('a condition names a choice, multi or toggle question of an earlier section
   assert.equal((await user('GET', `/api/visuals/${visual.id}`)).body.version, 1);
 });
 
-test('an answer that the user takes back counts as the suggestion when it decides what is shown', async (t) => {
+test('a suggestion decides nothing about what is shown until the user chooses it', async (t) => {
   const { answer, shown } = await asked(
     t,
     `# Storage plan\n\n## Storage {#storage}\n\n${fence([{ ...STORE, default: 'sqlite' }])}\n\n## SQLite plan {#plan-sqlite when="store=sqlite"}\n\n${fence([FILE])}\n`,
   );
+  // The author suggests SQLite, but the user has not answered: the section for the answer SQLite is not shown.
+  assert.deepEqual((await shown()).hidden, ['plan-sqlite']);
+  assert.equal((await answer({ store: 'sqlite' })).status, 200);
   assert.deepEqual((await shown()).hidden, []);
   assert.equal((await answer({ store: 'postgres' })).status, 200);
   assert.deepEqual((await shown()).hidden, ['plan-sqlite']);
-  // Taking back the answer brings back the suggestion, SQLite, so its question can be answered in the same change.
-  assert.equal((await answer({ store: null, file: 'data.db' })).status, 200);
-  assert.deepEqual((await shown()).hidden, []);
+  // Taking back the answer brings back no suggestion: the question is open, so the section stays hidden.
+  assert.equal((await answer({ store: null })).status, 200);
+  assert.deepEqual((await shown()).hidden, ['plan-sqlite']);
+  assert.equal((await answer({ store: null, file: 'data.db' })).status, 409);
 });
 
 test('the user answers decide what is shown, and the author learns it only from the answers the user sends', async (t) => {
@@ -990,7 +1018,7 @@ test('the user answers decide what is shown, and the author learns it only from 
   // The question that shows the replicas is in a hidden section now, so its answer shows nothing.
   assert.deepEqual((await shown()).hidden, ['plan-pg', 'replicas', 'backups']);
   const file = (await fields()).find((field) => field.id === 'file');
-  assert.deepEqual([file.answer, file.unsent], [{ value: 'data.db', source: 'user' }, true]);
+  assert.deepEqual([file.answer, file.unsent], [{ value: 'data.db' }, true]);
   assert.equal((await user('GET', path)).body.shown.hidden.includes('plan-sqlite'), false);
 });
 
@@ -1055,4 +1083,87 @@ test('a condition is part of its section: a change of it alone is a change, and 
   await worker('PATCH', path, { source: `## SQLite plan {#plan-sqlite when="store=postgres"}\n\n${plan}` });
   const report = await answers.read();
   assert.deepEqual([report.answers, report.hidden], [{ store: 'sqlite' }, ['plan-sqlite', 'plan-pg', 'replicas']]);
+});
+
+test('a suggestion is a hint: comments with untouched questions send no answers at all', async (t) => {
+  const { user, path, shown, fields, send, sentText, read, record } = await asked(t);
+  const { rev } = (await shown()).sections.find((section) => section.id === 'storage');
+  const comment = (
+    await user('POST', `${path}/comments`, { version: 1, sectionId: 'storage', sectionRev: rev, text: 'Why two?' })
+  ).body;
+  // The author suggested `sqlite` and `4`; the user touched nothing, so no question has an answer, nothing waits to
+  // be sent, and the suggestion is still there as a hint.
+  assert.deepEqual(
+    (await fields()).map((field) => [field.id, field.default ?? null, field.answer, field.unsent]),
+    [
+      ['database', 'sqlite', null, false],
+      ['extras', null, null, false],
+      ['notes', null, null, false],
+      ['workers', 4, null, false],
+      ['dry-run', null, null, false],
+    ],
+  );
+  assert.equal((await record()).openQuestions, 5);
+
+  const sent = await send();
+  assert.deepEqual([sent.status, sent.body.answers], [200, false]);
+  const text = await sentText(sent);
+  assert.match(text, /^@worker A comment on visual/);
+  assert.doesNotMatch(text, /Answers:|suggestion, kept/);
+  const report = await read();
+  assert.deepEqual([report.answers, report.unanswered], [{}, ['database', 'extras', 'notes', 'workers', 'dry-run']]);
+  assert.equal(
+    sent.body.comments.some((item) => item.id === comment.id),
+    true,
+  );
+  assert.equal((await record()).openQuestions, 5);
+});
+
+test('a suggestion that the user chooses is an answer, and only the chosen ones are sent', async (t) => {
+  const { visual, fields, answer, send, sentText, read, record } = await asked(t);
+  // Choosing the very option that the author suggested, and typing the very number: the user answered.
+  await answer({ database: 'sqlite', workers: 4 });
+  assert.deepEqual(
+    (await fields()).map((field) => [field.id, field.answer, field.unsent]),
+    [
+      ['database', { value: 'sqlite' }, true],
+      ['extras', null, false],
+      ['notes', null, false],
+      ['workers', { value: 4 }, true],
+      ['dry-run', null, false],
+    ],
+  );
+  const sent = await send();
+  assert.equal(sent.body.answers, true);
+  assert.equal(
+    (await sentText(sent)).split('\n\n').slice(1, -1).join('\n\n'),
+    [
+      'Answers:',
+      '- `database` `Which database?`: `sqlite` `SQLite`',
+      '- `workers` `How many workers?`: 4',
+      '',
+      'Not answered: `extras`, `notes`, `dry-run`',
+    ].join('\n'),
+  );
+  const report = await read();
+  assert.deepEqual(report.answers, { database: 'sqlite', workers: 4 });
+  assert.deepEqual(report.unanswered, ['extras', 'notes', 'dry-run']);
+  assert.equal((await record()).openQuestions, 3);
+  assert.equal(visual.version, 1);
+});
+
+test('a typed answer is sent', async (t) => {
+  const { answer, send, sentText, read } = await asked(t);
+  await answer({ notes: 'Keep the old files.' });
+  const sent = await send();
+  assert.equal(
+    (await sentText(sent)).split('\n\n').slice(1, -1).join('\n\n'),
+    [
+      'Answers:',
+      '- `notes` `Anything I should know?`:\n> Keep the old files.',
+      '',
+      'Not answered: `database`, `extras`, `workers`, `dry-run`',
+    ].join('\n'),
+  );
+  assert.deepEqual((await read()).answers, { notes: 'Keep the old files.' });
 });

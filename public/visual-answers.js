@@ -28,11 +28,13 @@ export function reportedAnswer(field, value) {
   return undefined;
 }
 
-/** Where a question stands for the user: `open`, `suggested`, `unsent` or `sent`. */
+/**
+ * Where a question stands for the user: `open`, `unsent` or `sent`. The author's suggestion is no state: until the
+ * user chooses it, the question is open.
+ */
 export function answerState(field) {
   if (!field.answer) return field.unsent ? 'unsent' : 'open';
-  if (!field.unsent) return 'sent';
-  return field.answer.source === 'default' ? 'suggested' : 'unsent';
+  return field.unsent ? 'unsent' : 'sent';
 }
 
 /**
@@ -48,7 +50,9 @@ export function answerText(field, value) {
   return String(value);
 }
 
-const CHIPS = { open: 'No answer', suggested: 'Suggested', unsent: 'Not sent', sent: 'Sent' };
+// What a click on Send does with the question. A question that has no answer now but one that was sent is taken back.
+const CHIPS = { open: 'Not sent: no answer', unsent: 'Will be sent', sent: 'Sent' };
+const chipOf = (field) => (!field.answer && field.unsent ? 'Will be taken back' : CHIPS[answerState(field)]);
 
 /**
  * @param {object} options
@@ -116,7 +120,6 @@ export function createAnswersPanel({ document, request, notify, post, reload, no
           {
             ...(field.answer ? { value: field.answer.value } : {}),
             state: answerState(field),
-            own: field.answer?.source === 'user',
           },
         ]),
       ),
@@ -141,7 +144,7 @@ export function createAnswersPanel({ document, request, notify, post, reload, no
         const head = node('span', 'visual-question-head');
         head.append(
           node('span', 'visual-question-label', field.label),
-          node('span', 'visual-question-state', late ? 'Changed just now' : CHIPS[state]),
+          node('span', 'visual-question-state', late ? 'Changed just now' : chipOf(field)),
         );
         row.append(
           head,
@@ -164,11 +167,11 @@ export function createAnswersPanel({ document, request, notify, post, reload, no
     const send = $('visual-questions-send');
     send.hidden = !answerable() || !waiting;
     send.disabled = busy;
-    send.textContent = `Send answers${withDrafts}`;
+    send.textContent = `Send ${waiting} ${waiting === 1 ? 'answer' : 'answers'}${withDrafts}`;
     $('visual-questions-note').textContent = !answerable()
       ? `These are the questions of version ${data.shown.number}. Answer them on the newest version.`
       : waiting
-        ? `@${data.agentId} reads your answers when you send them. A suggestion that you keep is sent as your answer.`
+        ? `@${data.agentId} reads your answers when you send them. Only the questions marked Will be sent go out; a suggestion of the author counts only when you choose it.`
         : answered === all.length
           ? `@${data.agentId} has your answers.`
           : `@${data.agentId} has your answers so far.`;

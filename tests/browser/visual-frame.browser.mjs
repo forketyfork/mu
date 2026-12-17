@@ -759,22 +759,28 @@ test('the user answers the questions of a visual, reviews the answers beside the
   await until('controls that can be used', () => inFrame(`${control('database', 'input')}?.disabled === false`));
   await shot('1-asked');
   assert.deepEqual(await evaluate(rows), [
-    [form.fields[0].label, 'Suggested', 'SQLite'],
-    ['Anything I should know?', 'No answer', '—'],
-    ['Start with a dry run?', 'No answer', '—'],
+    [form.fields[0].label, 'Not sent: no answer', '—'],
+    ['Anything I should know?', 'Not sent: no answer', '—'],
+    ['Start with a dry run?', 'Not sent: no answer', '—'],
   ]);
-  assert.equal(await evaluate(`document.getElementById('visual-questions-count').textContent`), '1 of 3');
+  assert.equal(await evaluate(`document.getElementById('visual-questions-count').textContent`), '0 of 3');
   assert.deepEqual(await inFrame(states), [
-    ['database', 'suggested'],
+    ['database', 'open'],
     ['notes', 'open'],
     ['dry-run', 'open'],
   ]);
-  assert.equal(await inFrame(`${control('database', 'input[value="sqlite"]')}.checked`), true);
+  // The author's suggestion is a hint beside its option: it is not chosen, and nothing waits to be sent.
+  assert.equal(await inFrame(`${control('database', 'input[value="sqlite"]')}.checked`), false);
+  assert.equal(
+    await inFrame(`${control('database', 'label:has(input[value="sqlite"]) .form-suggested')}.textContent`),
+    'suggested',
+  );
+  assert.equal(await evaluate(`document.getElementById('visual-questions-send').hidden`), true);
   assert.equal(await inFrame(`document.querySelector('.visual-form img, .visual-form b')`), null);
 
   // An answer in the frame is stored by the dashboard, which shows it for review outside the frame.
   await inFrame(`${control('database', 'input[value="postgres"]')}.click()`);
-  await until('the choice in the review', async () => (await evaluate(rows))[0][1] === 'Not sent');
+  await until('the choice in the review', async () => (await evaluate(rows))[0][1] === 'Will be sent');
   await inFrame(`(() => {
     const notes = ${control('notes', 'textarea')};
     notes.focus();
@@ -795,11 +801,11 @@ test('the user answers the questions of a visual, reviews the answers beside the
       window.parent.postMessage(message, '*');
   })()`);
   await inFrame(`${control('dry-run', 'input[value="no"]')}.click()`);
-  await until('the last answer in the review', async () => (await evaluate(rows))[2][1] === 'Not sent');
+  await until('the last answer in the review', async () => (await evaluate(rows))[2][1] === 'Will be sent');
   assert.deepEqual(await evaluate(rows), [
-    [form.fields[0].label, 'Not sent', '<b onmouseover=window.pwned=4>PostgreSQL</b>'],
-    ['Anything I should know?', 'Not sent', 'Keep the old files.'],
-    ['Start with a dry run?', 'Not sent', 'No'],
+    [form.fields[0].label, 'Will be sent', '<b onmouseover=window.pwned=4>PostgreSQL</b>'],
+    ['Anything I should know?', 'Will be sent', 'Keep the old files.'],
+    ['Start with a dry run?', 'Will be sent', 'No'],
   ]);
   const chat = async () =>
     (await user('GET', '/api/conversations/work/messages?limit=20')).body.messages.filter(

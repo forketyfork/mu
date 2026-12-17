@@ -6238,7 +6238,6 @@ kbd {
   background: var(--filter-hover-surface);
 }
 
-.visual-question.suggested,
 .visual-question.unsent {
   border-left-color: var(--amber);
 }

@@ -18,13 +18,13 @@ const DATABASE = {
 };
 const NOTES = { id: 'notes', key: '00000000000000bb', type: 'text', label: 'Notes' };
 const WORKERS = { id: 'workers', key: '00000000000000cc', type: 'number', label: 'Workers', unit: 'workers' };
-// The questions as the service sends them to the user: the suggestion counts as the answer until the user changes it.
+// The questions as the service sends them to the user: the author suggests SQLite, and the user has answered nothing.
 const forms = () => [
   {
     sectionId: 'ask',
     block: 1,
     fields: [
-      { ...DATABASE, answer: { value: 'sqlite', source: 'default' }, unsent: true, sent: null },
+      { ...DATABASE, answer: null, unsent: false, sent: null },
       { ...NOTES, answer: null, unsent: false, sent: null },
       { ...WORKERS, answer: null, unsent: false, sent: null },
     ],
@@ -64,33 +64,20 @@ test('the dashboard lists the questions with what would be sent, and tells the f
   assert.equal(ui.window.injected, undefined);
   assert.equal($('#visual-questions').hidden, false);
   assert.equal($('#visual-questions img'), null);
-  assert.equal($('#visual-questions-count').textContent, '1 of 3');
+  // The author's suggestion for the database is no answer: nothing is chosen, so nothing is sent.
+  assert.equal($('#visual-questions-count').textContent, '0 of 3');
   assert.deepEqual(ui.rows(), [
-    ['Which database? <img src=x onerror="window.injected = true">', 'Suggested', 'SQLite'],
-    ['Notes', 'No answer', '—'],
-    ['Workers', 'No answer', '—'],
+    ['Which database? <img src=x onerror="window.injected = true">', 'Not sent: no answer', '—'],
+    ['Notes', 'Not sent: no answer', '—'],
+    ['Workers', 'Not sent: no answer', '—'],
   ]);
-  assert.equal(
-    $('#visual-questions-note').textContent,
-    '@lead reads your answers when you send them. A suggestion that you keep is sent as your answer.',
-  );
-  assert.deepEqual(
-    [$('#visual-questions-send').hidden, $('#visual-questions-send').textContent],
-    [false, 'Send answers'],
-  );
-  assert.deepEqual(
-    [$('#visual-questions-bar').hidden, $('#visual-questions-bar-text').textContent],
-    [false, '1 answer not sent'],
-  );
+  assert.equal($('#visual-questions-send').hidden, true);
+  assert.equal($('#visual-questions-bar').hidden, true);
   // The frame draws the controls from this, and the outline says where a question waits.
   assert.deepEqual(ui.answers.at(-1), {
     type: 'answers',
     readOnly: false,
-    fields: {
-      database: { value: 'sqlite', state: 'suggested', own: false },
-      notes: { state: 'open', own: false },
-      workers: { state: 'open', own: false },
-    },
+    fields: { database: { state: 'open' }, notes: { state: 'open' }, workers: { state: 'open' } },
     targetOrigin: '*',
   });
   const marks = [...ui.window.document.querySelectorAll('.visual-outline-item')].map(
@@ -100,6 +87,38 @@ test('the dashboard lists the questions with what would be sent, and tells the f
   // A click on a question shows it in the visual.
   ui.window.document.querySelector('.visual-question').click();
   assert.deepEqual(ui.posted.at(-1), { type: 'scrollTo', sectionId: 'ask', field: 'database', targetOrigin: '*' });
+});
+
+test('comments alone are no reason to send answers: the panel offers no answer that the user did not choose', async (t) => {
+  const ui = await answering(t);
+  ui.served.comments.push({
+    id: 'vc-00000001',
+    visualId: ID,
+    version: 2,
+    sectionId: null,
+    sectionRev: null,
+    block: null,
+    quote: null,
+    text: 'Shorter',
+    status: 'draft',
+    createdAt: '2026-11-04T11:00:00Z',
+    updatedAt: '2026-11-04T11:00:00Z',
+    sentAt: null,
+    messageId: null,
+    answeredIn: null,
+  });
+  ui.update(withVisuals(record({ openQuestions: 3, commentRevision: 1 })));
+  await settle();
+  // The author suggests SQLite and the user chose nothing: no button sends answers, with or without the comment.
+  assert.deepEqual([ui.$('#visual-questions-send').hidden, ui.$('#visual-questions-bar').hidden], [true, true]);
+  assert.deepEqual(
+    ui.rows().map(([, state]) => state),
+    ['Not sent: no answer', 'Not sent: no answer', 'Not sent: no answer'],
+  );
+  // Choosing the suggested option is the user's answer: it is listed as to be sent, with the comment.
+  await ui.report('database', 'sqlite');
+  assert.equal(ui.$('#visual-questions-send').textContent, 'Send 1 answer and 1 comment');
+  assert.deepEqual(ui.rows()[0].slice(1), ['Will be sent', 'SQLite']);
 });
 
 test('the button over the document takes the user to the list of answers and marks the list for a moment', async (t) => {
@@ -147,21 +166,22 @@ test('an answer that the frame reports is stored by its question, and nothing el
     ['PATCH', '/answers', { version: 2, answers: [{ key: WORKERS.key, value: 4 }] }],
   ]);
   assert.deepEqual(ui.rows(), [
-    ['Which database? <img src=x onerror="window.injected = true">', 'Not sent', 'Postgres'],
-    ['Notes', 'Not sent', 'Keep the files'],
-    ['Workers', 'Not sent', '4 workers'],
+    ['Which database? <img src=x onerror="window.injected = true">', 'Will be sent', 'Postgres'],
+    ['Notes', 'Will be sent', 'Keep the files'],
+    ['Workers', 'Will be sent', '4 workers'],
   ]);
   assert.equal(ui.$('#visual-questions-bar-text').textContent, '3 answers not sent');
-  assert.deepEqual(ui.answers.at(-1).fields.database, { value: 'postgres', state: 'unsent', own: true });
+  assert.equal(ui.$('#visual-questions-send').textContent, 'Send 3 answers');
+  assert.deepEqual(ui.answers.at(-1).fields.database, { value: 'postgres', state: 'unsent' });
 
-  // Taking an answer back returns to the suggestion.
+  // Taking an answer back leaves the question open: the suggestion is no answer.
   await ui.report('database', null);
   assert.deepEqual(ui.calls.at(-1), [
     'PATCH',
     '/answers',
     { version: 2, answers: [{ key: DATABASE.key, value: null }] },
   ]);
-  assert.deepEqual(ui.rows()[0].slice(1), ['Suggested', 'SQLite']);
+  assert.deepEqual(ui.rows()[0].slice(1), ['Not sent: no answer', '—']);
 
   const before = ui.calls.length;
   for (const [field, value] of [
@@ -211,23 +231,19 @@ test('Send answers sends the list that the panel shows, with the draft comments 
   });
   ui.update(withVisuals(record({ openQuestions: 3, commentRevision: 1 })));
   await settle();
-  assert.equal(ui.$('#visual-questions-send').textContent, 'Send answers and 1 comment');
+  assert.equal(ui.$('#visual-questions-send').textContent, 'Send 1 answer and 1 comment');
 
   ui.read();
   ui.click('#visual-questions-send');
   await settle();
-  // The suggestion that the user kept and the answer that the user gave; a question without an answer is left out.
-  assert.deepEqual(ui.calls.at(-1), [
-    'POST',
-    '/feedback',
-    { version: 2, answers: { [DATABASE.key]: 'sqlite', [NOTES.key]: 'Keep the files' } },
-  ]);
+  // The answer that the user gave; the questions without an answer, the suggested one included, are left out.
+  assert.deepEqual(ui.calls.at(-1), ['POST', '/feedback', { version: 2, answers: { [NOTES.key]: 'Keep the files' } }]);
   assert.deepEqual(
     ui.rows().map(([, state, value]) => [state, value]),
     [
-      ['Sent', 'SQLite'],
+      ['Not sent: no answer', '—'],
       ['Sent', 'Keep the files'],
-      ['No answer', '—'],
+      ['Not sent: no answer', '—'],
     ],
   );
   assert.deepEqual(
@@ -310,19 +326,19 @@ test('a click on Send sends nothing that came into the list just before it', asy
   await settle();
   assert.deepEqual(posts().at(-1)[2], {
     version: 2,
-    answers: { [DATABASE.key]: 'sqlite', [NOTES.key]: 'Keep the files', [WORKERS.key]: 2 },
+    answers: { [NOTES.key]: 'Keep the files', [WORKERS.key]: 2 },
   });
   assert.deepEqual([posts().length, marked(), $('#visual-questions-error').hidden], [1, [], true]);
 });
 
 test('an earlier version shows its answers and takes none; a visual without questions shows no panel', async (t) => {
   const visual = record();
-  const sent = { value: 'postgres', source: 'user', at: '2026-11-04T11:00:00Z' };
+  const sent = { value: 'postgres', at: '2026-11-04T11:00:00Z' };
   const earlier = [
     {
       sectionId: 'ask',
       block: 1,
-      fields: [{ ...DATABASE, answer: { value: 'postgres', source: 'user' }, unsent: false, sent }],
+      fields: [{ ...DATABASE, answer: { value: 'postgres' }, unsent: false, sent }],
     },
   ];
   const ui = await answering(t, {
@@ -346,7 +362,7 @@ test('an earlier version shows its answers and takes none; a visual without ques
   assert.equal(ui.$('#visual-questions-send').hidden, true);
   assert.deepEqual(
     [ui.answers.at(-1).readOnly, ui.answers.at(-1).fields.database],
-    [true, { value: 'postgres', state: 'sent', own: true }],
+    [true, { value: 'postgres', state: 'sent' }],
   );
   await ui.report('database', 'sqlite');
   assert.deepEqual(ui.calls, []);
@@ -360,7 +376,7 @@ test('the list of visuals says how many questions wait, and an answer from elsew
 
   const open = await answering(t, { visual });
   const loads = open.asked.length;
-  open.served.versions.latest.shown.forms[0].fields[1].answer = { value: 'From the phone', source: 'user' };
+  open.served.versions.latest.shown.forms[0].fields[1].answer = { value: 'From the phone' };
   open.update(withVisuals({ ...visual, answerRevision: 1 }));
   await settle();
   assert.equal(open.asked.length, loads + 1);
@@ -387,11 +403,10 @@ test('an answer is put into words and a state by its question', () => {
       answerState({ answer: null, unsent: false }),
       // The author has an answer that the user took back.
       answerState({ answer: null, unsent: true }),
-      answerState({ answer: { source: 'default' }, unsent: true }),
-      answerState({ answer: { source: 'user' }, unsent: true }),
-      answerState({ answer: { source: 'default' }, unsent: false }),
+      answerState({ answer: { value: 'a' }, unsent: true }),
+      answerState({ answer: { value: 'a' }, unsent: false }),
     ],
-    ['open', 'unsent', 'suggested', 'unsent', 'sent'],
+    ['open', 'unsent', 'unsent', 'sent'],
   );
   assert.deepEqual(
     [reportedAnswer(multi, ['postgres']), reportedAnswer(multi, ['x']), reportedAnswer({ type: 'toggle' }, true)],
@@ -403,7 +418,7 @@ test('an answer is put into words and a state by its question', () => {
 
 test('a question whose sent answer was taken back says what the author still has', async (t) => {
   const visual = record({ openQuestions: 1 });
-  const sent = { value: 'Keep the files', source: 'user', at: '2026-01-01T00:00:00.000Z' };
+  const sent = { value: 'Keep the files', at: '2026-01-01T00:00:00.000Z' };
   const ui = await answering(t, {
     visual,
     versions: {
@@ -412,9 +427,9 @@ test('a question whose sent answer was taken back says what the author still has
       }),
     },
   });
-  assert.deepEqual(ui.rows(), [['Notes', 'Not sent', 'No answer now; sent before: Keep the files']]);
+  assert.deepEqual(ui.rows(), [['Notes', 'Will be taken back', 'No answer now; sent before: Keep the files']]);
   assert.equal(ui.$('#visual-questions-send').hidden, false);
-  assert.deepEqual(ui.answers.at(-1).fields, { notes: { state: 'unsent', own: false } });
+  assert.deepEqual(ui.answers.at(-1).fields, { notes: { state: 'unsent' } });
 });
 
 test('a section that the user answers hide is not drawn, listed or answered, and a comment on it says so', async (t) => {
@@ -443,12 +458,12 @@ test('a section that the user answers hide is not drawn, listed or answered, and
       {
         sectionId: 'ask',
         block: 1,
-        fields: [{ ...DATABASE, answer: { value: 'sqlite', source: 'default' }, unsent: true, sent: null }],
+        fields: [{ ...DATABASE, answer: { value: 'sqlite' }, unsent: true, sent: null }],
       },
       {
         sectionId: 'plan',
         block: 1,
-        fields: [{ ...NOTES, answer: { value: 'Draft words', source: 'user' }, unsent: true, sent: null }],
+        fields: [{ ...NOTES, answer: { value: 'Draft words' }, unsent: true, sent: null }],
       },
     ],
     comments: [comment, sent],
@@ -476,7 +491,7 @@ test('a section that the user answers hide is not drawn, listed or answered, and
   assert.equal(JSON.stringify([ui.marks, ui.working]).includes('SECRET'), false);
   assert.deepEqual(outline(), ['a', 'ask']);
   assert.deepEqual(ui.rows(), [
-    ['Which database? <img src=x onerror="window.injected = true">', 'Suggested', 'SQLite'],
+    ['Which database? <img src=x onerror="window.injected = true">', 'Will be sent', 'SQLite'],
   ]);
   assert.deepEqual(Object.keys(ui.answers.at(-1).fields), ['database']);
   assert.equal(JSON.stringify(ui.answers).includes('Draft words'), false);

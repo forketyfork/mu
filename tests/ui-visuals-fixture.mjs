@@ -109,13 +109,9 @@ export async function viewer(t, { hash = '', visuals = [record()], versions }) {
     if (part === 'answers')
       for (const { key, value } of input.answers) {
         const field = fields.find((item) => item.key === key);
-        field.answer =
-          value !== null
-            ? { value, source: 'user' }
-            : field.default === undefined
-              ? null
-              : { value: field.default, source: 'default' };
-        field.unsent = true;
+        field.answer = value !== null ? { value } : null;
+        // As the service has it: taking back an answer that was never sent leaves nothing to send.
+        field.unsent = field.answer !== null || Boolean(field.sent);
       }
     else {
       for (const field of fields)
