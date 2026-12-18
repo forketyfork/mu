@@ -158,3 +158,26 @@ test('a box that grows is revealed from the box it had, and anything else does n
   motion.reveal(popover, rect(300, 360), rect(120, 360));
   assert.equal(animations.length, 3, 'reduced motion reveals nothing');
 });
+
+test('a theme token is read from the computed style once per theme', (t) => {
+  const { window } = themeFixture();
+  t.after(() => window.close());
+  const preference = /** @type {any} */ (new EventTarget());
+  preference.matches = false;
+  const motion = createMotion(preference);
+  const element = { ownerDocument: window.document };
+  const computed = window.getComputedStyle;
+  let reads = 0;
+  window.getComputedStyle = (...args) => {
+    reads += 1;
+    return computed.apply(window, args);
+  };
+  assert.equal(motion.token(element, 'agent-duration'), '2.4s');
+  assert.equal(motion.token(element, 'agent-duration'), '2.4s');
+  assert.equal(reads, 1, 'a render that asks per element must not recalculate the style each time');
+  window.document.documentElement.style.setProperty('--motion-agent-duration', '3s');
+  assert.equal(motion.token(element, 'agent-duration'), '2.4s');
+  motion.themeChanged();
+  assert.equal(motion.token(element, 'agent-duration'), '3s');
+  assert.equal(reads, 2);
+});

@@ -22,6 +22,18 @@ export function stateChanges(previous, next) {
 
 export function createMotion(preference = window.matchMedia('(prefers-reduced-motion: reduce)')) {
   const active = new Map();
+  // The tokens change only when a theme is applied. A computed style read after the DOM changed recalculates the style
+  // of the whole page, and a render that reads one per element stalls the page, so each token is read once per theme.
+  /** @type {Map<string, string>} */
+  const tokens = new Map();
+  function token(element, name) {
+    let value = tokens.get(name);
+    if (value === undefined) {
+      value = themeValue(element, `motion-${name}`);
+      tokens.set(name, value);
+    }
+    return value;
+  }
 
   function track(key, animation) {
     active.set(key, animation);
@@ -43,6 +55,11 @@ export function createMotion(preference = window.matchMedia('(prefers-reduced-mo
 
   return {
     cancelAll,
+    token,
+    // A theme was applied: its tokens replace the ones read before.
+    themeChanged() {
+      tokens.clear();
+    },
     get scrollBehavior() {
       return preference.matches ? 'instant' : 'smooth';
     },
@@ -50,7 +67,7 @@ export function createMotion(preference = window.matchMedia('(prefers-reduced-mo
       active.get(key)?.cancel();
       active.delete(key);
       if (preference.matches) return;
-      const read = (name) => themeValue(element, `motion-${name}`);
+      const read = (name) => token(element, name);
       const frames =
         kind === 'status'
           ? [
@@ -86,7 +103,7 @@ export function createMotion(preference = window.matchMedia('(prefers-reduced-mo
         left: Math.max(0, from.left - to.left),
       };
       if (preference.matches || Object.values(inset).every((side) => side === 0)) return;
-      const read = (name) => themeValue(element, `motion-${name}`);
+      const read = (name) => token(element, name);
       const radius = read('origin-radius');
       const clip = (box) => `inset(${box.top}px ${box.right}px ${box.bottom}px ${box.left}px round ${radius})`;
       track(
@@ -110,7 +127,7 @@ export function createMotion(preference = window.matchMedia('(prefers-reduced-mo
       active.delete(element);
       if (preference.matches || !origin) return Promise.resolve();
       const box = element.getBoundingClientRect();
-      const read = (name) => themeValue(element, `motion-${name}`);
+      const read = (name) => token(element, name);
       const inset = `inset(${Math.max(0, origin.top - box.top)}px ${Math.max(0, box.right - origin.right)}px ${Math.max(0, box.bottom - origin.bottom)}px ${Math.max(0, origin.left - box.left)}px round ${read('origin-radius')})`;
       const frames = [{ clipPath: inset }, { clipPath: `inset(0px round ${read('dialog-radius')})` }];
       const options = {

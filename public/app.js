@@ -58,7 +58,7 @@ import { markdownElement } from './markdown.js';
 import { emptyMessages, groupBrag } from './brag.js';
 import { bragSections } from './brag-view.js';
 import { createEvalsView } from './evals-view.js';
-import { createMotion, stateChanges, themeValue } from './motion.js';
+import { createMotion, stateChanges } from './motion.js';
 import { rawInput, toolView } from './tools.js';
 import { createPicker, enhanceSelects } from './picker.js';
 import { createVisualsView } from './visuals-view.js';
@@ -150,6 +150,7 @@ const messageContexts = createMessageContexts({
   motion,
 });
 document.addEventListener('mu-theme-change', () => {
+  motion.themeChanged();
   motion.cancelAll();
   for (const element of $$('[data-agent-name].agent-live')) setAgentLive(element, true);
 });
@@ -219,16 +220,48 @@ function codeReferenceElement(text, archivable = false) {
 
 // Rendered Markdown embeds references, so it must be rebuilt when the known agents or task titles change.
 // Message references need no part: a message ID links once Mu has issued it, and text names only issued IDs.
+// A render asks for it once per agent card, and a batch replaces only the lists it changed, so each part is built again
+// only from a new list, and the signature only from new parts.
+const titled = (items) => items.map((item) => `${item.id}:${item.title}`).join('\n');
+/**
+ * @template T
+ * @param {(items: T[]) => string} build
+ */
+function listPart(build) {
+  /** @type {T[] | null} */
+  let built = null;
+  let value = '';
+  return (/** @type {T[]} */ items) => {
+    if (items !== built) {
+      built = items;
+      value = build(items);
+    }
+    return value;
+  };
+}
+const agentIdsPart = listPart((agents) => agents.map((agent) => agent.id).join(','));
+// A task's reference is struck out once the task is archived.
+const tasksPart = listPart(
+  (tasks) =>
+    `${titled(tasks)}|${tasks
+      .filter(isArchivedTask)
+      .map((task) => task.id)
+      .join(',')}`,
+);
+// A visual's reference offers Archive or Restore, so it follows the archived state as well.
+const visualsPart = listPart(
+  (visuals) => `${titled(visuals)}|${visuals.map((visual) => `${visual.id}:${visual.archivedAt ?? ''}`).join(',')}`,
+);
+const noTasks = [];
+let referenceParts = [];
+let referenceValue = '';
 function referenceSignature() {
-  const titled = (items) => items.map((item) => `${item.id}:${item.title}`).join('\n');
-  // A task's reference is struck out once the task is archived.
-  const archivedTasks = (state.tasks ?? [])
-    .filter(isArchivedTask)
-    .map((task) => task.id)
-    .join(',');
-  // A visual's reference offers Archive or Restore, so it follows the archived state as well.
-  const archivedVisuals = state.visuals.map((visual) => `${visual.id}:${visual.archivedAt ?? ''}`).join(',');
-  return `${state.agents.map((agent) => agent.id).join(',')}|${titled(state.tasks ?? [])}|${titled(state.visuals)}|${archivedVisuals}|${archivedTasks}`;
+  const parts = [agentIdsPart(state.agents), tasksPart(state.tasks ?? noTasks), visualsPart(state.visuals)];
+  if (parts.some((part, index) => part !== referenceParts[index])) {
+    referenceParts = parts;
+    referenceValue = parts.join('|');
+  }
+  return referenceValue;
 }
 
 // Local file chips, like archiving, belong to the text of a chat message.
@@ -243,7 +276,7 @@ function markdown(className, source, recipients, { archivable = false } = {}) {
 // Names are re-rendered on every state update; a phase taken from a shared clock keeps the wave continuous and in step.
 function setAgentLive(element, live) {
   element.classList.toggle('agent-live', live);
-  const waveDuration = Number.parseFloat(themeValue(element, 'motion-agent-duration')) * 1000;
+  const waveDuration = Number.parseFloat(motion.token(element, 'agent-duration')) * 1000;
   element.style.animationDelay = live ? `-${Math.round(performance.now() % waveDuration)}ms` : '';
 }
 
@@ -1383,6 +1416,18 @@ function listItem(child) {
   return item;
 }
 
+// A batch changes a few cards of many: the others stay in place, so the browser does not style and lay out the whole
+// list again.
+function replaceChanged(parent, children) {
+  const current = [...parent.children];
+  const moved = children.some((child, index) => child !== current[index] && child.parentNode === parent);
+  if (moved || current.length !== children.length) {
+    parent.replaceChildren(...children);
+    return;
+  }
+  for (const [index, child] of children.entries()) if (child !== current[index]) current[index].replaceWith(child);
+}
+
 function inlineList(items) {
   return items.flatMap((item, index) => (index ? [document.createTextNode(', '), item] : [item]));
 }
@@ -1391,6 +1436,7 @@ function taskItem(task) {
   return listItem(taskReference(task));
 }
 
+let activeListSignature = null;
 function renderMetrics() {
   const agents = state.agents.filter((agent) => visible('agents', agent));
   const summary = summarizeAgents(agents);
@@ -1398,13 +1444,15 @@ function renderMetrics() {
   $('active-detail').textContent = `${summary.total} ${summary.total === 1 ? 'agent' : 'agents'} in your team`;
   const tasks = Array.isArray(state.tasks) ? state.tasks.filter((task) => visible('tasks', task)) : [];
   const working = tasksOfAgents(tasks, agents, ['working']);
-  $('active-list').replaceChildren(
-    ...inlineList(
-      agents
-        .filter((agent) => ['idle', 'working', 'blocked'].includes(agent.status))
-        .map((agent) => agentReference(agent.id)),
-    ),
-  );
+  // The references show only the IDs; refreshBusyAgents keeps their live state.
+  const active = agents
+    .filter((agent) => ['idle', 'working', 'blocked'].includes(agent.status))
+    .map((agent) => agent.id);
+  const activeSignature = active.join(',');
+  if (activeSignature !== activeListSignature) {
+    activeListSignature = activeSignature;
+    $('active-list').replaceChildren(...inlineList(active.map((id) => agentReference(id))));
+  }
   $('working-count').textContent = working.length;
   $('working-list').replaceChildren(...working.map(taskItem));
   $('team-count').textContent = summary.total;
@@ -1827,7 +1875,7 @@ function renderAgents() {
     filter,
     $('agent-search').value,
   );
-  elements.grid.replaceChildren(...shown.map(agentCard));
+  replaceChanged(elements.grid, shown.map(agentCard));
   elements.grid.setAttribute('aria-busy', 'false');
   $('empty-state').hidden = shown.length > 0;
   const noAgents = state.agents.length === 0;
@@ -2867,7 +2915,8 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   // Archiving follows verified tasks: their agents and rooms, and the private chats of those agents. Of an agent it
   // reads only the ID and role, which a status or usage update leaves as they were.
   const agentRoles = state.agents.map((agent) => `${agent.id}:${agent.role}`).join(',');
-  if (has('tasks', 'conversations') || agentRoles !== archivedAgentRoles) {
+  const rolesChanged = agentRoles !== archivedAgentRoles;
+  if (has('tasks', 'conversations') || rolesChanged) {
     archivedAgentRoles = agentRoles;
     archived = archivedItems(state);
     renderArchiveToggle();
@@ -2882,8 +2931,12 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
   if (has('agents', 'tasks')) renderAgents();
   if (has('agents')) renderPauseControls();
   if (has('agents', 'tasks')) renderStatusMotion(changes);
-  if (has('agents', 'tasks', 'conversations', 'messages')) renderConversations();
+  // Of an agent, the conversation list shows only whether it runs a turn, which refreshBusyAgents sets on the names in
+  // place, and the activity line. Status and usage updates come several times a second while the team works, so they
+  // leave the rows as they are.
+  if (has('tasks', 'conversations', 'messages') || rolesChanged) renderConversations();
   else {
+    if (has('agents')) renderConversationActivity(currentConversation());
     if (has('reminders')) renderReminders();
     if (has('digest')) renderDigest();
   }
