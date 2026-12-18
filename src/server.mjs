@@ -305,6 +305,7 @@ export async function createApp({
   const waiting = createWaiting({
     store,
     tasks,
+    memberOf: (agentId, conversationId) => memberOf(agentId, conversationId),
     notify: (text, transportId) => chat.send('system', text, 'dm-lead', { transportId }),
   });
   leadPromptState.waiting = waiting;

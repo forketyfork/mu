@@ -1625,6 +1625,10 @@ h1 {
   cursor: pointer;
 }
 
+.waiting-task:has(+ .waiting-task) {
+  border-radius: 0;
+}
+
 .waiting-task svg {
   width: 18px;
   height: 18px;

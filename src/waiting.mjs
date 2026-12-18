@@ -6,19 +6,26 @@ const MAX_TEXT = 200;
 const REFERENCE = /#\d+|https?:\/\//i;
 
 // `notify` posts a system line in the lead's direct chat; the user's dismissal of a card is told there.
-export function createWaiting({ store, tasks, notify }) {
+// `memberOf(agentId, conversationId)` tells whether an agent reads a conversation, which a linked message must allow.
+export function createWaiting({ store, tasks, notify, memberOf }) {
   store.db.exec(
     'CREATE TABLE IF NOT EXISTS waiting (id TEXT PRIMARY KEY, text TEXT NOT NULL, createdAt TEXT NOT NULL)',
   );
-  // A card without a task has a null taskId and shows no task icon.
-  if (
-    !store.db
-      .prepare('PRAGMA table_info(waiting)')
-      .all()
-      .some((column) => column.name === 'taskId')
-  )
-    store.db.exec('ALTER TABLE waiting ADD COLUMN taskId TEXT');
-  const list = () => store.db.prepare('SELECT id, text, taskId, createdAt FROM waiting ORDER BY rowid').all();
+  // A card without a task has a null taskId and shows no task icon; one without a message has a null messageId.
+  for (const [column, type] of [
+    ['taskId', 'TEXT'],
+    ['messageId', 'INTEGER'],
+  ]) {
+    if (
+      !store.db
+        .prepare('PRAGMA table_info(waiting)')
+        .all()
+        .some((existing) => existing.name === column)
+    )
+      store.db.exec(`ALTER TABLE waiting ADD COLUMN ${column} ${type}`);
+  }
+  const list = () =>
+    store.db.prepare('SELECT id, text, taskId, messageId, createdAt FROM waiting ORDER BY rowid').all();
   const lead = (from) => {
     if (store.agent(from)?.role !== 'lead')
       throw bad('Only the team lead changes the waiting list; the user reads, clicks and dismisses its cards', 403);
@@ -35,23 +42,49 @@ export function createWaiting({ store, tasks, notify }) {
     }
     return text;
   };
+  // Links are optional: a decision may concern no single task, and may be asked in no single message. A given task
+  // must still be able to block; a given message must exist in a conversation the lead reads, so that the card opens.
+  const linkedTask = (value) => {
+    if (value === null) return null;
+    if (typeof value !== 'string' || !value) throw bad('taskId must be a task ID');
+    const task = tasks.get(value);
+    if (task.status === 'verified') throw bad(`Task ${task.id} is verified, so nothing it needs is blocked`, 409);
+    return task.id;
+  };
+  const linkedMessage = (value, from) => {
+    if (value === null) return null;
+    if (!Number.isSafeInteger(value) || value < 1) throw bad('messageId must be a message number');
+    const message = store.message(value);
+    if (!message || !memberOf(from, message.conversationId)) throw bad(`Unknown message ${value}`, 404);
+    return message.id;
+  };
   const add = (input, from) => {
     lead(from);
-    const text = plain(input.text);
-    // A link is optional because some decisions concern no single task. A given ID must name a task that can still be blocked.
-    let taskId = null;
-    if (input.taskId !== undefined && input.taskId !== null) {
-      if (typeof input.taskId !== 'string' || !input.taskId) throw bad('taskId must be a task ID');
-      const task = tasks.get(input.taskId);
-      if (task.status === 'verified') throw bad(`Task ${task.id} is verified, so nothing it needs is blocked`, 409);
-      taskId = task.id;
-    }
-    const card = { id: `wait-${randomUUID().slice(0, 8)}`, text, taskId, createdAt: new Date().toISOString() };
+    const card = {
+      id: `wait-${randomUUID().slice(0, 8)}`,
+      text: plain(input.text),
+      taskId: linkedTask(input.taskId ?? null),
+      messageId: linkedMessage(input.messageId ?? null, from),
+      createdAt: new Date().toISOString(),
+    };
     store.db
-      .prepare('INSERT INTO waiting (id,text,taskId,createdAt) VALUES (?,?,?,?)')
-      .run(card.id, card.text, card.taskId, card.createdAt);
+      .prepare('INSERT INTO waiting (id,text,taskId,messageId,createdAt) VALUES (?,?,?,?,?)')
+      .run(card.id, card.text, card.taskId, card.messageId, card.createdAt);
     store.changed(['waiting', card.id]);
     return card;
+  };
+  // Changes the links of a card, not its text: a changed question is a new card. A link that is not given stays,
+  // and null removes it.
+  const update = (id, input, from) => {
+    lead(from);
+    const card = list().find((item) => item.id === id);
+    if (!card) throw bad(`Unknown waiting card ${id}`, 404);
+    if (input.taskId === undefined && input.messageId === undefined) throw bad('Provide taskId or messageId to change');
+    const taskId = input.taskId === undefined ? card.taskId : linkedTask(input.taskId);
+    const messageId = input.messageId === undefined ? card.messageId : linkedMessage(input.messageId, from);
+    store.db.prepare('UPDATE waiting SET taskId=?, messageId=? WHERE id=?').run(taskId, messageId, id);
+    store.changed(['waiting', id]);
+    return { ...card, taskId, messageId };
   };
   const remove = (id, from) => {
     lead(from);
@@ -75,7 +108,7 @@ export function createWaiting({ store, tasks, notify }) {
       const transportId = `waiting-dismissed:${id}`;
       if (!store.db.prepare('SELECT 1 FROM messages WHERE transport_id=?').get(transportId))
         await notify(
-          `@lead The user dismissed a "Waiting for you" card, so this no longer waits for them: ${card.text}${linked ? ` (task \`${card.taskId}\`)` : ''}`,
+          `@lead The user dismissed a "Waiting for you" card, so this no longer waits for them: ${card.text}${linked ? ` (task \`${card.taskId}\`)` : ''}${card.messageId ? ` (message \`#${card.messageId}\`)` : ''}`,
           transportId,
         );
       // The lead may have removed the card while the notice was on its way; it is gone, as the user wanted.
@@ -98,6 +131,11 @@ export function createWaiting({ store, tasks, notify }) {
       send(response, 201, add(input, actor(request, input)));
       return true;
     }
+    if (request.method === 'PATCH' && id) {
+      const input = await body(request);
+      send(response, 200, update(id, input, actor(request, input)));
+      return true;
+    }
     if (request.method === 'DELETE' && id) {
       const input = await body(request);
       const from = actor(request, input);
@@ -106,5 +144,5 @@ export function createWaiting({ store, tasks, notify }) {
     }
     throw bad('Unsupported waiting-list operation', 405);
   };
-  return { list, add, remove, dismiss, handle };
+  return { list, add, update, remove, dismiss, handle };
 }

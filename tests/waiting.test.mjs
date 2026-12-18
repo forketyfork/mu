@@ -178,6 +178,7 @@ test('a card stays when the lead cannot be told, and the user sees why', async (
   const failing = createWaiting({
     store: app.store,
     tasks: app.tasks,
+    memberOf: () => true,
     notify: async () => {
       throw new Error('The chat is down');
     },
@@ -196,6 +197,7 @@ test('a card the lead removes while the notice is on its way counts as dismissed
   const service = createWaiting({
     store: app.store,
     tasks: app.tasks,
+    memberOf: () => true,
     notify: async () => {
       reached();
       await paused;
@@ -252,11 +254,107 @@ test('a card stored before tasks were linked keeps working after the column is a
   app.store.db.prepare("INSERT INTO waiting VALUES ('wait-00000000', 'Old card', '2026-11-06T10:00:00Z')").run();
   const { createWaiting } = await import('../src/waiting.mjs');
   assert.deepEqual(
-    createWaiting({ store: app.store, tasks: app.tasks, notify: async () => {} })
+    createWaiting({ store: app.store, tasks: app.tasks, memberOf: () => true, notify: async () => {} })
       .list()
       .map((row) => ({ ...row })),
-    [{ id: 'wait-00000000', text: 'Old card', taskId: null, createdAt: '2026-11-06T10:00:00Z' }],
+    [{ id: 'wait-00000000', text: 'Old card', taskId: null, messageId: null, createdAt: '2026-11-06T10:00:00Z' }],
   );
+});
+
+test('a card stored before messages were linkable keeps its task and gains an empty message link', async (t) => {
+  const { app } = await team(t, await freePort());
+  app.store.db.exec('DROP TABLE waiting');
+  app.store.db.exec(
+    'CREATE TABLE waiting (id TEXT PRIMARY KEY, text TEXT NOT NULL, createdAt TEXT NOT NULL, taskId TEXT)',
+  );
+  app.store.db
+    .prepare("INSERT INTO waiting VALUES ('wait-00000000', 'Old card', '2026-11-06T10:00:00Z', 'task-1')")
+    .run();
+  const { createWaiting } = await import('../src/waiting.mjs');
+  assert.deepEqual(
+    createWaiting({ store: app.store, tasks: app.tasks, memberOf: () => true, notify: async () => {} })
+      .list()
+      .map((row) => ({ ...row })),
+    [{ id: 'wait-00000000', text: 'Old card', taskId: 'task-1', messageId: null, createdAt: '2026-11-06T10:00:00Z' }],
+  );
+});
+
+test('a card may link a message the lead reads, which the state and the list return', async (t) => {
+  const { app, user, lead, task } = await team(t, await freePort());
+  const text = 'Release waiting for your go-ahead';
+  const question = app.store.addMessage('ask-1', 'lead', 'May I push the release?', 'work');
+  const secret = app.store.addMessage('secret-1', 'user', 'Private note', 'dm-worker');
+  assert.equal(app.store.conversation('dm-worker')?.members.includes('lead') ?? false, false);
+
+  for (const messageId of [0, -1, 1.5, '12', true])
+    assert.equal((await lead('POST', '/api/waiting', { text, messageId })).status, 400, String(messageId));
+  assert.equal((await lead('POST', '/api/waiting', { text, messageId: 999_999 })).status, 404);
+  assert.equal((await lead('POST', '/api/waiting', { text, messageId: secret.id })).status, 404);
+  assert.deepEqual(app.waiting.list(), []);
+
+  const card = await lead('POST', '/api/waiting', { text, messageId: question.id });
+  assert.equal(card.status, 201, JSON.stringify(card.body));
+  assert.equal(card.body.messageId, question.id);
+  assert.equal(card.body.taskId, null);
+  const both = await lead('POST', '/api/waiting', { text, messageId: question.id, taskId: task.id });
+  assert.deepEqual([both.body.messageId, both.body.taskId], [question.id, task.id]);
+  assert.equal((await lead('POST', '/api/waiting', { text })).body.messageId, null);
+  for (const read of [user, lead])
+    assert.deepEqual(
+      (await read('GET', '/api/waiting')).body.map((item) => item.messageId),
+      [question.id, question.id, null],
+    );
+  assert.deepEqual(
+    (await user('GET', '/api/state')).body.waiting.map((item) => item.messageId),
+    [question.id, question.id, null],
+  );
+});
+
+test('the lead relinks a card without recreating it, and the links change one at a time', async (t) => {
+  const { app, user, lead, worker, task } = await team(t, await freePort());
+  const first = app.store.addMessage('ask-1', 'lead', 'May I push?', 'work');
+  const second = app.store.addMessage('ask-2', 'lead', 'May I push now?', 'work');
+  const card = (await lead('POST', '/api/waiting', { text: 'Release waiting', taskId: task.id })).body;
+  const other = (await lead('POST', '/api/waiting', { text: 'Naming waiting' })).body;
+  const patch = (body, caller = lead, id = card.id) => caller('PATCH', `/api/waiting/${id}`, body);
+
+  assert.deepEqual((await patch({ messageId: first.id })).body, { ...card, messageId: first.id });
+  assert.equal(app.waiting.list()[0].taskId, task.id, 'a link that is not given stays');
+  assert.equal((await patch({ messageId: second.id, taskId: null })).body.taskId, null);
+  assert.deepEqual(
+    app.waiting.list().map((item) => [item.id, item.text, item.taskId, item.messageId, item.createdAt]),
+    [
+      [card.id, card.text, null, second.id, card.createdAt],
+      [other.id, other.text, null, null, other.createdAt],
+    ],
+    'text, age and place in the list stay; the other card is untouched',
+  );
+  assert.equal((await patch({ messageId: null })).body.messageId, null);
+
+  assert.equal((await patch({})).status, 400, 'nothing to change');
+  assert.equal((await patch({ messageId: 'x' })).status, 400);
+  assert.equal((await patch({ messageId: 999_999 })).status, 404);
+  assert.equal((await patch({ taskId: 'no-such-task' })).status, 404);
+  assert.equal((await patch({ messageId: first.id }, lead, 'wait-00000000')).status, 404);
+  assert.equal((await patch({ messageId: first.id }, worker)).status, 403);
+  assert.equal((await patch({ messageId: first.id }, user)).status, 403);
+  assert.equal((await patch({ text: 'New text', messageId: first.id })).body.text, 'Release waiting', 'the text stays');
+
+  assert.equal(
+    (await lead('PATCH', `/api/tasks/${task.id}`, { status: 'ready', result: 'Done', from: 'lead' })).status,
+    200,
+  );
+  assert.equal((await user('POST', `/api/tasks/${task.id}/verify`, {})).status, 200);
+  assert.equal((await patch({ taskId: task.id })).status, 409);
+  assert.equal(app.waiting.list()[0].messageId, first.id, 'a refused update changes nothing');
+});
+
+test('the dismissal notice names the message of the card', async (t) => {
+  const { app, user, lead } = await team(t, await freePort());
+  const question = app.store.addMessage('ask-1', 'lead', 'May I push?', 'work');
+  const card = await lead('POST', '/api/waiting', { text: 'Release waiting', messageId: question.id });
+  assert.equal((await user('DELETE', `/api/waiting/${card.body.id}`, {})).status, 200);
+  assert.ok(app.store.messages(50, 'dm-lead').at(-1).text.includes(`(message \`#${question.id}\`)`));
 });
 
 test('card text must be one plain sentence without PR numbers, links, or task IDs', async (t) => {
@@ -295,8 +393,17 @@ test('the CLI sends waiting commands as the calling agent', async (t) => {
   const env = { MU_URL: `http://127.0.0.1:${port}`, MU_AGENT_ID: 'lead', MU_TOKEN: 'a'.repeat(64) };
   await main(['waiting', 'add', '--task-id', 'task-42', '--text', 'Release waiting for your go-ahead'], env);
   await main(['waiting', 'add', '--text', 'No task'], env);
+  await main(['waiting', 'add', '--message-id', '4312', '--text', 'Asked in a message'], env);
+  await main(['waiting', 'update', '--id', 'wait-1a2b3c4d', '--message-id', '4312'], env);
+  await main(['waiting', 'update', '--id', 'wait-1a2b3c4d', '--message-id', 'none', '--task-id', 'task-42'], env);
+  await main(['waiting', 'update', '--id', 'wait-1a2b3c4d', '--task-id', 'none'], env);
   await main(['waiting', 'list'], env);
   await main(['waiting', 'remove', '--id', 'wait-1a2b3c4d'], env);
+  const sent = calls.length;
+  await assert.rejects(main(['waiting', 'add', '--message-id', 'abc', '--text', 'x'], env), /--message-id/);
+  await assert.rejects(main(['waiting', 'add', '--message-id', '0', '--text', 'x'], env), /--message-id/);
+  await assert.rejects(main(['waiting', 'update', '--id', 'wait-1a2b3c4d'], env), /--task-id or --message-id/);
+  assert.equal(calls.length, sent, 'a refused command sends nothing');
   assert.deepEqual(calls, [
     {
       method: 'POST',
@@ -304,6 +411,10 @@ test('the CLI sends waiting commands as the calling agent', async (t) => {
       body: { text: 'Release waiting for your go-ahead', taskId: 'task-42', from: 'lead' },
     },
     { method: 'POST', path: '/api/waiting', body: { text: 'No task', from: 'lead' } },
+    { method: 'POST', path: '/api/waiting', body: { text: 'Asked in a message', messageId: 4312, from: 'lead' } },
+    { method: 'PATCH', path: '/api/waiting/wait-1a2b3c4d', body: { messageId: 4312, from: 'lead' } },
+    { method: 'PATCH', path: '/api/waiting/wait-1a2b3c4d', body: { taskId: 'task-42', messageId: null, from: 'lead' } },
+    { method: 'PATCH', path: '/api/waiting/wait-1a2b3c4d', body: { taskId: null, from: 'lead' } },
     { method: 'GET', path: '/api/waiting', body: undefined },
     { method: 'DELETE', path: '/api/waiting/wait-1a2b3c4d', body: { from: 'lead' } },
   ]);
@@ -371,6 +482,32 @@ test('each card has a task icon that names the task on hover and reveals the tas
   icon.click();
   assert.equal(ui.$('#workspace').hidden, false);
   assert.equal(ui.$('.task-card.revealed').dataset.task, 'task-a');
+});
+
+test('a card that links a message opens it in its conversation, beside the task icon', async (t) => {
+  const state = withCards(['Release waiting for your go-ahead']);
+  state.waiting[0].messageId = 2;
+  const ui = await fixture(t, { initial: state });
+  const [message, task] = ui.window.document.querySelectorAll('.waiting-task');
+  assert.equal(message.classList.contains('waiting-message'), true);
+  assert.equal(message.getAttribute('aria-label'), 'Open the message that asks this');
+  assert.equal(task.getAttribute('aria-label'), 'Open task: Review changes');
+  ui.click('[data-view="workspace"]');
+  message.click();
+  await settle();
+  const target = ui.$('#messages [data-message="2"]');
+  assert.ok(target, 'the conversation of the message is open');
+  assert.ok(target.classList.contains('revealed'));
+  assert.equal(ui.scrolls.at(-1).element, target);
+});
+
+test('a card that links only a message shows the message icon and no task icon', async (t) => {
+  const state = withCards(['Naming waiting for your choice']);
+  state.waiting[0].taskId = null;
+  state.waiting[0].messageId = 1;
+  const ui = await fixture(t, { initial: state });
+  assert.equal(ui.window.document.querySelectorAll('.waiting-task').length, 1);
+  assert.ok(ui.$('.waiting-message'));
 });
 
 test('a card without a known task shows no icon but still replies', async (t) => {

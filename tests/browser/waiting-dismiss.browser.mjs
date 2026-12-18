@@ -53,8 +53,15 @@ test('Done on a waiting card removes it, tells the lead, and the card stays tidy
     'Naming of the project waiting for your choice',
     'Four fixes to the export script wait for your merge',
   ];
+  const question = app.store.addMessage('ask-1', 'lead', 'May I push release 1.2?', 'work');
+  // The first card carries both links, the widest it gets; the second only the message.
   for (const [index, text] of texts.entries())
-    await call('POST', '/api/waiting', { text, ...(index === 0 ? { taskId: task.id } : {}) }, lead);
+    await call(
+      'POST',
+      '/api/waiting',
+      { text, ...(index === 0 ? { taskId: task.id } : {}), ...(index < 2 ? { messageId: question.id } : {}) },
+      lead,
+    );
 
   const browser = await startBrowser(t);
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
@@ -113,6 +120,12 @@ test('Done on a waiting card removes it, tells the lead, and the card stays tidy
   ]);
 
   await resize(1500);
+  await evaluate(`document.querySelector('.waiting-message').click()`);
+  await until('the message to be shown', () =>
+    evaluate(`Boolean(document.querySelector('#messages [data-message="${question.id}"].revealed'))`),
+  );
+  await browser.send('Page.navigate', { url: `http://127.0.0.1:${port}/?token=${app.identity.token}` }, sessionId);
+  await until('the cards', () => evaluate(`document.querySelectorAll('.waiting-card').length === 3`));
   const before = app.store.messages(50, 'dm-lead').length;
   await evaluate(`document.querySelectorAll('.waiting-done')[1].click()`);
   await until('the card to go', () => evaluate(`document.querySelectorAll('.waiting-card').length === 2`));

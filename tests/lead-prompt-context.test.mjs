@@ -106,6 +106,38 @@ test('lead prompts list only active tasks with no waiting card and no working or
     assert.doesNotMatch(prompt, new RegExp(id));
 });
 
+test('a card that links a message in the room of a task counts as a waiting card of that task', async (t) => {
+  const store = new Store();
+  store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
+  store.createAgent({ id: 'idle-worker', role: 'worker', adapter: 'manual', cwd: ROOT, task: '' });
+  store.updateAgent('idle-worker', { status: 'idle' });
+  store.createConversation({ id: 'asked-room', kind: 'room', name: 'Asked', members: ['lead'] });
+  store.createConversation({ id: 'quiet-room', kind: 'room', name: 'Quiet', members: ['lead'] });
+  const question = store.addMessage('ask-1', 'lead', 'May I push?', 'asked-room');
+  const task = (id, conversationId) => ({
+    id,
+    title: id,
+    status: 'active',
+    conversationId,
+    agentIds: ['idle-worker'],
+  });
+  const { runner } = await runnerFor(t, store, {
+    leadTaskContext: () => ({
+      tasks: [task('asked-task', 'asked-room'), task('quiet-task', 'quiet-room')],
+      waiting: [{ id: 'wait-00000001', text: 'Approve the push', taskId: null, messageId: question.id }],
+    }),
+  });
+  const prompts = [];
+  runner.execute = async (command, _agent, _message, value) => {
+    prompts.push(value);
+    return leadOutput(command.format, 'NO_REPLY');
+  };
+  await turn(runner, store, 'quiet-check', 'Check the work');
+  const reminder = prompts[0].split('Open "Waiting for you" cards')[0];
+  assert.ok(reminder.includes('quiet-task — quiet-task'));
+  assert.doesNotMatch(reminder, /asked-task/);
+});
+
 test('lead turn for a user message in the direct chat lists the open waiting cards', async (t) => {
   const store = new Store();
   store.createAgent({ id: 'lead', role: 'lead', adapter: 'claude', cwd: ROOT, task: 'Coordinate' });
@@ -113,6 +145,7 @@ test('lead turn for a user message in the direct chat lists the open waiting car
     id: `wait-0000000${index % 10}`,
     text: `Decision ${index}`,
     taskId: index === 0 ? 'task-linked' : null,
+    messageId: index === 1 ? 4312 : null,
   }));
   const { runner } = await runnerFor(t, store, { leadTaskContext: () => ({ tasks: [], waiting: cards }) });
   const prompts = [];
@@ -123,7 +156,7 @@ test('lead turn for a user message in the direct chat lists the open waiting car
 
   await turn(runner, store, 'cards-direct-user', 'Go ahead with the release');
   assert.ok(prompts[0].includes('wait-00000000 — Decision 0 (task task-linked)'));
-  assert.ok(prompts[0].includes('wait-00000001 — Decision 1\n'));
+  assert.ok(prompts[0].includes('wait-00000001 — Decision 1 (message `#4312`)\n'));
   assert.ok(prompts[0].includes('Decision 19'));
   assert.doesNotMatch(prompts[0], /Decision 20/);
   assert.ok(prompts[0].includes('2 more cards are open'));

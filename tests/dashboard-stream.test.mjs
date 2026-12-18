@@ -359,6 +359,7 @@ test('a change sends only the records it changed, in one numbered batch per turn
     added.data.changes.map((change) => [change.kind, change.id, change.value.text]),
     [['waiting', card.id, 'Decide the release']],
   );
+  assert.equal(added.data.changes[0].value.messageId, null);
 
   // A change that leaves a record as it was sends nothing, and neither does a card that comes and goes in one turn.
   app.store.ack('lead', message.id);
@@ -871,6 +872,9 @@ test('the snapshot and every batch after it add up to the current workspace, ste
   await converged('working');
   const card = await call('POST', '/api/waiting', { text: 'Decide the release', taskId: dev.taskId }, lead());
   await converged('waiting card');
+  await call('PATCH', `/api/waiting/${card.id}`, { messageId: question.id, taskId: null }, lead());
+  await converged('waiting card relinked to a message');
+  assert.equal(/** @type {any} */ (app.dashboard.snapshot().waiting[0]).messageId, question.id);
   await call('DELETE', `/api/waiting/${card.id}`, {}, lead());
   await converged('waiting card removed');
   const first = await call('POST', '/api/activities', { text: 'First', lane: 'focus' });

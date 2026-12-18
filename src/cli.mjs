@@ -54,8 +54,11 @@ Usage: node src/cli.mjs COMMAND [options]
   task list       [--include-verified] [--conversation ID]
   task update     --id ID [--title TEXT] [--description TEXT] [--result TEXT | --file FILE] [--status active|ready] [--agents IDS]
   task retire     --id ID  (lead; verified tasks only)
-  waiting add     --text TEXT [--task-id ID]  (lead; one plain sentence about a decision that blocks a task, no PR or task IDs)
+  waiting add     --text TEXT [--message-id N] [--task-id ID]
+                  (lead; one plain sentence about a decision that blocks a task, no PR or task IDs. The card opens the
+                   message that asks the question, or the task when no single message holds the decision)
   waiting list
+  waiting update  --id CARD_ID [--message-id N|none] [--task-id ID|none]  (lead; changes the links of a card, not its text)
   waiting remove  --id CARD_ID  (lead; once the decision is made)
   reminder create --at TIME --conversation ID --agent ID --text TEXT [--repeat daily|weekdays]
                   (lead; at TIME Mu posts TEXT in the conversation, mentioning the agent, which wakes it. TIME has an
@@ -160,7 +163,8 @@ const commandOptions = {
   'task:list': ['include-verified', 'conversation', 'room'],
   'task:update': ['id', 'title', 'description', 'result', 'file', 'status', 'agents', 'from'],
   'task:retire': ['id', 'from'],
-  'waiting:add': ['text', 'task-id', 'from'],
+  'waiting:add': ['text', 'task-id', 'message-id', 'from'],
+  'waiting:update': ['id', 'task-id', 'message-id', 'from'],
   'waiting:list': [],
   'waiting:remove': ['id', 'from'],
   'reminder:create': ['at', 'conversation', 'room', 'agent', 'text', 'repeat', 'from'],
@@ -807,9 +811,23 @@ export async function main(
         body: {
           text: required(values.text, '--text'),
           ...(values['task-id'] === undefined ? {} : { taskId: values['task-id'] }),
+          ...(values['message-id'] === undefined
+            ? {}
+            : { messageId: integer(values['message-id'], '--message-id', 1) }),
           from: values.from ?? env.MU_AGENT_ID ?? 'user',
         },
       });
+    case 'waiting:update': {
+      const body = { from: values.from ?? env.MU_AGENT_ID ?? 'user' };
+      if (values['task-id'] !== undefined) body.taskId = values['task-id'] === 'none' ? null : values['task-id'];
+      if (values['message-id'] !== undefined)
+        body.messageId = values['message-id'] === 'none' ? null : integer(values['message-id'], '--message-id', 1);
+      if (Object.keys(body).length === 1) throw new Error('Provide --task-id or --message-id to change.');
+      return request(url, `/api/waiting/${encodeURIComponent(required(values.id, '--id'))}`, {
+        method: 'PATCH',
+        body,
+      });
+    }
     case 'waiting:list':
       return request(url, '/api/waiting');
     case 'waiting:remove':
