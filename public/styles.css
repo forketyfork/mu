@@ -3399,14 +3399,21 @@ button.task-result {
   color: var(--muted);
 }
 
-/* The agent is writing: a calm green band sweeps over the note, which the text replaces when it arrives. */
+/* A calm green band sweeps over what the agent is working on: the note of an agent that writes, which the text
+   replaces when it arrives, and the area of a PR analysis that runs. */
+.sweeping,
+.context-writing {
+  background-image: linear-gradient(100deg, transparent, var(--context-writing-sweep) 50%, transparent);
+  background-repeat: no-repeat;
+  background-position: -100% 0;
+  background-size: 40% 100%;
+  animation: context-sweep var(--motion-sweep-duration) linear infinite;
+}
+
 .context-writing {
   padding: var(--space-10px) var(--space-12px);
   border-radius: var(--border-radius-8px);
-  background:
-    linear-gradient(100deg, transparent, var(--context-writing-sweep) 50%, transparent) no-repeat -100% 0 / 40% 100%,
-    var(--context-writing-surface);
-  animation: context-sweep var(--motion-sweep-duration) linear infinite;
+  background-color: var(--context-writing-surface);
 }
 
 @keyframes context-sweep {
@@ -3415,10 +3422,18 @@ button.task-result {
   }
 }
 
+/* Without motion the band gives way to a still tint, as the visuals' light does. */
 @media (prefers-reduced-motion: reduce) {
+  .sweeping,
   .context-writing {
     animation: none;
-    background: var(--context-writing-surface);
+    background-image: none;
+  }
+
+  .sweeping {
+    background-image: linear-gradient(var(--context-writing-surface), var(--context-writing-surface));
+    background-size: 100% 100%;
+    background-position: 0 0;
   }
 }
 
