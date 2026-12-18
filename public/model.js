@@ -66,11 +66,14 @@ export function filterAgents(agents, filter, query) {
     });
 }
 
+// A verified task is archived; this is the one place that says so.
+export const isArchivedTask = (task) => task.status === 'verified';
+
 // Quiet analysis chats and verified work are archived. Anything still tied to unverified work stays visible,
 // and the lead, its private chat, and the common room are never archived.
 export function archivedItems({ agents = [], tasks, conversations = [] }) {
   const taskList = Array.isArray(tasks) ? tasks : [];
-  const verified = taskList.filter((task) => task.status === 'verified');
+  const verified = taskList.filter(isArchivedTask);
   // A stopped task worker's queued messages or a skipped retirement do not keep it visible.
   const agentIds = new Set(
     agents
@@ -80,7 +83,7 @@ export function archivedItems({ agents = [], tasks, conversations = [] }) {
         const assigned = taskList.filter(
           (task) => task.agentIds.includes(agent.id) || task.retiredAgentIds.includes(agent.id),
         );
-        return assigned.length > 0 && assigned.every((task) => task.status === 'verified');
+        return assigned.length > 0 && assigned.every(isArchivedTask);
       })
       .map((agent) => agent.id),
   );
@@ -92,7 +95,7 @@ export function archivedItems({ agents = [], tasks, conversations = [] }) {
         const related = taskList.filter(
           (task) => task.conversationId === conversation.id || task.sourceConversationId === conversation.id,
         );
-        return related.length > 0 && related.every((task) => task.status === 'verified');
+        return related.length > 0 && related.every(isArchivedTask);
       })
       .map((conversation) => conversation.id),
   );
@@ -179,7 +182,7 @@ export function codeReference(text, { agents = [], tasks = [], visuals = [], mes
   const visual = VISUAL_ID.test(text) ? visuals.find((item) => item.id === text) : undefined;
   if (visual) return { kind: 'visual', id: visual.id, title: visual.title, agentId: visual.agentId };
   const task = Array.isArray(tasks) ? tasks.find((item) => item.id === text) : undefined;
-  return task ? { kind: 'task', id: task.id, title: task.title } : null;
+  return task ? { kind: 'task', id: task.id, title: task.title, status: task.status } : null;
 }
 
 export function initials(name) {

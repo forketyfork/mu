@@ -5,6 +5,7 @@ import {
   advanceViewed,
   agentRuntime,
   archivedItems,
+  isArchivedTask,
   codeReference,
   splitTaskIds,
   splitLocalPaths,
@@ -134,6 +135,13 @@ test('mention rendering does not highlight known prefixes inside longer identifi
   );
 });
 
+test('only a verified task counts as archived', () => {
+  assert.deepEqual(
+    ['active', 'ready', 'verified'].map((status) => isArchivedTask({ status })),
+    [false, false, true],
+  );
+});
+
 test('inline code resolves only exact agent and task identifiers', () => {
   const tasks = [{ id: 'task-508d2eb1', title: 'Fix the CI pipeline', status: 'active' }];
   assert.deepEqual(codeReference('api-worker', { agents, tasks }), { kind: 'agent', id: 'api-worker' });
@@ -141,6 +149,7 @@ test('inline code resolves only exact agent and task identifiers', () => {
     kind: 'task',
     id: 'task-508d2eb1',
     title: 'Fix the CI pipeline',
+    status: 'active',
   });
   for (const text of [
     '@api-worker',
