@@ -1855,32 +1855,44 @@ function renderWaiting() {
       const age = node('span', 'waiting-age', formatAge(card.createdAt, Date.now()));
       age.dataset.since = card.createdAt;
       age.title = `Waiting since ${new Date(card.createdAt).toLocaleString()}`;
-      const done = node('button', 'waiting-done', 'Done');
-      done.type = 'button';
-      done.title = 'Remove this card: it no longer waits for you';
+      const side = node('div', 'waiting-side');
+      side.append(age);
+      const action = (className, label, tooltip, paths) => {
+        const button = node('button', `waiting-action ${className}`);
+        button.type = 'button';
+        button.title = tooltip;
+        button.setAttribute('aria-label', label);
+        button.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+        side.append(button);
+        return button;
+      };
+      const done = action(
+        'waiting-done',
+        'Done',
+        'Done: remove this card, it no longer waits for you',
+        '<path d="m4.5 10.5 3.5 3.5 7.5-8"/>',
+      );
       done.addEventListener('click', () => void dismissWaiting(card, done));
-      item.append(reply, age, done);
       if (card.messageId) {
-        const open = node('button', 'waiting-task waiting-message');
-        open.type = 'button';
-        open.title = 'Open the message that asks this';
-        open.setAttribute('aria-label', 'Open the message that asks this');
-        open.innerHTML =
-          '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9.5L6 17v-3.5H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z"/></svg>';
+        const open = action(
+          'waiting-message',
+          'Open the message that asks this',
+          'Open the message that asks this',
+          '<path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9.5L6 17v-3.5H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z"/>',
+        );
         open.addEventListener('click', () => void revealMessage(card.messageId));
-        item.append(open);
       }
       const task = state.tasks?.find((candidate) => candidate.id === card.taskId);
       if (task) {
-        const open = node('button', 'waiting-task');
-        open.type = 'button';
-        open.title = task.title;
-        open.setAttribute('aria-label', `Open task: ${task.title}`);
-        open.innerHTML =
-          '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 4H5a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 5 16h9a1.5 1.5 0 0 0 1.5-1.5V12M11 3.5h5.5V9M16.5 3.5 9 11"/></svg>';
+        const open = action(
+          'waiting-task',
+          `Open task: ${task.title}`,
+          task.title,
+          '<path d="M8 4H5a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 5 16h9a1.5 1.5 0 0 0 1.5-1.5V12M11 3.5h5.5V9M16.5 3.5 9 11"/>',
+        );
         open.addEventListener('click', () => revealTask(task.id));
-        item.append(open);
       }
+      item.append(reply, side);
       return item;
     }),
   );

@@ -488,7 +488,7 @@ test('a card that links a message opens it in its conversation, beside the task 
   const state = withCards(['Release waiting for your go-ahead']);
   state.waiting[0].messageId = 2;
   const ui = await fixture(t, { initial: state });
-  const [message, task] = ui.window.document.querySelectorAll('.waiting-task');
+  const [message, task] = ui.window.document.querySelectorAll('.waiting-message, .waiting-task');
   assert.equal(message.classList.contains('waiting-message'), true);
   assert.equal(message.getAttribute('aria-label'), 'Open the message that asks this');
   assert.equal(task.getAttribute('aria-label'), 'Open task: Review changes');
@@ -506,7 +506,7 @@ test('a card that links only a message shows the message icon and no task icon',
   state.waiting[0].taskId = null;
   state.waiting[0].messageId = 1;
   const ui = await fixture(t, { initial: state });
-  assert.equal(ui.window.document.querySelectorAll('.waiting-task').length, 1);
+  assert.equal(ui.$('.waiting-task'), null);
   assert.ok(ui.$('.waiting-message'));
 });
 
@@ -574,9 +574,13 @@ test('Done dismisses a card through the API without opening the chat, and the st
   ui.click('[data-view="workspace"]');
   const done = ui.window.document.querySelectorAll('.waiting-done');
   assert.deepEqual(
-    [...done].map((button) => button.textContent),
-    ['Done', 'Done'],
+    [...done].map((button) => [button.textContent, button.getAttribute('aria-label')]),
+    [
+      ['', 'Done'],
+      ['', 'Done'],
+    ],
   );
+  assert.ok(done[0].title, 'the icon button keeps a tooltip');
   done[1].click();
   await settle();
   assert.deepEqual(sentAsUser(ui), [{ path: '/api/waiting/wait-00000001', body: '{}' }]);
