@@ -76,7 +76,7 @@ const EXPLAIN_EXCERPT_MESSAGES = 12;
 const MU_COMMAND_RULE = (root) =>
   `Use this literal Mu command for every coordination tool call: ${muCommand(root)}. Append the subcommand and arguments. Use this concrete path instead of shell variables so the native CLI permission rule can match it. Run each Mu command as a standalone shell tool call. Do not combine it with other commands using semicolons, pipes, &&, or ||; the native permission rule applies to the whole tool call.`;
 
-/** @typedef {{tasks: Array<{id: string, title: string, status: string, agentIds: string[]}>, waiting: Array<{id: string, text: string, taskId: string|null}>}} LeadTaskContext */
+/** @typedef {{tasks: Array<{id: string, title: string, status: string, conversationId: string, agentIds: string[]}>, waiting: Array<{id: string, text: string, taskId: string|null, messageId?: number|null}>}} LeadTaskContext */
 /** @typedef {{items: Array<{id: string, roomId: string, roomName: string, text: string, postedIn: number|null, foldedIn: number|null}>, omitted: boolean, cursor: number}} HeldForDigest */
 /** @typedef {{agentId: string, conversationId: string, messageIds: number[], startedAt: number, outcomeAt: number, finishedAt: number, outcome: 'error'|'no-reply', error?: string, shutdown?: boolean}} RecentTurn */
 
@@ -109,13 +109,18 @@ const roleFilesHash = (files) =>
     .digest('hex');
 const QUIET_WORKER_STATUSES = new Set(['idle', 'done', 'stopped']);
 
-function quietActiveTasks(context, agents) {
+function quietActiveTasks(context, agents, roomOfMessage) {
   const statuses = new Map(agents.map((agent) => [agent.id, agent.status]));
   const waitingTasks = new Set(context.waiting.map((card) => card.taskId).filter(Boolean));
+  // A card that links a message in a task's room waits on that task too.
+  const waitingRooms = new Set(
+    context.waiting.map((card) => card.messageId && roomOfMessage(card.messageId)).filter(Boolean),
+  );
   const eligibleTasks = context.tasks.filter(
     (task) =>
       task.status === 'active' &&
       !waitingTasks.has(task.id) &&
+      !waitingRooms.has(task.conversationId) &&
       task.agentIds.every((id) => QUIET_WORKER_STATUSES.has(statuses.get(id))),
   );
   if (!eligibleTasks.length) return '';
@@ -135,7 +140,10 @@ function openWaitingCards(context) {
   const cards = context.waiting.slice(0, MAX_LEAD_TASK_REMINDERS);
   const omitted = context.waiting.length - cards.length;
   const listing = cards
-    .map((card) => `${card.id} — ${card.text}${card.taskId ? ` (task ${card.taskId})` : ''}`)
+    .map(
+      (card) =>
+        `${card.id} — ${card.text}${card.taskId ? ` (task ${card.taskId})` : ''}${card.messageId ? ` (message \`#${card.messageId}\`)` : ''}`,
+    )
     .join('\n');
   const omittedNote = omitted
     ? `\n${omitted} more cards are open. Use the Mu CLI waiting list command to see them.`
@@ -661,7 +669,10 @@ ${before.length ? `\nThe messages before it in ${conversation.id}, oldest first 
       agent.role !== 'lead' && contextBefore !== null && contextBefore >= LARGE_CONTEXT_TOKENS
         ? `Your session for this conversation holds about ${Math.round(contextBefore / 1000)}k tokens, and every model call re-reads all of it. Before you start a new phase of work in it, apply the large-context rule of your skill.\n`
         : '';
-    const taskReminder = agent.role === 'lead' ? quietActiveTasks(this.leadTaskContext(), this.store.agents()) : '';
+    const taskReminder =
+      agent.role === 'lead'
+        ? quietActiveTasks(this.leadTaskContext(), this.store.agents(), (id) => this.store.message(id)?.conversationId)
+        : '';
     const cardReminder =
       agent.role === 'lead' && conversationId === 'dm-lead' && batch.some((item) => item.from === 'user')
         ? openWaitingCards(this.leadTaskContext())

@@ -115,7 +115,9 @@ node src/cli.mjs visual guide                                 # the visuals skil
 The lead uses these to maintain the [Waiting for you](dashboard.md#waiting-for-you) cards and the [focus list](dashboard.md#focus-list):
 
 ```bash
+node src/cli.mjs waiting add --message-id 4312 --text "Release 1.2 waiting for your approval to push"
 node src/cli.mjs waiting add --task-id task-42 --text "Release 1.2 waiting for your approval to push"
+node src/cli.mjs waiting update --id wait-1a2b3c4d --message-id 4312 --task-id none
 node src/cli.mjs waiting list
 node src/cli.mjs waiting remove --id wait-1a2b3c4d
 
@@ -130,7 +132,7 @@ node src/cli.mjs activity link --id act-1a2b3c4d --task-id task-44
 node src/cli.mjs activity unlink --id act-1a2b3c4d --task-id task-44
 ```
 
-A waiting card is one plain sentence: Mu rejects message references, links and task IDs in its text. The user removes a card from the dashboard instead of the CLI; the lead is told in its direct chat.
+A waiting card is one plain sentence: Mu rejects message references, links and task IDs in its text. It links the message that asks the question (`--message-id`, which must exist in a conversation the lead reads), a task (`--task-id`, not verified), both, or neither; `waiting update` changes either link without recreating the card, and `none` removes one. The user removes a card from the dashboard instead of the CLI; the lead is told in its direct chat.
 
 ## Digest
 

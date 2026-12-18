@@ -1860,6 +1860,16 @@ function renderWaiting() {
       done.title = 'Remove this card: it no longer waits for you';
       done.addEventListener('click', () => void dismissWaiting(card, done));
       item.append(reply, age, done);
+      if (card.messageId) {
+        const open = node('button', 'waiting-task waiting-message');
+        open.type = 'button';
+        open.title = 'Open the message that asks this';
+        open.setAttribute('aria-label', 'Open the message that asks this');
+        open.innerHTML =
+          '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9.5L6 17v-3.5H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z"/></svg>';
+        open.addEventListener('click', () => void revealMessage(card.messageId));
+        item.append(open);
+      }
       const task = state.tasks?.find((candidate) => candidate.id === card.taskId);
       if (task) {
         const open = node('button', 'waiting-task');
