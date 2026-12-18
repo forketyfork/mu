@@ -135,8 +135,8 @@ new file mode 100644
     const running = () =>
       evaluate(`(()=>{
         const analyze = document.querySelector('.pr-head .button.primary');
-        const animations = (selector, pseudo) =>
-          document.querySelector(selector).getAnimations({ subtree: Boolean(pseudo) }).map((a) => a.animationName);
+        const animations = (selector) =>
+          (document.querySelector(selector)?.getAnimations() ?? []).map((a) => a.animationName);
         return {
           disabled: analyze.disabled,
           busy: analyze.getAttribute('aria-busy'),
@@ -157,6 +157,23 @@ new file mode 100644
     await visible('.pr-wait .pr-ready');
     const reloaded = await running();
     assert.deepEqual([reloaded.disabled, reloaded.spinner, reloaded.tabs], [true, 'pr-spin', ['context-sweep']]);
+    await evaluate(`(()=>{
+      const real = window.fetch;
+      window.fetch = (input, ...rest) =>
+        String(input.url ?? input).includes('/api/pulls/runs/') ? Promise.reject(new TypeError('offline')) : real(input, ...rest);
+    })()`);
+    await until('the failed poll to stop the animations', async () => (await running()).tabs.length === 0);
+    const failed = await running();
+    assert.deepEqual(
+      [failed.disabled, failed.busy, failed.spinner, failed.wait],
+      [false, 'false', 'none', []],
+      'a failed poll leaves a usable button and no motion',
+    );
+    assert.match(await evaluate(el('.pr-error') + '.textContent'), /offline/);
+    await send('Page.reload');
+    await click('.pr-guide-tab');
+    await visible('.pr-wait .pr-ready');
+    assert.deepEqual((await running()).tabs, ['context-sweep'], 'polling resumes after a reload');
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await until('no breathing animation', () =>
       evaluate('getComputedStyle(' + el('.pr-phase') + ', "::before").animationName==="none"'),

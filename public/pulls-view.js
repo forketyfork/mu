@@ -499,6 +499,9 @@ export function createPullsView({ document, node, request, openConversation, obs
         if (data.status === 'working') timer = win.setTimeout(() => void poll(), 850);
       } catch (e) {
         reader.interrupt();
+        // The run's state is unknown now and polling has stopped. The server refuses a second analysis of a
+        // snapshot that still works, so the button is usable and any refusal shows up as an error.
+        analyze.disabled = !pr.files.length;
         analyzing(false);
         tabs.classList.remove('sweeping');
         renderViews(reader.steps, 'error');
