@@ -1,5 +1,6 @@
-// A check of the "Waiting for you" cards in a real browser: each card shows its age and a Done control that stays inside
-// the card, and a click on Done removes the card and tells the lead in the direct chat. It starts a throwaway Mu app with
+// A check of the "Waiting for you" cards in a real browser: each card stacks its age and its icon buttons (Done, message,
+// task) in one narrow column at the right edge, inside the card, and a click on Done removes the card and tells the lead
+// in the direct chat. It starts a throwaway Mu app with
 // a fake chat and drives headless Chrome over the DevTools protocol; the screenshots go to the directory in SHOTS, when
 // it is set.
 import test from 'node:test';
@@ -113,6 +114,52 @@ test('Done on a waiting card removes it, tells the lead, and the card stays tidy
     );
     await shot(`width-${width}`);
   }
+  // The side column holds the age and one icon button per action, stacked on a single axis at the card's right edge.
+  await resize(1500);
+  const columns = await evaluate(`(() => [...document.querySelectorAll('.waiting-card')].map((card) => {
+    const box = card.getBoundingClientRect();
+    const text = card.querySelector('.waiting-text').getBoundingClientRect();
+    const side = card.querySelector('.waiting-side');
+    const items = [...side.children].map((child) => {
+      const rect = child.getBoundingClientRect();
+      return {
+        kind: child.className.replace('waiting-action ', ''),
+        label: child.getAttribute('aria-label'),
+        tooltip: child.title,
+        text: child.textContent,
+        center: rect.left + rect.width / 2,
+        top: rect.top,
+        bottom: rect.bottom,
+      };
+    });
+    return { items, sideWidth: side.getBoundingClientRect().width, sideRight: box.right - side.getBoundingClientRect().right, textWidth: text.width, cardWidth: box.width };
+  }))()`);
+  assert.deepEqual(
+    columns.map((column) => column.items.map((item) => item.kind)),
+    [
+      ['waiting-age', 'waiting-done', 'waiting-message', 'waiting-task'],
+      ['waiting-age', 'waiting-done', 'waiting-message'],
+      ['waiting-age', 'waiting-done'],
+    ],
+  );
+  for (const column of columns) {
+    assert.ok(column.sideWidth <= 56, `the side column is narrow: ${column.sideWidth}px`);
+    assert.ok(column.sideRight <= 12, `the side column sits at the right edge: ${column.sideRight}px`);
+    assert.ok(column.textWidth >= column.cardWidth - 80, `the sentence takes the rest: ${column.textWidth}px`);
+    assert.ok(
+      column.items.every((item) => Math.abs(item.center - column.items[0].center) <= 1),
+      'one axis',
+    );
+    assert.ok(
+      column.items.every((item, index) => index === 0 || item.top >= column.items[index - 1].bottom - 1),
+      'stacked from top to bottom',
+    );
+    for (const item of column.items.slice(1)) {
+      assert.equal(item.text, '', 'an icon button shows no text');
+      assert.ok(item.label && item.tooltip, `${item.kind} keeps its accessible label and tooltip`);
+    }
+  }
+  assert.equal(columns[0].items[1].label, 'Done');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.waiting-age')].map((age) => age.textContent)`), [
     'just now',
     'just now',
