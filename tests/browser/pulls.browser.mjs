@@ -132,11 +132,37 @@ new file mode 100644
     firstRead.resolve();
     await until('recorded file read', () => evaluate(el('.pr-latest') + `?.textContent.includes("editor.js")`));
     assert.equal(await evaluate(el('.pr-phase') + '.textContent'), '1 of 4 files read');
+    const running = () =>
+      evaluate(`(()=>{
+        const analyze = document.querySelector('.pr-head .button.primary');
+        const animations = (selector, pseudo) =>
+          document.querySelector(selector).getAnimations({ subtree: Boolean(pseudo) }).map((a) => a.animationName);
+        return {
+          disabled: analyze.disabled,
+          busy: analyze.getAttribute('aria-busy'),
+          label: analyze.textContent,
+          spinner: getComputedStyle(analyze, '::before').animationName,
+          tabs: animations('.pr-tabs'),
+          wait: animations('.pr-wait'),
+        };
+      })()`);
+    const state = await running();
+    assert.deepEqual(
+      [state.disabled, state.busy, state.label, state.spinner, state.tabs, state.wait],
+      [true, 'true', 'Analyze again', 'pr-spin', ['context-sweep'], ['context-sweep']],
+    );
     await shot('reading');
+    await send('Page.reload');
+    await click('.pr-guide-tab');
+    await visible('.pr-wait .pr-ready');
+    const reloaded = await running();
+    assert.deepEqual([reloaded.disabled, reloaded.spinner, reloaded.tabs], [true, 'pr-spin', ['context-sweep']]);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await until('no breathing animation', () =>
       evaluate('getComputedStyle(' + el('.pr-phase') + ', "::before").animationName==="none"'),
     );
+    const still = await running();
+    assert.deepEqual([still.spinner, still.tabs, still.wait], ['none', [], []]);
   } finally {
     firstRead.resolve();
     firstStep.resolve();
@@ -146,6 +172,15 @@ new file mode 100644
   await visible('.pr-guide code[data-language="javascript"] .hljs-title');
   await visible('.pr-guide code[data-language="sql"] .hljs-keyword');
   assert.equal(await evaluate(el('.pr-wait')), null);
+  await until('analysis finished', () =>
+    evaluate("!document.querySelector('.pr-tabs').classList.contains('sweeping')"),
+  );
+  assert.deepEqual(await evaluate(el('.pr-page') + '.getAnimations({subtree:true}).map((a) => a.animationName)'), []);
+  assert.deepEqual(
+    await evaluate(`(()=>{ const b = document.querySelector('.pr-head .button.primary');
+      return [b.disabled, b.getAttribute('aria-busy'), b.textContent]; })()`),
+    [false, 'false', 'Analyze again'],
+  );
   assert.equal(await evaluate(el('.pr-guide') + '.getAnimations({subtree:true}).length'), 0);
   const guideColors = async () => {
     const colors = await evaluate(`(()=>{

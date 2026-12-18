@@ -95,6 +95,30 @@
   cursor: default;
 }
 
+/* The button of a running analysis: it stays disabled and turns a ring. */
+#pulls .button.analyzing::before {
+  content: '';
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: pr-spin 0.8s linear infinite;
+}
+
+@keyframes pr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #pulls .button.analyzing::before {
+    animation: none;
+  }
+}
+
 #pulls .pr-action {
   color: var(--accent);
   font-size: var(--font-size-14px);
@@ -483,7 +507,7 @@
 .pr-tabs {
   border-bottom: 1px solid var(--line);
   padding: var(--space-10px) var(--space-24px);
-  background: var(--surface);
+  background-color: var(--surface);
 }
 
 .pr-tabs .pr-btn {
@@ -502,9 +526,10 @@
 }
 
 .pr-wait {
-  margin-inline: auto;
+  margin: var(--space-12px) auto;
   max-width: 1280px;
   padding: var(--space-24px);
+  border-radius: var(--border-radius-12px);
 }
 
 #pulls .pr-wait h2 {

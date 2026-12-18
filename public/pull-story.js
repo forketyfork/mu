@@ -146,7 +146,7 @@ export function createGuide({ guide, pr, node, button, flow, ask, jump, diff, st
   const body = node('div', 'pr-reading');
   const column = node('div', 'pr-column');
   column.append(outline, body);
-  const waiting = node('section', 'pr-wait');
+  const waiting = node('section', 'pr-wait sweeping');
   const title = node('h2', '', 'Preparing your guide');
   const ready = node(
     'div',

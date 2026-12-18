@@ -20,6 +20,8 @@ Choose **Start analysis**. The **Guide** shows when the diff is ready, how many 
 
 Each topic of the guide has its own collapsed **Tests** and **Documentation**. They explain the test and documentation changes that belong to that part of the change, and show the excerpts. Choose **Show** to read them; **Hide** closes them. A topic that changes no tests or documentation has no such section. An older saved analysis shows the excerpts without an explanation. Test and documentation changes that fit no topic, and any hunk the worker did not cite, are folded the same way under **Also changed**, together with extra explanations and files outside the walkthrough. **Full file diff** takes you to the cited lines in context. **Full diff** shows every file. Choose **Guide** to return to your place. Choose **Show** on **Additional evidence** for further implementation ranges of a step.
 
+While a run works, the button is disabled and shows a spinner, and the tab bar and the guide's waiting panel carry the same calm sweeping band as the note of a writing agent (a still tint with reduced motion). A reload while the run works shows the same state.
+
 **Analyze again** starts a separate run with its own chat. Use the run selector to revisit one. If a worker ends early, the page keeps the partial guide. Resume a failed worker from its workspace card.
 
 ## Explore the change

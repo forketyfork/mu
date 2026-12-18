@@ -248,7 +248,12 @@ export function createPullsView({ document, node, request, openConversation, obs
       form.hidden = !form.hidden;
       if (!form.hidden) adapter.focus();
     });
+    const analyzing = (running) => {
+      analyze.classList.toggle('analyzing', running);
+      analyze.setAttribute('aria-busy', String(running));
+    };
     analyze.disabled = !pr.files.length || pr.runs.some((run) => run.status === 'working');
+    analyzing(pr.runs.some((run) => run.status === 'working'));
     if (pr.adapters.length) controls.append(analyze);
     else
       controls.append(
@@ -337,6 +342,7 @@ export function createPullsView({ document, node, request, openConversation, obs
     );
     tabs.classList.add('pr-tabs');
     tabs.hidden = !current;
+    tabs.classList.toggle('sweeping', current?.status === 'working');
     sidebar.append(fileList);
     // The reader's own choice ends the automatic move to the guide.
     let chosen = false;
@@ -464,8 +470,11 @@ export function createPullsView({ document, node, request, openConversation, obs
         const data = await request('/api/pulls/runs/' + current.id + '?after=' + after);
         if (version !== generation) return;
         after += data.steps.length;
-        analyze.disabled =
+        const running =
           data.status === 'working' || pr.runs.some((run) => run.id !== current.id && run.status === 'working');
+        analyze.disabled = running;
+        analyzing(running);
+        tabs.classList.toggle('sweeping', data.status === 'working');
         reader.receive(data);
         renderViews(reader.steps, data.status);
         // A saved analysis without context opens on the guide, unless the reader has already chosen a tab.
@@ -490,6 +499,8 @@ export function createPullsView({ document, node, request, openConversation, obs
         if (data.status === 'working') timer = win.setTimeout(() => void poll(), 850);
       } catch (e) {
         reader.interrupt();
+        analyzing(false);
+        tabs.classList.remove('sweeping');
         renderViews(reader.steps, 'error');
         report(version, e);
       } finally {
