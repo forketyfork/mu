@@ -98,7 +98,7 @@ After you verify a task, Mu tells the lead, and the lead retires the task's work
 
 You can stop any agent from its card at any time. A stopped agent, or one in `error`, takes no turns until you resume it from its card (the same as `node src/cli.mjs status --id ID --status idle`). Before you resume a failed agent, look at its work: its CLI process may have left changes behind.
 
-**Archived items.** By default the dashboard hides verified tasks, workers whose tasks are all verified, their private chats, and rooms whose tasks are all verified. Anything still tied to unverified work stays visible. The lead, its private chat and the common room are never hidden. Turn on **Show archived** in the top bar to see everything. The same switch lists the [visuals](visuals.md#archive-a-visual) that you archived yourself.
+**Archived items.** By default the dashboard hides verified tasks, workers whose tasks are all verified, their private chats, and rooms whose tasks are all verified. Anything still tied to unverified work stays visible. The lead, its private chat and the common room are never hidden. A task named in chat or elsewhere in the dashboard shows its title struck out once the task is verified; the link still works. Turn on **Show archived** in the top bar to see everything. The same switch lists the [visuals](visuals.md#archive-a-visual) that you archived yourself.
 
 ## Waiting for you
 

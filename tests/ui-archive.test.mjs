@@ -145,6 +145,38 @@ test('references to archived items open them without listing the rest of the arc
   assert.ok(tasks().includes('task-done'));
 });
 
+test('a task reference strikes out its title while the task is verified, and follows the task live', async (t) => {
+  const { $, update, window } = await archiveFixture(t, { hash: '#team-chat' });
+  const withMessage = (state) => {
+    state.messages.push({
+      id: 1,
+      conversationId: 'dm-lead',
+      from: 'lead',
+      text: 'See `task-done` and `task-mixed-open`.',
+      createdAt,
+    });
+    return state;
+  };
+  const struck = () =>
+    Object.fromEntries(
+      [...window.document.querySelectorAll('#messages a.task-ref')].map((link) => [
+        link.title,
+        link.classList.contains('archived'),
+      ]),
+    );
+  update(withMessage(archiveState()));
+  assert.deepEqual(struck(), { 'task-done': true, 'task-mixed-open': false });
+  assert.equal($('#messages a.task-ref.archived').textContent, 'Title task-done', 'the title stays readable');
+
+  const verified = withMessage(archiveState());
+  verified.tasks.find((item) => item.id === 'task-mixed-open').status = 'verified';
+  update(verified);
+  assert.deepEqual(struck(), { 'task-done': true, 'task-mixed-open': true });
+
+  update(withMessage(archiveState()));
+  assert.deepEqual(struck(), { 'task-done': true, 'task-mixed-open': false });
+});
+
 test('a worker whose tasks are all verified is hidden from every agent listing despite stale queued messages', async (t) => {
   const { $, click, update, window, agents } = await archiveFixture(t);
   const next = archiveState();

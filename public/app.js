@@ -6,6 +6,7 @@ import {
   agentRuntime,
   archivedActivities,
   archivedItems,
+  isArchivedTask,
   choiceAnswer,
   codeReference,
   conversationActivity,
@@ -182,6 +183,7 @@ function agentReference(id, className = '') {
 // A link rather than a button so that a long title wraps with the surrounding text.
 function taskReference(task) {
   const link = node('a', 'task-ref', task.title);
+  link.classList.toggle('archived', isArchivedTask(task));
   link.href = viewHashes.workspace;
   link.title = task.id;
   link.setAttribute('aria-label', `Show task: ${task.title}`);
@@ -219,9 +221,14 @@ function codeReferenceElement(text, archivable = false) {
 // Message references need no part: a message ID links once Mu has issued it, and text names only issued IDs.
 function referenceSignature() {
   const titled = (items) => items.map((item) => `${item.id}:${item.title}`).join('\n');
+  // A task's reference is struck out once the task is archived.
+  const archivedTasks = (state.tasks ?? [])
+    .filter(isArchivedTask)
+    .map((task) => task.id)
+    .join(',');
   // A visual's reference offers Archive or Restore, so it follows the archived state as well.
   const archivedVisuals = state.visuals.map((visual) => `${visual.id}:${visual.archivedAt ?? ''}`).join(',');
-  return `${state.agents.map((agent) => agent.id).join(',')}|${titled(state.tasks ?? [])}|${titled(state.visuals)}|${archivedVisuals}`;
+  return `${state.agents.map((agent) => agent.id).join(',')}|${titled(state.tasks ?? [])}|${titled(state.visuals)}|${archivedVisuals}|${archivedTasks}`;
 }
 
 // Local file chips, like archiving, belong to the text of a chat message.
