@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ROOT } from '../src/server.mjs';
 import { shortTempDir } from './isolation.mjs';
+import { readLines } from './lines.mjs';
 
 const run = promisify(execFile);
 // A test may run inside a git hook, whose GIT_DIR and GIT_INDEX_FILE would point git at Mu's own repository.
@@ -28,7 +29,7 @@ async function installHooks(t, { configured }) {
     env: { ...env, PATH: `${bin}:${env.PATH}` },
   });
   return {
-    calls: (await readFile(log, 'utf8')).trim().split('\n'),
+    calls: await readLines(log),
     hooksPath: (await run('git', ['-C', repo, 'config', '--get', 'core.hooksPath'], { env })).stdout.trim(),
   };
 }

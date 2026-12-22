@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp, ROOT } from '../src/server.mjs';
 import { Store } from '../src/store.mjs';
@@ -11,6 +10,7 @@ import { MAX_CONTEXT_CHARS } from '../src/runner.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { readJsonLines } from './lines.mjs';
 import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
@@ -90,13 +90,7 @@ if (explain) {
   );
   return {
     custom: { fixture: { command: process.execPath, args: [script, '{session}'] } },
-    runs: async () =>
-      existsSync(runs)
-        ? (await readFile(runs, 'utf8'))
-            .trim()
-            .split('\n')
-            .map((line) => JSON.parse(line))
-        : [],
+    runs: () => readJsonLines(runs),
     set: (name, content = '') => writeFile(join(directory, name), content),
     clear: (name) => rm(join(directory, name), { force: true }),
   };

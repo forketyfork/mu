@@ -13,6 +13,7 @@ import { main } from '../src/cli.mjs';
 import { testIdentity, userHeaders } from './identity-fixture.mjs';
 import { offlinePricing } from './offline-pricing.mjs';
 import { freePort, processInspectionSkip, removeAtExit, shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { readLines } from './lines.mjs';
 import { until } from './wait.mjs';
 
 // A test that reads process state with ps.
@@ -36,7 +37,6 @@ const timer = setInterval(() => {
 }, 40);
 `;
 
-const lines = async (file) => (existsSync(file) ? (await readFile(file, 'utf8')).split('\n').filter(Boolean) : []);
 const processState = (pid) => {
   try {
     return execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
@@ -85,7 +85,7 @@ test(
     store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
     const trigger = store.addMessage('task', 'user', '@worker Tick');
     runner.kick();
-    await until(async () => (await lines(files.ticks)).length >= 3, 'the turn to start ticking');
+    await until(async () => (await readLines(files.ticks)).length >= 3, 'the turn to start ticking');
     const pid = runner.running('worker').child.pid;
 
     assert.deepEqual(pause.pause({ agents: ['worker'] }, 'user'), { paused: ['worker'] });
@@ -94,16 +94,16 @@ test(
     assert.equal(store.agent('worker').paused.process.pid, pid);
     assert.equal(store.agent('worker').paused.process.pgid, pid);
     assert.equal(store.agent('worker').paused.by, 'user');
-    const frozen = (await lines(files.ticks)).length;
+    const frozen = (await readLines(files.ticks)).length;
     await sleep(400);
-    assert.equal((await lines(files.ticks)).length, frozen, 'a paused turn does nothing');
+    assert.equal((await readLines(files.ticks)).length, frozen, 'a paused turn does nothing');
     assert.ok(frozen < TICKS);
 
     assert.deepEqual(pause.resume({ agents: ['worker'] }, 'user'), { continued: ['worker'] });
     await until(() => !runner.active.size, 'the turn to finish');
     assert.equal(store.agent('worker').status, 'idle', store.agent('worker').lastError);
     assert.equal(store.agent('worker').paused, null);
-    assert.deepEqual(await lines(files.runs), [String(pid)], 'one process ran the whole turn');
+    assert.deepEqual(await readLines(files.runs), [String(pid)], 'one process ran the whole turn');
     assert.deepEqual(sent, [{ from: 'worker', text: `@user\n\ndone ${pid}`, conversationId: 'common' }]);
     assert.equal(store.inbox('worker').length, 0);
     assert.equal(store.message(trigger.id).id, trigger.id);
@@ -119,9 +119,9 @@ test('A paused agent starts no turn until Continue', async (t) => {
   runner.kick();
   await sleep(300);
   assert.equal(runner.running('worker'), null);
-  assert.deepEqual(await lines(files.runs), []);
+  assert.deepEqual(await readLines(files.runs), []);
   pause.resume({ all: true }, 'user');
-  await until(async () => (await lines(files.runs)).length === 1, 'the queued turn to start after Continue');
+  await until(async () => (await readLines(files.runs)).length === 1, 'the queued turn to start after Continue');
   await until(() => !runner.active.size, 'the turn to finish');
   assert.equal(sent.length, 1);
 });
@@ -139,7 +139,7 @@ test('An explanation asked of an agent that is paused before it starts fails, so
   assert.equal(context.status, 'failed');
   assert.match(context.error, /^@worker is paused, so it cannot explain the message\. Ask again/);
   assert.equal(runner.explaining.size, 0);
-  assert.deepEqual(await lines(files.runs), []);
+  assert.deepEqual(await readLines(files.runs), []);
 });
 
 test('An agent paused while its turn is being prepared stops as soon as its process exists', needsPs, async (t) => {
@@ -155,10 +155,10 @@ test('An agent paused while its turn is being prepared stops as soon as its proc
   const pid = runner.running('worker').child.pid;
   await until(() => /T/.test(processState(pid)), 'the new process to be stopped');
   await sleep(300);
-  assert.equal((await lines(files.ticks)).length, 0);
+  assert.equal((await readLines(files.ticks)).length, 0);
   pause.resume({ agents: ['worker'] }, 'user');
   await until(() => !runner.active.size, 'the turn to finish');
-  assert.equal((await lines(files.ticks)).length, TICKS);
+  assert.equal((await readLines(files.ticks)).length, TICKS);
 });
 
 test('Stopping a paused agent ends its process by its own SIGTERM handler and clears the pause', needsPs, async (t) => {
@@ -167,14 +167,14 @@ test('Stopping a paused agent ends its process by its own SIGTERM handler and cl
   store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
   store.addMessage('task', 'user', '@worker Tick');
   runner.kick();
-  await until(async () => (await lines(files.ticks)).length >= 1, 'the turn to start ticking');
+  await until(async () => (await readLines(files.ticks)).length >= 1, 'the turn to start ticking');
   const pid = runner.running('worker').child.pid;
   pause.pause({ agents: ['worker'] }, 'user');
   assert.match(processState(pid), /T/);
   runner.stop('worker');
   // A stopped process keeps SIGTERM pending until it continues; without SIGCONT only SIGKILL would end it.
-  await until(async () => (await lines(files.terms)).length === 1, 'the SIGTERM handler to run');
-  assert.deepEqual(await lines(files.terms), [String(pid)]);
+  await until(async () => (await readLines(files.terms)).length === 1, 'the SIGTERM handler to run');
+  assert.deepEqual(await readLines(files.terms), [String(pid)]);
   await until(() => !runner.active.size, 'the turn to end');
   assert.equal(store.agent('worker').status, 'stopped');
   assert.equal(store.agent('worker').paused, null);
@@ -189,12 +189,12 @@ test(
     store.createAgent({ id: 'worker', role: 'worker', adapter: 'ticker', cwd: ROOT, task: 'Tick' });
     const trigger = store.addMessage('task', 'user', '@worker Tick');
     runner.kick();
-    await until(async () => (await lines(files.ticks)).length >= 1, 'the turn to start ticking');
+    await until(async () => (await readLines(files.ticks)).length >= 1, 'the turn to start ticking');
     pause.pause({ agents: ['worker'] }, 'user');
     await until(() => store.agent('worker').paused?.process, 'the paused process to be recorded');
     runner.close();
     await until(() => !runner.active.size, 'the shutdown to end the turn');
-    assert.equal((await lines(files.terms)).length, 1, 'the paused turn ended by its SIGTERM handler');
+    assert.equal((await readLines(files.terms)).length, 1, 'the paused turn ended by its SIGTERM handler');
     assert.equal(store.agent('worker').interruptedMessageId, trigger.id);
     assert.equal(store.agent('worker').paused.process, undefined, 'a process that ended is no longer recorded');
     store.close();
@@ -206,9 +206,12 @@ test(
     second.runner.kick();
     await sleep(300);
     assert.equal(second.runner.running('worker'), null);
-    assert.equal((await lines(files.runs)).length, 1);
+    assert.equal((await readLines(files.runs)).length, 1);
     second.pause.resume({ agents: ['worker'] }, 'user');
-    await until(async () => (await lines(files.runs)).length === 2, 'the interrupted message to run after Continue');
+    await until(
+      async () => (await readLines(files.runs)).length === 2,
+      'the interrupted message to run after Continue',
+    );
     await until(() => !second.runner.active.size, 'the turn to finish');
     assert.equal(reopened.inbox('worker').length, 0);
   },

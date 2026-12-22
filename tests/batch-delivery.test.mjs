@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Store } from '../src/store.mjs';
 import { incomingMessage, MAX_CONTEXT_CHARS, Runner } from '../src/runner.mjs';
@@ -11,6 +10,7 @@ import { MAX_MESSAGE_BYTES } from '../src/chat.mjs';
 import { attachmentPlaceholder, choicesPlaceholder } from '../src/attachments.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { macOSOnly, removeAtExit } from './isolation.mjs';
+import { readJsonLines } from './lines.mjs';
 import { until } from './wait.mjs';
 
 // The fixture adapter records each turn's newest message and prompt. A turn whose prompt contains HOLD-GATE waits
@@ -32,13 +32,7 @@ if (existsSync(${JSON.stringify(join(directory, 'fail'))})) process.exit(3);
 console.log('done ' + process.env.MU_MESSAGE_ID);
 `,
   );
-  const runs = async () =>
-    existsSync(runsFile)
-      ? (await readFile(runsFile, 'utf8'))
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line))
-      : [];
+  const runs = () => readJsonLines(runsFile);
   return {
     directory,
     runs,

@@ -101,6 +101,12 @@ export default tseslint.config(
             'Do not remove a directory in a t.after hook: it runs before a hook registered later, so a server that still writes into the directory makes the removal fail with ENOTEMPTY. Register the directory with removeAtExit or shortTempDir from tests/isolation.mjs.',
         },
         {
+          selector:
+            "CallExpression[callee.property.name='split'][arguments.0.value='\n'] AwaitExpression CallExpression[callee.name='readFile']",
+          message:
+            'Read the lines that another process appends with readLines or readJsonLines from tests/lines.mjs: a plain read can end inside a line that is still being written.',
+        },
+        {
           selector: "CallExpression[callee.name='test'] > ObjectExpression > Property[key.name='timeout']",
           message:
             'Do not give a test a timeout of its own: the per-test timeout of the test scripts ends a test that hangs, and a shorter one fails it on a busy machine.',

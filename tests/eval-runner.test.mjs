@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { chmod, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { containerRunner } from '../src/eval-runner.mjs';
 import { shortTempDir } from './isolation.mjs';
+import { readJsonLines } from './lines.mjs';
 
 const digest = `sha256:${'b'.repeat(64)}`;
 
@@ -36,11 +37,7 @@ process.stdin.on('end', () => {
 `,
   );
   await chmod(script, 0o755);
-  const calls = async () =>
-    (await readFile(log, 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
+  const calls = () => readJsonLines(log);
   return { path: [directory, dirname(process.execPath), process.env.PATH].join(delimiter), calls };
 }
 

@@ -3,9 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { shortTempDir } from './isolation.mjs';
+import { readLines } from './lines.mjs';
 import { until } from './wait.mjs';
 
 const GUARD = new URL('stand-in-guard.mjs', import.meta.url).href;
@@ -27,7 +28,7 @@ const groupExists = (pid) => {
 // stopped. It writes its process ID to a file named for it when it has started.
 const STAND_IN = `const parent = process.ppid;
 const [file] = process.argv.slice(2);
-require('node:fs').writeFileSync(file, String(process.pid));
+require('node:fs').writeFileSync(file, process.pid + '\\n');
 setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 10);
 `;
 
@@ -60,12 +61,12 @@ test('a stopped stand-in ends when the test process that started it is killed, a
       }
     }
   });
-  await until(
-    () => existsSync(join(directory, 'guarded')) && existsSync(join(directory, 'bare')),
-    'the stand-ins to start',
-  );
   for (const name of /** @type {const} */ (['guarded', 'bare'])) {
-    pids[name] = Number(readFileSync(join(directory, name), 'utf8'));
+    // The file exists before the process ID is in it, and an empty one would read as 0: this test's own process group.
+    await until(
+      async () => ([pids[name]] = (await readLines(join(directory, name))).map(Number)).length,
+      `the ${name} stand-in to start`,
+    );
     process.kill(-pids[name], 'SIGSTOP');
   }
   owner.kill('SIGKILL');
