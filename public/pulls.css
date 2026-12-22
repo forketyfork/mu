@@ -694,7 +694,7 @@
 }
 
 #pulls .pr-step h3 {
-  font-size: var(--font-size-19px);
+  font-size: var(--font-size-17px);
 }
 
 .pr-step p {
@@ -766,7 +766,7 @@
 }
 
 .pr-guide details .pr-preview,
-.pr-reading > details {
+.pr-reading > details:first-child {
   margin-top: var(--space-12px);
 }
 
@@ -886,8 +886,25 @@
   }
 }
 
-.pr-topic-title {
-  margin: var(--space-24px) 0 0;
+#pulls .pr-topic-title {
+  padding-top: var(--space-24px);
+  font-size: var(--font-size-24px);
+}
+
+/* The delimiter belongs to whatever follows a topic, so the first topic has only the line under the summary. */
+.pr-topic + * {
+  margin-top: var(--space-40px);
+  border-top: 2px solid color-mix(in srgb, var(--muted) 55%, var(--line));
+}
+
+.pr-topic + .pr-extra {
+  padding-top: var(--space-24px);
+}
+
+/* A step that ends its topic leaves the line to the delimiter. */
+.pr-topic > .pr-step:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .pr-topic > details,
