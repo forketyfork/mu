@@ -816,7 +816,23 @@ test('a stream batch replaces, adds and removes whole records and appends new me
   assert.equal(next.lastMessageId, 6);
   assert.deepEqual(next.transport, { connected: false, error: 'gone' });
   assert.deepEqual([...touched].sort(), ['agents', 'messages', 'transport', 'waiting']);
-  assert.throws(() => applyChanges(state, [{ kind: 'secrets', value: 1 }]), /unknown change kind: secrets/);
+});
+
+test('a batch with an unknown kind of record applies the changes it knows and names the kinds it does not', () => {
+  const state = { agents: [], messages: [], lastMessageIds: {}, lastMessageId: 0 };
+  const {
+    state: next,
+    touched,
+    unknown,
+  } = applyChanges(state, [
+    { kind: 'secrets', id: 'one', value: { id: 'one' } },
+    { kind: 'agents', id: 'dev', value: { id: 'dev' } },
+    { kind: 'secrets', id: 'two', value: { id: 'two' } },
+  ]);
+  assert.deepEqual(next, { ...state, agents: [{ id: 'dev' }] });
+  assert.deepEqual([...touched], ['agents']);
+  assert.deepEqual([...unknown], ['secrets']);
+  assert.deepEqual([...applyChanges(state, []).unknown], []);
 });
 
 test('only an explicit @user from someone else is a mention, and it is read with its conversation', () => {

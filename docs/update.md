@@ -173,7 +173,7 @@ To drop your edits instead, move the file out of the home (`mv ~/.mu/skills/work
 
    Under launchd, `restart` is the remedy for `stale`. In a terminal, stop and start Mu again.
 
-2. Open the dashboard. While Mu was away the header showed **Updates disconnected**; the page reconnects by itself and catches up. Reload the page to load the new dashboard files.
+2. Open the dashboard. While Mu was away the header showed **Updates disconnected**; the page reconnects by itself and catches up. Reload the page to load the new dashboard files. A page that is not reloaded says so once Mu sends it something that it is too old to show.
 3. Under launchd, read the end of the log for startup errors: `tail -n 50 ~/Library/Logs/Mu/local.mu.log`.
 4. Look at the agents: `node src/cli.mjs agents`. An agent that was interrupted by the restart is running its turn again or is idle. An agent in `error` stopped for another reason; see [Recover after a failure](operations.md#recover-after-a-failure).
 

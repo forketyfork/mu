@@ -4271,6 +4271,16 @@ kbd {
   color: var(--transport-notice-ink);
 }
 
+/* Above every page, and in view however far the page is scrolled: it stays until the reload. */
+.reload-notice {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0;
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+
 .manual-note {
   margin: var(--space-16px) 0 0;
   background: var(--status-idle-surface);

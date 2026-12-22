@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createdAt, fixture, historyReply, initialState, message, settle, snapshotOf } from './ui-fixture.mjs';
+import {
+  changesBetween,
+  createdAt,
+  fixture,
+  historyReply,
+  initialState,
+  message,
+  settle,
+  snapshotOf,
+} from './ui-fixture.mjs';
 
 const historyRequests = (ui) =>
   ui.requests.filter((request) => !request.stream).map((request) => decodeURIComponent(request.path));
@@ -203,6 +212,69 @@ test('a gap in the batch numbers replaces the stream, and the new snapshot repai
   next.agents[0].status = 'working';
   ui.update(next);
   assert.equal(ui.$('[data-agent="lead"] .status-badge').textContent, 'Working', 'the new stream applies batches');
+});
+
+test('a batch with a kind of record the page does not know applies the rest and asks for a reload', async (t) => {
+  const ui = await fixture(t);
+  const next = initialState();
+  next.agents[0].status = 'working';
+  next.messages.push(message(3));
+  const changes = changesBetween(initialState(), next);
+  ui.serve(next);
+  assert.equal(ui.$('#reload-notice').hidden, true);
+  ui.send('changes', { seq: 1, changes: [{ kind: 'secrets', id: 'one', value: { id: 'one' } }, ...changes] });
+  assert.equal(ui.$('[data-agent="lead"] .status-badge').textContent, 'Working');
+  assert.deepEqual(shownIds(ui), [1, 3]);
+  assert.equal(ui.$('#page-error').hidden, true);
+  assert.equal(ui.$('#reload-notice').hidden, false);
+  assert.match(ui.$('#reload-notice').textContent, /reload this page/i);
+
+  ui.send('changes', { seq: 2, changes: [{ kind: 'messages', id: '4', value: message(4) }] });
+  assert.deepEqual(shownIds(ui), [1, 3, 4]);
+  assert.equal(ui.$('#reload-notice').hidden, false, 'the notice stays until the reload');
+  assert.equal(ui.streams.length, 1, 'an unknown kind costs no new snapshot');
+});
+
+test('a batch that cannot be applied is repaired by one new snapshot when the next batch arrives', async (t) => {
+  const ui = await fixture(t);
+  const next = initialState();
+  next.agents[0].status = 'working';
+  next.messages.push(message(3));
+  ui.serve(next);
+  ui.send('changes', { seq: 1, changes: [...changesBetween(initialState(), next), null] });
+  assert.match(ui.$('#page-error').textContent, /Could not read the workspace update/);
+  assert.deepEqual(shownIds(ui), [1], 'nothing of the failed batch is applied');
+
+  const later = structuredClone(next);
+  later.messages.push(message(4));
+  ui.serve(later);
+  ui.send('changes', { seq: 2, changes: changesBetween(next, later) });
+  await settle();
+  assert.equal(ui.streams.length, 2, 'one new stream');
+  assert.equal(ui.$('[data-agent="lead"] .status-badge').textContent, 'Working');
+  assert.deepEqual(shownIds(ui), [1, 3, 4]);
+  assert.equal(ui.$('#page-error').hidden, true);
+  assert.equal(ui.$('#reload-notice').hidden, true);
+});
+
+test('an error while drawing an applied batch does not ask for a new snapshot', async (t) => {
+  const ui = await fixture(t);
+  const next = initialState();
+  next.agents[0].status = 'working';
+  const format = ui.window.Intl.DateTimeFormat;
+  ui.window.Intl.DateTimeFormat = /** @type {any} */ (
+    function () {
+      throw new Error('Cannot draw');
+    }
+  );
+  ui.push(next);
+  ui.window.Intl.DateTimeFormat = format;
+  assert.match(ui.$('#page-error').textContent, /Cannot draw/);
+  next.messages.push(message(3));
+  ui.push(next);
+  await settle();
+  assert.equal(ui.streams.length, 1);
+  assert.deepEqual(shownIds(ui), [1, 3]);
 });
 
 test('a snapshot after a reconnect fetches the messages missed meanwhile, for the open chat and the unread counts', async (t) => {

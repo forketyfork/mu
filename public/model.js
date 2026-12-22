@@ -778,13 +778,14 @@ export function contextPhase(context, agent) {
 }
 
 // Applies one batch of the dashboard stream: whole records keyed by ID, a null value for a removed record, new messages,
-// and the chat transport. Returns the new state and the kinds the batch touched; the input state is not modified.
+// and the chat transport. Returns the new state and the kinds the batch touched; the input state is not modified. A newer
+// Mu can send a kind that this page does not know: the rest of the batch is applied, and the caller must report `unknown`.
 export function applyChanges(state, changes) {
   const next = { ...state };
   const touched = new Set();
+  const unknown = new Set();
   const arrived = [];
   for (const change of changes) {
-    touched.add(change.kind);
     if (change.kind === 'transport') next.transport = change.value;
     else if (change.kind === 'messages') arrived.push(change.value);
     else if (recordKinds.includes(change.kind)) {
@@ -795,7 +796,11 @@ export function applyChanges(state, changes) {
         if (index !== -1) list.splice(index, 1);
       } else if (index === -1) list.push(change.value);
       else list[index] = change.value;
-    } else throw new Error(`The dashboard stream sent an unknown change kind: ${change.kind}`);
+    } else {
+      unknown.add(change.kind);
+      continue;
+    }
+    touched.add(change.kind);
   }
   if (arrived.length) {
     next.lastMessageIds = { ...state.lastMessageIds };
@@ -810,7 +815,7 @@ export function applyChanges(state, changes) {
       [...arrived].sort((a, b) => a.id - b.id),
     );
   }
-  return { state: next, touched };
+  return { state: next, touched, unknown };
 }
 
 // Cmd+L on a Mac, Ctrl+L elsewhere. On a Mac, Ctrl+L belongs to the text fields (it centers the cursor line), and

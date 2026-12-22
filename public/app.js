@@ -3036,10 +3036,14 @@ function applyBatch(batch) {
     resync();
     return;
   }
-  stream.seq = batch.seq;
   const previous = state;
   const result = applyChanges(state, batch.changes);
   state = result.state;
+  // A batch that could not be applied keeps the old number, so the next one shows the gap. An error while drawing comes
+  // after this: the records are right, and a new snapshot would fail in the same way.
+  stream.seq = batch.seq;
+  if (result.unknown.size)
+    showError('reload-notice', 'Mu was updated, and this page is too old to show everything. Reload this page.');
   if (result.touched.has('activities')) optimisticActivities = null;
   render(result.touched, stateChanges(previous, state));
 }
