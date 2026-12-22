@@ -462,11 +462,18 @@ function loadHistory(id) {
 }
 
 const historyLoaded = (id) => Boolean(histories.get(id)?.loaded);
+// The reads of missed messages under way, by conversation. They do not reject: a failure is shown, and the history dropped.
+const catchUps = new Map();
 const oldestHeld = (id) => conversationMessages(state.messages, id)[0]?.id ?? Infinity;
 
 // Loads earlier pages until the message is held, so that a reference to an old message can show it.
 async function loadThrough(id, messageId) {
   await loadHistory(id);
+  if (!state.messages.some((message) => message.id === messageId)) {
+    // The message may be among those still being read. A failed read drops the history, so it is loaded again.
+    await catchUps.get(id);
+    await loadHistory(id);
+  }
   const entry = histories.get(id);
   while (!entry.complete && oldestHeld(id) > messageId) {
     const { messages } = await request(historyPath(id, { limit: HISTORY_PAGE, before: oldestHeld(id) }));
@@ -3005,11 +3012,17 @@ function applySnapshot(snapshot) {
       ? Math.max(previous.lastMessageIds[id] ?? 0, readThrough.get(id) ?? 0)
       : (readThrough.get(id) ?? 0);
     // A history that could not catch up would show a gap, so it is loaded again the next time it is shown.
-    if (last > held && !hidden.has(id))
-      catchUp(id, held).catch((error) => {
+    if (last > held && !hidden.has(id)) {
+      const reading = catchUp(id, held).catch((error) => {
         histories.delete(id);
         showStateError(`Could not load the missed messages: ${error.message}`);
       });
+      // An earlier snapshot's read can still be running, for messages that this one does not ask for.
+      const all = Promise.all([catchUps.get(id), reading]).then(() => {
+        if (catchUps.get(id) === all) catchUps.delete(id);
+      });
+      catchUps.set(id, all);
+    }
   }
   if (previous) messageContexts.resync();
   render(allKinds);

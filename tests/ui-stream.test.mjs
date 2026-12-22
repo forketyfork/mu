@@ -333,3 +333,56 @@ test('a reference whose message is still missing after the history loaded says s
   assert.equal(ui.$('#toast').hidden, false);
   assert.match(ui.$('#toast').textContent, /^Message #2 is missing/);
 });
+
+// Holds the answer to one history request until the test releases it.
+const heldRequest = (query, answer) => {
+  const gate = Promise.withResolvers();
+  return {
+    release: gate.resolve,
+    route: (path) => (path.endsWith(query) ? /** @type {any} */ (gate.promise.then(() => answer(path))) : null),
+  };
+};
+
+const assertRevealed = (ui, id) => {
+  assert.ok(ui.$(`#messages [data-message="${id}"]`)?.classList.contains('revealed'), `message ${id} is revealed`);
+  assert.equal(ui.$('#toast').hidden, true, ui.$('#toast').textContent);
+};
+
+test('a reference to an unread message that is still being read waits for it', async (t) => {
+  const { initial, storage } = longUnread();
+  initial.messages[49].from = 'user';
+  const rest = heldRequest('messages?limit=1000&after=200', (path) => historyReply(initial, path));
+  const ui = await fixture(t, { initial, storage, route: rest.route });
+  ui.click('.rail-link[data-view="chat"]');
+  ui.click('#messages [data-message="600"] .message-ref');
+  await settle();
+  assert.equal(ui.$('#toast').hidden, true, ui.$('#toast').textContent);
+  rest.release();
+  await settle();
+  assertRevealed(ui, 250);
+});
+
+for (const [outcome, answer] of /** @type {[string, (full: any, path: string) => any][]} */ ([
+  ['arrives', historyReply],
+  ['fails, and the history is loaded again', () => Promise.reject(new Error('Connection lost'))],
+]))
+  test(`a reference to a message missed during a reconnect waits until its read ${outcome}`, async (t) => {
+    const initial = initialState();
+    initial.messages[0].text = 'See `#3`';
+    const missed = structuredClone(initial);
+    missed.messages.push(message(3), message(4));
+    // A change of the known agents draws the shown messages again, which turns the text into a reference.
+    missed.agents.push({ ...missed.agents[0], id: 'dev', role: 'worker' });
+    const read = heldRequest('dm-lead/messages?limit=1000&after=1', (path) => answer(missed, path));
+    const ui = await fixture(t, { initial, route: read.route });
+    ui.click('.rail-link[data-view="chat"]');
+    ui.serve(missed);
+    ui.send('snapshot', snapshotOf(missed, 0));
+    ui.click('#messages [data-message="1"] .message-ref');
+    await settle();
+    assert.equal(ui.$('#toast').hidden, true, ui.$('#toast').textContent);
+    read.release();
+    await settle();
+    assertRevealed(ui, 3);
+    assert.deepEqual(shownIds(ui), [1, 3, 4]);
+  });
