@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -9,12 +10,15 @@ import {
   install,
   leftOutVariables,
   missingCommands,
+  paths,
   plist,
   serviceEnvironment,
   stableNodePath,
   uninstall,
 } from '../src/launchd.mjs';
-import { freePort, shortTempDir, macOSOnly } from './isolation.mjs';
+import { nodeBinary, nodeReplacedError } from '../src/service.mjs';
+import { freePort, sandboxedRun, shortTempDir, macOSOnly } from './isolation.mjs';
+import { until } from './wait.mjs';
 import { once } from 'node:events';
 
 async function commands(t, names) {
@@ -290,7 +294,7 @@ test(
     });
     assert.deepEqual(calls, [
       ['print', 'gui/501/test.mu'],
-      ['bootout', 'gui/501/test.mu'],
+      ['bootout', '--wait', 'gui/501/test.mu'],
     ]);
     assert.deepEqual(await readdir(join(home, 'Library/LaunchAgents')), []);
   },
@@ -334,3 +338,58 @@ test('stableNodePath keeps a path outside the versioned package layout, or whose
   await symlink(join(prefix, 'Cellar/node/27.0.0'), join(prefix, 'opt/node'));
   assert.equal(stableNodePath(cellarNode), cellarNode);
 });
+
+test(
+  'the reload commands of the restart refusal and of the guide load a job again that takes a while to shut down',
+  { skip: sandboxedRun || macOSOnly('only macOS has launchctl') },
+  async (t) => {
+    const label = `test.mu.reload-${process.pid}`;
+    const home = await shortTempDir(t, 'reload');
+    const plistFile = join(home, 'Library/LaunchAgents', `${label}.plist`);
+    const log = join(home, 'job.log');
+    const root = join(home, 'checkout');
+    await mkdir(join(home, 'Library/LaunchAgents'), { recursive: true });
+    await mkdir(join(root, 'src'), { recursive: true });
+    // Like Mu, the job needs a moment for its clean shutdown, during which launchd still holds its label.
+    await writeFile(
+      join(root, 'src/server.mjs'),
+      `process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500));
+setInterval(() => {}, 1000);
+console.log('ready ' + process.pid);
+`,
+    );
+    await writeFile(plistFile, plist({ label, node: process.execPath, root, environment: {}, log }));
+    const { domain, target } = paths({ label, home });
+    await writeFile(log, '');
+    const starts = async (count) => {
+      let pids = [];
+      await until(
+        async () => (pids = (await readFile(log, 'utf8')).match(/(?<=^ready )\d+$/gm) ?? []).length >= count,
+        `start ${count} of ${label}`,
+      );
+      return pids;
+    };
+    const started = nodeBinary(process.execPath);
+    const refusal = nodeReplacedError(process.execPath, { ...started, ino: started.ino + 1 }, label) ?? '';
+    const printed = refusal.match(/launchctl bootout .*\.plist/)?.[0];
+    const guide = await readFile(new URL('../docs/launchd.md', import.meta.url), 'utf8');
+    const documented = guide
+      .match(/^launchctl bootout .*\nlaunchctl bootstrap .*$/m)?.[0]
+      .replaceAll('local.mu', label);
+    assert.ok(printed && documented);
+
+    t.after(() => spawnSync('/bin/launchctl', ['bootout', '--wait', target]));
+    const loaded = spawnSync('/bin/launchctl', ['bootstrap', domain, plistFile], { encoding: 'utf8' });
+    assert.equal(loaded.status, 0, loaded.stderr);
+    await starts(1);
+    for (const [index, command] of [printed, documented].entries()) {
+      const reload = spawnSync('/bin/sh', ['-c', command], {
+        env: { PATH: '/usr/bin:/bin', HOME: home },
+        encoding: 'utf8',
+      });
+      assert.deepEqual({ status: reload.status, stderr: reload.stderr }, { status: 0, stderr: '' }, command);
+      const pids = await starts(index + 2);
+      assert.equal(new Set(pids).size, index + 2);
+    }
+  },
+);

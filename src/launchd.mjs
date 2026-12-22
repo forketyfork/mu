@@ -324,8 +324,10 @@ export async function uninstall({ label = DEFAULT_LABEL, run = launchctl, home =
   if (!loaded && !present)
     throw new Error(`${target} is not installed: launchd does not know it and ${plistFile} does not exist`);
   if (loaded) {
-    const removed = run('bootout', target);
-    if (removed.code !== 0) throw new Error(`launchctl bootout ${target} failed (${removed.code}): ${removed.output}`);
+    // Without --wait, bootout returns while Mu still shuts down: its database is open, and an install that follows fails.
+    const removed = run('bootout', '--wait', target);
+    if (removed.code !== 0)
+      throw new Error(`launchctl bootout --wait ${target} failed (${removed.code}): ${removed.output}`);
   }
   if (present) await rm(plistFile);
   return { label, plistFile, stopped: loaded };

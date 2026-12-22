@@ -170,6 +170,7 @@ export const STARTED_NODE = nodeBinary(process.execPath);
 
 // macOS ties a launchd job to the binary it started. After a package manager replaces that binary, launchd can refuse
 // to start the job again ("Unable to get updated LWCR") until the job is loaded again, so a restart would leave Mu down.
+// bootout needs --wait: without it, it returns while Mu still shuts down, and bootstrap fails ("5: Input/output error").
 /** @param {string} node @param {NodeBinary} started @param {string} label @returns {string | null} */
 export function nodeReplacedError(node, started, label) {
   let what;
@@ -190,7 +191,7 @@ export function nodeReplacedError(node, started, label) {
   } catch (error) {
     what = `${node} cannot be read (${error.message}), and Mu started from ${started.path}`;
   }
-  return `The start check passed, but Node.js changed since Mu started: ${what}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout gui/$(id -u)/${label}; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/${label}.plist (see docs/launchd.md).`;
+  return `The start check passed, but Node.js changed since Mu started: ${what}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout --wait gui/$(id -u)/${label}; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/${label}.plist (see docs/launchd.md).`;
 }
 
 const tail = (text) => (text.length > OUTPUT_TAIL_CHARS ? `…${text.slice(-OUTPUT_TAIL_CHARS)}` : text);
