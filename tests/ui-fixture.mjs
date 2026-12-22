@@ -6,21 +6,12 @@ import { marked } from 'marked';
 import createDOMPurify from 'dompurify';
 import * as model from '../public/model.js';
 import { decorateMarkdown, sanitizeMarkdown } from '../public/markdown-core.js';
-import { createMotion, stateChanges, themeValue } from '../public/motion.js';
-import * as tools from '../public/tools.js';
-import * as picker from '../public/picker.js';
-import { createMentionAutocomplete } from '../public/mention-autocomplete.js';
-import { createVisualsView } from '../public/visuals-view.js';
-import { createAttachments } from '../public/attachments.js';
-import { createComposerFiles, createMessageImages } from '../public/images.js';
-import { createMessageFiles } from '../public/files.js';
-import { createLocalFileLinks } from '../public/local-files.js';
-import { createMessageContexts } from '../public/message-context.js';
-import { createEvalsView } from '../public/evals-view.js';
-import { createWorkspace } from '../public/workspace.js';
+import { createMotion } from '../public/motion.js';
+import { resolveImports } from './app-imports.mjs';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const appUrl = new URL('../public/app.js', import.meta.url);
+const app = await readFile(appUrl, 'utf8');
 const themes = await readFile(new URL('../public/themes.js', import.meta.url), 'utf8');
 export const createdAt = '2026-11-04T10:00:00Z';
 export const message = (id, conversationId = 'dm-lead') => ({
@@ -228,33 +219,27 @@ export async function fixture(
   window.URL.revokeObjectURL = (url) => void objectUrls.delete(url);
   window.TextEncoder = TextEncoder;
   const purifier = createDOMPurify(window);
-  // JSDOM has no module loader. Execute the application with its real module dependencies supplied here.
-  Object.assign(window, model, tools, picker, {
-    createMentionAutocomplete,
-    stateChanges,
-    themeValue,
+  // JSDOM has no module loader. Execute the application with the real modules it imports, except for what JSDOM cannot run.
+  const { script, bindings } = await resolveImports(app, appUrl, {
     createMotion: () => createMotion(preference),
-    createVisualsView,
-    createAttachments,
-    createMessageImages,
-    createMessageFiles,
-    createLocalFileLinks,
-    createComposerFiles,
-    createMessageContexts,
-    createEvalsView,
     // JSDOM cannot observe visible hunks. Real highlighting runs in the browser suite.
     createPullsView: (options) =>
       createPullsView({ ...options, observeSyntax: () => ({ watch() {}, disconnect() {} }) }),
-    createWorkspace,
+    // The module of the real one loads its libraries from paths that only the service answers.
     markdownElement(className, source, options) {
       const element = window.document.createElement('div');
       element.className = `markdown-body ${className}`;
-      element.innerHTML = sanitizeMarkdown(source, { parse: marked.parse, sanitize: purifier.sanitize });
+      element.innerHTML = sanitizeMarkdown(source, {
+        parse: marked.parse,
+        sanitize: purifier.sanitize,
+        forbidTags: options?.forbidTags,
+      });
       decorateMarkdown(element, options);
       return element;
     },
   });
-  window.eval(app.replace(/^import [^;]+;$/gm, ''));
+  Object.assign(window, bindings);
+  window.eval(script);
   await settle();
   const $ = (selector) => window.document.querySelector(selector);
   assert.equal($('#page-error').hidden, true, $('#page-error').textContent);
