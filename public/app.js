@@ -478,14 +478,14 @@ async function loadThrough(id, messageId) {
 // The first snapshot after a load and each snapshot after a resync give each conversation whose newest message moved on
 // the messages it missed. An open history is caught up completely so that it stays contiguous; for any other conversation
 // the messages are read until the unread count reaches its label's limit, since more would not change what is shown.
+// The history can finish loading during any of the requests, so whether it is open is asked again each time.
 async function catchUp(id, after) {
-  const open = historyLoaded(id);
-  const limit = open ? 1000 : UNREAD_PAGE;
   for (;;) {
+    const limit = historyLoaded(id) ? 1000 : UNREAD_PAGE;
     const { messages } = await request(historyPath(id, { limit, after }));
     state = { ...state, messages: mergeMessages(state.messages, messages) };
     if (messages.length < limit) break;
-    if (!open && unreadCount(state.messages, id, readThrough.get(id)) >= UNREAD_PAGE) break;
+    if (!historyLoaded(id) && unreadCount(state.messages, id, readThrough.get(id)) >= UNREAD_PAGE) break;
     after = messages.at(-1).id;
   }
   render(new Set(['messages']));
@@ -2655,6 +2655,10 @@ async function revealMessage(id, targetConversationId) {
   // The user may have moved on while the history loaded.
   if (conversationId !== targetConversationId) return;
   renderMessages();
+  if (!messageRows.has(id)) {
+    toast(`Message #${id} is missing from this chat. Reload the page to load it.`);
+    return;
+  }
   revealedMessage = id;
   applyMessageHighlight();
   clearTimeout(messageRevealTimer);
@@ -2662,7 +2666,7 @@ async function revealMessage(id, targetConversationId) {
     revealedMessage = null;
     applyMessageHighlight();
   }, 2400);
-  messageRows.get(id)?.scrollIntoView({ block: 'center', behavior: motion.scrollBehavior });
+  messageRows.get(id).scrollIntoView({ block: 'center', behavior: motion.scrollBehavior });
 }
 
 function dateLabel(date) {
