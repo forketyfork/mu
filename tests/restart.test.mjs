@@ -440,7 +440,10 @@ test('a code change after the start check cancels the restart and resumes turns'
     notice.text,
     /^@lead Mu did not restart: its code or configuration changed after the start check passed\./,
   );
-  assert.equal((await readJsonLines(results))[0].scheduled, true);
+  assert.deepEqual(
+    (await readJsonLines(results)).map((result) => result.scheduled),
+    [true],
+  );
   assert.deepEqual(exits, []);
   assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
