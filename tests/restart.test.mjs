@@ -395,7 +395,7 @@ test('a restart after a package-manager upgrade of node is refused with how to l
   assert.equal(refused.status, 409);
   assert.equal(
     refused.body.error,
-    `Restart refused: The start check passed, but Node.js changed since Mu started: ${node.path} is now ${node.cellar('26.14.0_2')}, and Mu started from ${node.cellar('26.14.0_1')}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout gui/$(id -u)/test.mu; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/test.mu.plist (see docs/launchd.md).`,
+    `Restart refused: The start check passed, but Node.js changed since Mu started: ${node.path} is now ${node.cellar('26.14.0_2')}, and Mu started from ${node.cellar('26.14.0_1')}. launchd may refuse to start the new binary under the loaded job, which would leave Mu down. The user loads the job again, which restarts Mu: launchctl bootout --wait gui/$(id -u)/test.mu; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/test.mu.plist (see docs/launchd.md).`,
   );
   assert.deepEqual(exits, []);
   assert.equal(app.runner.holdTurns, false);

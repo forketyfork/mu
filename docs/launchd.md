@@ -84,7 +84,7 @@ When you have given the lead a standing permission to merge (it records that in 
 
 ## Stop
 
-`npm run service:uninstall` shuts Mu down cleanly and removes the agent definition. Agents in the middle of a turn continue on the next start. Install again, or run `npm start`, to start Mu again.
+`npm run service:uninstall` shuts Mu down cleanly, waits until it has exited, and removes the agent definition. Agents in the middle of a turn continue on the next start. Install again, or run `npm start`, to start Mu again.
 
 ## If Mu keeps restarting
 
@@ -102,11 +102,13 @@ macOS ties a launchd job to the binary it started. After a package manager repla
 Service could not initialize: Unable to get updated LWCR for (…, ~/Library/LaunchAgents/local.mu.plist, 501), error 0x3 - No such process
 ```
 
-Read the system log with `/usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "local.mu"' --style compact`. `launchctl kickstart` does not help. Load the job again:
+Read the system log with `/usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "local.mu"' --style compact`. `launchctl kickstart` does not help. Load the job again; you can paste both lines at once:
 
 ```sh
-launchctl bootout gui/$(id -u)/local.mu
+launchctl bootout --wait gui/$(id -u)/local.mu
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.mu.plist
 ```
+
+The first command waits until Mu has shut down, at most about 30 seconds, after which launchd ends the process. Without `--wait` it returns at once, and the second command can fail with `Bootstrap failed: 5: Input/output error`, because launchd still holds the old job. If that happened, Mu is down: run the second command again.
 
 The `restart` command refuses to restart after such an upgrade and gives these commands instead. A start that is not a checked restart, such as a crash or `launchctl kickstart`, can still meet the refusal.
