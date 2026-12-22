@@ -18,6 +18,7 @@ import {
 } from '../src/launchd.mjs';
 import { nodeBinary, nodeReplacedError } from '../src/service.mjs';
 import { freePort, sandboxedRun, shortTempDir, macOSOnly } from './isolation.mjs';
+import { readLines } from './lines.mjs';
 import { until } from './wait.mjs';
 import { once } from 'node:events';
 
@@ -364,7 +365,8 @@ console.log('ready ' + process.pid);
     const starts = async (count) => {
       let pids = [];
       await until(
-        async () => (pids = (await readFile(log, 'utf8')).match(/(?<=^ready )\d+$/gm) ?? []).length >= count,
+        async () =>
+          (pids = (await readLines(log)).flatMap((line) => line.match(/^ready (\d+)$/)?.[1] ?? [])).length >= count,
         `start ${count} of ${label}`,
       );
       return pids;

@@ -56,6 +56,7 @@ async function sources(directory) {
 test('every read of the chat turns in src/ means a chat turn, for a stated reason', async () => {
   const found = [];
   for (const file of await sources('src'))
+    // eslint-disable-next-line no-restricted-syntax -- a source file of the repository, which no process appends to
     for (const line of (await readFile(join(ROOT, file), 'utf8')).split('\n'))
       if (/\b(?:runner|this)\.active\b/.test(line) && !line.trim().startsWith('//'))
         found.push(`${file}: ${line.trim()}`);

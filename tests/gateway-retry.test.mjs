@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Runner } from '../src/runner.mjs';
 import { Store } from '../src/store.mjs';
@@ -8,6 +8,7 @@ import { createPause } from '../src/pause.mjs';
 import { ROOT } from '../src/server.mjs';
 import { testIdentity } from './identity-fixture.mjs';
 import { shortTempDir, temporaryMuHome } from './isolation.mjs';
+import { readLines } from './lines.mjs';
 import { until } from './wait.mjs';
 
 const line = (event) => `${JSON.stringify(event)}\n`;
@@ -189,7 +190,7 @@ async function fixture(t, adapter, outcomes, { delays = [0, 0, 0], quickRetries,
     runner,
     pause,
     message,
-    runs: async () => (await readFile(runsFile, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean),
+    runs: () => readLines(runsFile),
     start: () => runner.kick(),
     complete: () => until(() => !runner.active.size, 'the turn to finish'),
     output: adapter,

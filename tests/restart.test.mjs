@@ -26,6 +26,7 @@ import { offlinePricing } from './offline-pricing.mjs';
 import { userHeaders } from './identity-fixture.mjs';
 import { freePort, listenLocal, shortTempDir, macOSOnly } from './isolation.mjs';
 import { initializeHome } from '../src/home.mjs';
+import { readJsonLines, readLines } from './lines.mjs';
 import { until } from './wait.mjs';
 
 class FakeChat extends EventEmitter {
@@ -258,11 +259,8 @@ test('a lead restart waits for the requesting turn, acknowledges it, and the nex
   await until(() => first.app.runner.active.get('worker')?.child);
   const request = await first.call('POST', '/api/messages', { conversationId: 'dm-lead', text: 'RESTART-NOW' });
 
-  await until(async () => (await readFile(results, 'utf8').catch(() => '')).trim());
-  const [scheduled] = (await readFile(results, 'utf8'))
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
+  await until(async () => (await readLines(results)).length);
+  const [scheduled] = await readJsonLines(results);
   assert.deepEqual(scheduled, {
     scheduled: true,
     waitingFor: 'the current turn of @lead',
@@ -280,7 +278,7 @@ test('a lead restart waits for the requesting turn, acknowledges it, and the nex
   });
   assert.equal((await first.call('POST', '/api/service/restart', {})).status, 409);
   await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.deepEqual((await readFile(runs, 'utf8')).trim().split('\n'), [String(request.body.id)]);
+  assert.deepEqual(await readLines(runs), [String(request.body.id)]);
   assert.deepEqual(first.exits, []);
 
   await writeFile(release, '');
@@ -306,13 +304,8 @@ test('a lead restart waits for the requesting turn, acknowledges it, and the nex
   const resumed = store.messages(300, 'ops').find((message) => message.from === 'worker');
   assert.equal(resumed.text, `@lead resumed ${busy.body.id}`);
   // The request ran once; after the start the lead handles the queued message, the restart notice and the worker's report.
-  assert.deepEqual((await readFile(runs, 'utf8')).trim().split('\n').map(Number), [
-    request.body.id,
-    queued.body.id,
-    posted[2].id,
-    resumed.id,
-  ]);
-  assert.equal((await readFile(results, 'utf8')).trim().split('\n').length, 1);
+  assert.deepEqual((await readLines(runs)).map(Number), [request.body.id, queued.body.id, posted[2].id, resumed.id]);
+  assert.equal((await readLines(results)).length, 1);
   assert.equal(store.agent('worker').interruptedMessageId, null);
   assert.equal(store.agent('lead').status, 'idle');
   assert.deepEqual(second.exits, []);
@@ -447,7 +440,10 @@ test('a code change after the start check cancels the restart and resumes turns'
     notice.text,
     /^@lead Mu did not restart: its code or configuration changed after the start check passed\./,
   );
-  assert.equal(JSON.parse((await readFile(results, 'utf8')).trim()).scheduled, true);
+  assert.deepEqual(
+    (await readJsonLines(results)).map((result) => result.scheduled),
+    [true],
+  );
   assert.deepEqual(exits, []);
   assert.equal(app.runner.holdTurns, false);
   assert.equal((await call('GET', '/api/service')).body.restart, null);
@@ -909,7 +905,7 @@ test('a shutdown for another reason while the restart waits writes no restart re
     201,
   );
   await call('POST', '/api/messages', { conversationId: 'dm-lead', text: 'RESTART-NOW' });
-  await until(async () => (await readFile(results, 'utf8').catch(() => '')).trim());
+  await until(async () => (await readLines(results)).length);
   // A signal arrives while Mu waits for the requesting turn; the shutdown ends that turn.
   await app.shutdown(0);
   await new Promise((resolve) => setTimeout(resolve, 100));

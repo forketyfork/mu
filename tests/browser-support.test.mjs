@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { cdp, sleep, startBrowser } from './browser/support.mjs';
 import { shortTempDir } from './isolation.mjs';
+import { readLines } from './lines.mjs';
 
 async function standIn(t, script) {
   const binary = join(await shortTempDir(t, 'browser'), 'chrome');
@@ -190,9 +191,8 @@ test('the profile of a browser is deleted although its helpers write to it until
   const directory = await shortTempDir(t, 'browser');
   const profilesFile = join(directory, 'profiles');
   const groupsFile = join(directory, 'groups');
-  const lines = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean);
   t.after(async () => {
-    for (const group of await lines(groupsFile)) {
+    for (const group of await readLines(groupsFile)) {
       try {
         process.kill(-Number(group), 'SIGKILL');
       } catch (error) {
@@ -217,7 +217,7 @@ exit 3`,
   }
   // A write that was late would have come by now.
   await sleep(200);
-  const profiles = await lines(profilesFile);
+  const profiles = await readLines(profilesFile);
   assert.equal(profiles.length, ROUNDS);
   const left = (
     await Promise.all(
