@@ -539,6 +539,8 @@ Rejected alternatives:
 
 ## Caller identity
 
+See the [worker capabilities plan](worker-capabilities.md) for the proposed changes to worker access and turn context.
+
 The service derives every caller's identity from a credential and authorizes the request by that identity and its role. It never trusts a claimed identity: the `from` field of a request may only repeat the caller, and an `Origin` header proves nothing, because any local process can send one.
 
 - **The user** (identity `user`) holds a 256-bit credential in `<data dir>/user-token`, mode 0600, created on first start and kept across restarts. The CLI reads it when no agent credential is set. The dashboard receives it once through the sign-in link that the service prints, keeps it in the page origin's `localStorage`, and sends it as a bearer header; the event stream, which cannot carry headers, takes it as a query parameter. The user credential may name a `manual` agent as the sender, because the user runs that agent's interactive CLI. It cannot name a managed agent.
