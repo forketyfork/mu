@@ -643,7 +643,9 @@ function fold(events) {
     assert.equal(event, 'changes');
     assert.equal(data.seq, seq + 1, 'batches follow each other');
     seq = data.seq;
-    state = applyChanges(state, data.changes).state;
+    const applied = applyChanges(state, data.changes);
+    assert.deepEqual([...applied.unknown], [], 'the page knows every kind that the stream sends');
+    state = applied.state;
   }
   return state;
 }
