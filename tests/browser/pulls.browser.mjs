@@ -294,6 +294,8 @@ test('an open pull request fits the window under the reload notice and under an 
       [1500, 900],
       [1500, 500],
       [1000, 500],
+      [900, 1100],
+      [900, 450],
       [700, 700],
     ])
       for (const [notice, problem] of [
@@ -309,26 +311,32 @@ test('an open pull request fits the window under the reload notice and under an 
           document.querySelector('.pr-error').textContent = ${JSON.stringify(problem)};
           scrollTo(0, 0);
           const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
-          const heights = rect('.topbar').height + rect('#reload-notice').height + rect('.pr-error').height;
+          const error = rect('.pr-error').height;
+          const above = rect('.topbar').height + rect('#reload-notice').height + error;
           const page = rect('.pr-page');
-          return {
-            top: Math.round(page.top - heights),
+          const measured = {
+            top: Math.round(page.top - above),
             below: Math.round(page.bottom - innerHeight),
             scrolls: document.documentElement.scrollHeight > innerHeight,
-            scrollReachesEnd: Math.round(document.documentElement.scrollHeight - page.bottom),
-            height: Math.round(page.height),
+            height: Math.round(page.height + error),
+          };
+          scrollTo(0, document.documentElement.scrollHeight);
+          const shown = rect('#reload-notice');
+          return {
+            ...measured,
+            belowAtEnd: Math.round(rect('.pr-page').bottom - innerHeight),
+            noticeInView: shown.top >= 0 && shown.bottom <= innerHeight,
           };
         })()`);
         const where = layout + ' ' + width + 'x' + height + ' ' + JSON.stringify({ notice, problem, measured });
         assert.equal(measured.top, 0, 'nothing overlaps the page: ' + where);
-        if (width > 960) {
+        assert.equal(measured.belowAtEnd, 0, 'the end of the page is in reach: ' + where);
+        assert.equal(measured.noticeInView, true, 'the notice stays in view at the end of the page: ' + where);
+        // A narrow window stacks the files above the diff. Where that needs more height, the document scrolls.
+        if (width > 960 || height > 1000) {
           assert.equal(measured.below, 0, 'the page ends where the window ends: ' + where);
           assert.equal(measured.scrolls, false, where);
-        } else {
-          // A narrow window stacks the files above the diff, and the document scrolls to the end of both.
-          assert.equal(measured.height, 840, where);
-          assert.equal(measured.scrollReachesEnd, 0, where);
-        }
+        } else assert.equal(measured.height, 840, where);
       }
   }
 });

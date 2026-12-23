@@ -250,8 +250,9 @@
 }
 
 /* An open pull request scrolls its own panes, so it fills the content area like the chat does; an error above it takes
-   its height from it. */
-#pulls:has(> .pr-main > .pr-page) {
+   its height from it. The frame leaves the flow and #pulls stays in it: a minimum height of #pulls then makes the whole
+   page grow, and the reload notice stays in view while the document scrolls. */
+.pr-frame:has(> .pr-main > .pr-page) {
   position: absolute;
   inset: 0;
   display: flex;
@@ -858,7 +859,7 @@
     border-right: 0;
   }
 
-  .pr-page {
+  #pulls:has(.pr-page) {
     min-height: 840px;
   }
 
@@ -886,7 +887,7 @@
     padding: var(--space-12px);
   }
 
-  .pr-page:has(.pr-guide:not([hidden])) {
+  #pulls:has(.pr-guide:not([hidden])) {
     min-height: 0;
   }
 

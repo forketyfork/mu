@@ -84,7 +84,7 @@
 }
 
 @media (width<=960px) {
-  .pr-page:has(.pr-angle:not([hidden])) {
+  #pulls:has(.pr-angle:not([hidden])) {
     min-height: 0;
   }
 

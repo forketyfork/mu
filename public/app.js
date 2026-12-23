@@ -1497,6 +1497,8 @@ async function closeResult() {
   closingResult = true;
   const id = resultTaskId;
   await motion.expand($('result-dialog'), cardRect(id), { reverse: true });
+  // A second Escape closes the dialog at once, and another task can be opened in it before the animation ends.
+  if (!closingResult) return;
   $('result-dialog').close();
   // The opener was replaced by state updates while the dialog was open, so the browser's own restoration has nothing to return to.
   $('task-list')

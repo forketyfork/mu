@@ -286,6 +286,22 @@ test('a result opened right after another one closed stays current and closes wh
   assert.equal(dialog.open, false, 'a click on the backdrop closes it');
 });
 
+test('a result opened while the previous one still collapses stays open', async (t) => {
+  const ui = await fixture(t, { initial: state() });
+  dialogStubs(ui);
+  const dialog = ui.$('#result-dialog');
+  ui.$('[data-task="task-active"] .task-expand').click();
+  ui.animations.findLast((animation) => animation.id === 'mu-expand').dispatchEvent(new ui.window.Event('finish'));
+  await settle();
+  ui.$('#result-card .task-expand').click();
+  // The browser lets a page refuse only the first of two Escape presses, so the second one closes the dialog itself.
+  dialog.close();
+  ui.$('[data-task="task-ready"] .task-expand').click();
+  await settle();
+  assert.equal(dialog.open, true);
+  assert.match(ui.$('#result-card').textContent, /Title task-ready/);
+});
+
 test('filtering out the open task closes its dialog', async (t) => {
   const ui = await fixture(t, { initial: state(), reduced: true });
   dialogStubs(ui);
