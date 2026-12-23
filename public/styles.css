@@ -651,6 +651,18 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
+.button-count {
+  min-width: 1.6em;
+  padding: 0 var(--space-5px);
+  border-radius: 0.8em;
+  background: var(--archive-count-edge);
+  color: var(--button-secondary-hover-ink);
+  font-size: var(--font-size-13px);
+  line-height: var(--line-height-1-6);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .connection-badge {
   display: flex;
   align-items: center;
@@ -4850,9 +4862,7 @@ kbd {
     margin-right: var(--space-14px);
   }
 
-  /* Icon-only at this width, so they take less room than the labelled button beside them. */
   .topbar-right :is(#pause-all, #continue-all) {
-    padding-inline: var(--space-10px);
     margin-right: var(--space-8px);
   }
 
@@ -5158,10 +5168,22 @@ kbd {
   }
 }
 
-/* Pause all and Continue keep their words only where the longest page name still fits beside them. */
-@media (width <= 1400px) {
+/* Pause all and Continue keep their words only where the longest page name still fits beside them and a two-digit
+   count, at the default text size in the original theme; larger text or a wider font can still cut the name. */
+@media (width < 1440px) {
+  .topbar-right :is(#pause-all, #continue-all) {
+    padding-inline: var(--space-10px);
+  }
+
   #pause-all .button-label,
   #continue-all .button-label {
+    display: none;
+  }
+}
+
+/* The bar has no room for the count here; the button's name and title still tell it. */
+@media (width <= 880px) {
+  .button-count {
     display: none;
   }
 }

@@ -248,11 +248,12 @@ test('visuals are cards in the columns of the task cards, each with its task ins
 
 test('the top bar fits the window at every width, and its controls stay in reach', async (t) => {
   const seed = await seeded(t);
-  // One agent to pause and one paused, so that the bar shows Pause all and Continue too. Neither gets a message, so
-  // neither runs a turn.
-  for (const id of ['runner', 'held'])
+  // One agent to pause and ten paused, so that the bar shows Pause all and Continue with a count of two digits. None gets
+  // a message, so none runs a turn.
+  const held = Array.from({ length: 10 }, (_, index) => `held-${index}`);
+  for (const id of ['runner', ...held])
     seed.app.store.createAgent({ id, role: 'worker', adapter: 'claude', cwd: ROOT, task: '' });
-  seed.app.store.updateAgent('held', { paused: { at: new Date().toISOString(), by: 'user' } });
+  for (const id of held) seed.app.store.updateAgent(id, { paused: { at: new Date().toISOString(), by: 'user' } });
   const { evaluate, viewport, shot, open } = await openedDashboard(t, seed);
   const bar = `(() => {
     const bar = document.querySelector('.topbar');
@@ -280,6 +281,7 @@ test('the top bar fits the window at every width, and its controls stay in reach
       newAgent: box('#new-agent'),
       pauseAll: box('#pause-all'),
       continueAll: box('#continue-all'),
+      continueCount: box('#continue-count').shown,
       layout: box('#layout-switch'),
       archived: box('.archive-toggle'),
       connection: box('#connection-badge'),
@@ -288,7 +290,7 @@ test('the top bar fits the window at every width, and its controls stay in reach
     };
   })()`;
   for (const width of [
-    1500, 1401, 1400, 1300, 1200, 1100, 900, 760, 701, 700, 680, 650, 600, 540, 500, 480, 470, 420, 390, 360,
+    1500, 1440, 1439, 1300, 1200, 1100, 900, 760, 701, 700, 680, 650, 600, 540, 500, 480, 470, 420, 390, 360,
   ])
     for (const page of ['workspace', 'evals', 'visuals']) {
       await viewport(width, 700);
@@ -301,6 +303,7 @@ test('the top bar fits the window at every width, and its controls stay in reach
       assert.equal(measured.label, true, `the page name is whole or gone, never clipped: ${where}`);
       for (const control of ['newAgent', 'pauseAll', 'continueAll', 'archived', 'connection', 'layout'])
         assert.deepEqual(measured[control], { shown: true, inside: true }, `${control}: ${where}`);
+      assert.equal(measured.continueCount, width > 880, `the count shows where it has room: ${where}`);
       assert.equal(measured.connectionText, 'Connected locally', where);
       if (page === 'evals' && [700, 390].includes(width)) await shot(`topbar-${width}`);
     }

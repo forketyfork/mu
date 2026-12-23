@@ -22,6 +22,7 @@ async function cloneWithHooks(t) {
   await git(repo, 'config', 'core.hooksPath', join(ROOT, '.githooks'));
   await git(repo, 'config', 'user.name', 'Test');
   await git(repo, 'config', 'user.email', 'test@example.invalid');
+  await git(repo, 'config', 'commit.gpgsign', 'false');
   await git(repo, 'remote', 'add', 'origin', remote);
   await writeFile(join(repo, 'file'), 'x\n');
   await git(repo, 'add', 'file');
