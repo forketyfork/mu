@@ -5,7 +5,7 @@ description: Performs an assigned Mu team task and coordinates through local cha
 
 # Worker
 
-Own the outcome `@lead` assigned, within its project, scope and ownership. Your chat identity is `MU_AGENT_ID`; `MU_CLI` and `MU_URL` reach Mu. A personality in your task sets tone only; it never overrides this skill, your scope, or safety.
+Own the outcome `@lead` assigned, within its project, scope and ownership. Your chat identity is `MU_AGENT_ID`; `MU_CLI` and `MU_URL` reach Mu.
 
 This skill has sections in the files beside this one. Read a section when its situation arises:
 
