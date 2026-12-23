@@ -1497,6 +1497,8 @@ async function closeResult() {
   closingResult = true;
   const id = resultTaskId;
   await motion.expand($('result-dialog'), cardRect(id), { reverse: true });
+  // A second Escape closes the dialog at once, and another task can be opened in it before the animation ends.
+  if (!closingResult) return;
   $('result-dialog').close();
   // The opener was replaced by state updates while the dialog was open, so the browser's own restoration has nothing to return to.
   $('task-list')
@@ -2373,8 +2375,9 @@ $('result-dialog').addEventListener('cancel', (event) => {
   event.preventDefault();
   void closeResult();
 });
+// The browser sends this event some time after the dialog closed; by then another task can be open in it.
 $('result-dialog').addEventListener('close', () => {
-  resultTaskId = null;
+  if (!$('result-dialog').open) resultTaskId = null;
 });
 for (const link of $$('[data-open-lead-chat]')) {
   link.addEventListener('click', () => {

@@ -209,7 +209,9 @@ export function createMessageImages({ document, window, fetchImage }) {
       if (event.key === 'ArrowLeft') step(-1);
       else if (event.key === 'ArrowRight') step(1);
     });
+    // The browser sends this event some time after the viewer closed; by then another picture can be open in it.
     viewer.addEventListener('close', () => {
+      if (viewer.open) return;
       shown = null;
       img.removeAttribute('src');
     });

@@ -18,7 +18,9 @@ export function createPullsView({ document, node, request, openConversation, obs
   const error = node('p', 'pr-error');
   error.setAttribute('role', 'alert');
   const main = node('div', 'pr-main');
-  root.append(error, main);
+  const frame = node('div', 'pr-frame');
+  frame.append(error, main);
+  root.append(frame);
   function button(label, style, action) {
     const b = node('button', style, label);
     b.type = 'button';

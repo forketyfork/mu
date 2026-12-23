@@ -273,3 +273,70 @@ new file mode 100644
   await type('.pr-files input', '.sql');
   assert.deepEqual(await matchingFiles(), ['storage.sql']);
 });
+
+test('an open pull request fits the window under the reload notice and under an error', async (t) => {
+  const { app, base, open } = await pullFixture(t);
+  await open();
+  const browser = await startBrowser(t);
+  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  const send = (method, params) => browser.send(method, params, sessionId);
+  const evaluate = async (expression) => {
+    const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  };
+  await send('Page.navigate', { url: base + '/?token=' + app.identity.token + '#pulls/example/app/21' });
+  await until('the pull request', () => evaluate("!!document.querySelector('.pr-page .pr-file')"));
+  for (const layout of ['classic', 'reimagined']) {
+    if (layout === 'reimagined') await evaluate("document.getElementById('layout-switch').click()");
+    for (const [width, height] of [
+      [1500, 900],
+      [1500, 500],
+      [1000, 500],
+      [900, 1100],
+      [900, 450],
+      [700, 700],
+    ])
+      for (const [notice, problem] of [
+        ['', ''],
+        ['Mu was updated, and this page is too old to show everything. Reload this page.', ''],
+        ['Mu was updated, and this page is too old to show everything. Reload this page.', 'GitHub did not answer.'],
+      ]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        const measured = await evaluate(`(() => {
+          const notice = document.getElementById('reload-notice');
+          notice.textContent = ${JSON.stringify(notice)};
+          notice.hidden = ${!notice};
+          document.querySelector('.pr-error').textContent = ${JSON.stringify(problem)};
+          scrollTo(0, 0);
+          const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+          const error = rect('.pr-error').height;
+          const above = rect('.topbar').height + rect('#reload-notice').height + error;
+          const page = rect('.pr-page');
+          const measured = {
+            top: Math.round(page.top - above),
+            below: Math.round(page.bottom - innerHeight),
+            scrolls: document.documentElement.scrollHeight > innerHeight,
+            height: Math.round(page.height + error),
+          };
+          scrollTo(0, document.documentElement.scrollHeight);
+          const shown = rect('#reload-notice');
+          return {
+            ...measured,
+            belowAtEnd: Math.round(rect('.pr-page').bottom - innerHeight),
+            noticeInView: shown.top >= 0 && shown.bottom <= innerHeight,
+          };
+        })()`);
+        const where = layout + ' ' + width + 'x' + height + ' ' + JSON.stringify({ notice, problem, measured });
+        assert.equal(measured.top, 0, 'nothing overlaps the page: ' + where);
+        assert.equal(measured.belowAtEnd, 0, 'the end of the page is in reach: ' + where);
+        assert.equal(measured.noticeInView, true, 'the notice stays in view at the end of the page: ' + where);
+        // A narrow window stacks the files above the diff. Where that needs more height, the document scrolls.
+        if (width > 960 || height > 1000) {
+          assert.equal(measured.below, 0, 'the page ends where the window ends: ' + where);
+          assert.equal(measured.scrolls, false, where);
+        } else assert.equal(measured.height, 840, where);
+      }
+  }
+});
