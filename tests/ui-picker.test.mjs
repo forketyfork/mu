@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createdAt, fixture, initialState } from './ui-fixture.mjs';
 
 const styles = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
-const appSource = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const publicDir = new URL('../public/', import.meta.url);
 
 async function pickerFixture(t) {
   const initial = initialState();
@@ -60,7 +60,16 @@ test('every select of the dashboard is a picker, and no code makes a native one 
     assert.ok(select.closest('.picker').querySelector('.picker-trigger'), `#${select.id} has a trigger`);
     assert.equal(select.tabIndex, -1, `#${select.id} is not a tab stop`);
   }
-  assert.doesNotMatch(appSource, /(createElement|node)\(\s*'select'/, 'a select created at run time would be native');
+  // picker.js makes the select that a picker hides.
+  const modules = (await readdir(publicDir)).filter((name) => name.endsWith('.js') && name !== 'picker.js');
+  assert.ok(modules.includes('app.js'), 'the modules of the page are found');
+  for (const name of modules) {
+    assert.doesNotMatch(
+      await readFile(new URL(name, publicDir), 'utf8'),
+      /(createElement|node)\(\s*'select'/,
+      `a select that ${name} creates at run time would be native`,
+    );
+  }
 });
 
 test('the picker is named like the select, shows its value, and is a combobox over a listbox', async (t) => {
