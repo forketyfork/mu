@@ -404,16 +404,18 @@ test('the work samples of Model evals are framed like the other panels', async (
   assert.equal(frame.color, frame.line, JSON.stringify(frame));
 });
 
-test('the chat and the visual viewer fill exactly the height under the header, whatever its height', async (t) => {
+test('the chat and the visual viewer fill exactly the height under the header and the reload notice', async (t) => {
   const seed = await seeded(t);
   const { evaluate, viewport, shot } = await openedDashboard(t, seed);
   const where = `(() => {
     const pane = [...document.querySelectorAll('.workspace-content > *')].find((element) => !element.hidden);
     const header = document.querySelector('.topbar').getBoundingClientRect();
+    const notice = document.getElementById('reload-notice').getBoundingClientRect();
     return {
       pane: pane.id,
       header: Math.round(header.height),
-      top: Math.round(pane.getBoundingClientRect().top - header.bottom),
+      notice: Math.round(notice.height),
+      top: Math.round(pane.getBoundingClientRect().top - header.bottom - notice.height),
       strip: Math.round(innerHeight - pane.getBoundingClientRect().bottom),
       pageScrolls: document.documentElement.scrollHeight > innerHeight,
     };
@@ -432,11 +434,19 @@ test('the chat and the visual viewer fill exactly the height under the header, w
         ),
       );
       await sleep(400);
-      const measured = await evaluate(where);
-      const label = `${name} at ${width}: ${JSON.stringify(measured)}`;
-      assert.equal(measured.top, 0, label);
-      assert.equal(measured.strip, 0, `no strip under the pane: ${label}`);
-      assert.equal(measured.pageScrolls, false, label);
+      for (const notice of [true, false]) {
+        await evaluate(`(() => {
+          const notice = document.getElementById('reload-notice');
+          notice.textContent = 'Reload this page.';
+          notice.hidden = ${!notice};
+        })()`);
+        const measured = await evaluate(where);
+        const label = `${name} at ${width}: ${JSON.stringify(measured)}`;
+        assert.equal(measured.notice > 0, notice, label);
+        assert.equal(measured.top, 0, label);
+        assert.equal(measured.strip, 0, `no strip under the pane: ${label}`);
+        assert.equal(measured.pageScrolls, false, label);
+      }
       if (width === 700) await shot(`${name}-height-700`);
     }
 });

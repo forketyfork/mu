@@ -122,6 +122,7 @@ export async function fixture(
     initial = initialState(),
     platform = '',
     storage = {},
+    session = {},
     route = /** @type {(path: string, options: any) => Response | null} */ (() => null),
   } = {},
 ) {
@@ -131,6 +132,7 @@ export async function fixture(
   });
   t.after(() => window.close());
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
+  for (const [key, value] of Object.entries(session)) window.sessionStorage.setItem(key, value);
   const consoleErrors = [];
   window.console.error = (...parts) => consoleErrors.push(parts.join(' '));
   window.eval(themes);
@@ -273,6 +275,8 @@ export async function fixture(
     },
     // What this browser's storage holds, to carry into the fixture of a reload.
     stored: () => Object.fromEntries(Object.entries(window.localStorage)),
+    // The same for the storage that only this tab sees and that its reload keeps.
+    storedSession: () => Object.fromEntries(Object.entries(window.sessionStorage)),
     // Another tab of the same browser writes the storage; the browser tells this tab with a storage event.
     otherTab(key, value) {
       const oldValue = window.localStorage.getItem(key);

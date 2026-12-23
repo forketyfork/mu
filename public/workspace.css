@@ -98,12 +98,6 @@ html:not(.reimagined) .alternate {
   background: var(--canvas);
 }
 
-.reimagined .chat-pane,
-.reimagined .visuals-pane:has(.visual-viewer:not([hidden])) {
-  height: calc(100dvh - 64px);
-  min-height: 0;
-}
-
 .reimagined :is(.workspace-icon, .user-avatar, .breadcrumb-slash, .breadcrumb strong) {
   display: none;
 }
@@ -651,10 +645,6 @@ html:not(.reimagined) .alternate {
 .reimagined .composer-box textarea {
   min-height: 72px;
   height: 84px;
-}
-
-.reimagined .messages {
-  min-height: 60px;
 }
 
 .reimagined .composer {

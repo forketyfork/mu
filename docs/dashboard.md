@@ -8,7 +8,7 @@ The page updates live. When the connection to Mu drops, the header shows **Updat
 
 ## Reimagined
 
-Turn on **Reimagined** in the top bar. On smaller windows look for the split window icon. Use the same switch to return to Classic. Tabs in this browser share your choice. Switching keeps the current conversation, unsent text and selected files. Reloading the page discards unsent drafts.
+Turn on **Reimagined** in the top bar. On smaller windows look for the split window icon. Use the same switch to return to Classic. Tabs in this browser share your choice. Switching keeps the current conversation, unsent text and selected files. Reloading the page keeps the unsent text of every conversation in that tab, but not the files you selected; closing the tab discards both.
 
 - **Today** shows what needs a reply, what you can verify and how much you have to read. Select a count to go straight to that work. The unread count opens the first conversation with unread messages in the list.
 - **My list** puts decisions, focus and reminders together. **Tasks** and **Team** each give one part of the workspace the whole page. Select **Everything** to see them together.

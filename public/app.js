@@ -56,6 +56,7 @@ import { toolView } from './tools.js';
 import { enhanceSelects } from './picker.js';
 import { createVisualsView } from './visuals-view.js';
 import { createAttachments } from './attachments.js';
+import { createDrafts } from './drafts.js';
 import { createComposerFiles, createMessageImages } from './images.js';
 import { createMessageFiles } from './files.js';
 import { createMentionAutocomplete } from './mention-autocomplete.js';
@@ -101,7 +102,10 @@ let archived = { tasks: new Set(), agents: new Set(), conversations: new Set() }
 const readThrough = new Map();
 // What this tab wrote to the record of read messages, to put it back if another tab's write erased it.
 const writtenPositions = new Map();
-const drafts = new Map();
+const drafts = createDrafts({
+  storage: sessionStorage,
+  onError: (message) => showError('chat-error', message),
+});
 const viewedKey = 'mu:chat-viewed';
 // Per conversation: the boundary taken when the chat was opened. Messages above it stay tinted until the next open.
 const newBoundaries = new Map();
@@ -554,10 +558,7 @@ function renderConversations() {
       );
       option.type = 'button';
       option.dataset.conversation = conversation.id;
-      option.classList.toggle(
-        'has-draft',
-        Boolean((conversation.id === conversationId ? elements.input.value : drafts.get(conversation.id))?.trim()),
-      );
+      option.classList.toggle('has-draft', Boolean(drafts.get(conversation.id).trim()));
       option.setAttribute('aria-current', conversation.id === conversationId ? 'true' : 'false');
       const label = node('span', 'conversation-option-name', kind === 'direct' ? '@' : '# ');
       label.append(
@@ -1059,7 +1060,7 @@ function selectConversation(id) {
   if (changed) motion.cancelAll();
   if (conversationId) drafts.set(conversationId, elements.input.value);
   conversationId = id;
-  elements.input.value = drafts.get(id) ?? '';
+  elements.input.value = drafts.get(id);
   forceScroll = true;
   lastMessageSignature = '';
   closeMentionMenu();
@@ -1428,7 +1429,6 @@ function quoteInComposer(quote) {
   const draft = elements.input.value.trimEnd();
   elements.input.value = `${draft ? `${draft}\n\n` : ''}${quote}\n\n`;
   elements.input.setSelectionRange(elements.input.value.length, elements.input.value.length);
-  drafts.set(conversationId, elements.input.value);
   updateInput();
   elements.input.focus();
 }
@@ -2024,7 +2024,7 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
     archived = archivedItems(state);
     renderArchiveToggle();
   }
-  if (!conversationId) conversationId = defaultConversationId(state.conversations);
+  if (!conversationId) openFirstConversation();
   if (conversationId && !histories.has(conversationId)) void loadHistory(conversationId);
   if (has('messages', 'conversations')) markConversationRead();
   if (has('waiting', 'tasks')) renderWaiting();
@@ -2063,6 +2063,14 @@ function render(touched, changes = { messages: new Set(), agents: new Set(), tas
 }
 
 let archivedAgentRoles = null;
+
+// The message box takes text before the first snapshot names a conversation; that text goes under the stored draft.
+function openFirstConversation() {
+  conversationId = defaultConversationId(state.conversations);
+  if (!conversationId) return;
+  elements.input.value = [drafts.get(conversationId), elements.input.value].filter(Boolean).join('\n\n');
+  updateInput();
+}
 
 // A conversation created from this page is opened as soon as the stream lists it.
 let pendingSelection = null;
@@ -2140,7 +2148,9 @@ function applyBatch(batch) {
   render(result.touched, stateChanges(previous, state));
 }
 
+// Every change of the message box comes through here, so the draft and its mark always follow the box.
 function updateInput() {
+  if (conversationId) drafts.set(conversationId, elements.input.value);
   $('conversation-list')
     .querySelector('.selected')
     ?.classList.toggle('has-draft', Boolean(elements.input.value.trim()));
@@ -2515,7 +2525,7 @@ $('message-form').addEventListener('submit', async (event) => {
         ...(payload.uploads.length && { uploads: payload.uploads.map(({ id }) => id) }),
       }),
     });
-    drafts.delete(sentConversationId);
+    drafts.set(sentConversationId, '');
     $('conversation-list')
       .querySelector(`[data-conversation="${CSS.escape(sentConversationId)}"]`)
       ?.classList.remove('has-draft');
