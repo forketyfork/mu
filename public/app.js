@@ -2373,8 +2373,9 @@ $('result-dialog').addEventListener('cancel', (event) => {
   event.preventDefault();
   void closeResult();
 });
+// The browser sends this event some time after the dialog closed; by then another task can be open in it.
 $('result-dialog').addEventListener('close', () => {
-  resultTaskId = null;
+  if (!$('result-dialog').open) resultTaskId = null;
 });
 for (const link of $$('[data-open-lead-chat]')) {
   link.addEventListener('click', () => {

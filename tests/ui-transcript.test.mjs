@@ -229,6 +229,12 @@ test('a transcript opened right after another one closed keeps its content when 
   click('#close-transcript');
   assert.equal($('#transcript-dialog').open, false);
   open();
+  assert.equal(
+    $('#transcript-turns').children.length,
+    0,
+    'nothing of the previous transcript stays while this one loads',
+  );
+  assert.equal($('#transcript-meta').textContent, '');
   closeEvents.shift()();
   await settle();
   assert.equal($('#transcript-dialog').open, true);

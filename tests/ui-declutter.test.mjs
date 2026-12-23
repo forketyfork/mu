@@ -250,6 +250,42 @@ test('the dialog is named by its task, keeps focus across live updates and retur
   );
 });
 
+test('a result opened right after another one closed stays current and closes when the late close event arrives', async (t) => {
+  const ui = await fixture(t, { initial: state(), reduced: true });
+  dialogStubs(ui);
+  // As in a browser: close() returns first, and the event follows in a task of its own.
+  const closeEvents = [];
+  ui.window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    closeEvents.push(() => this.dispatchEvent(new ui.window.Event('close')));
+  };
+  const dialog = ui.$('#result-dialog');
+  const reopened = async () => {
+    ui.$('[data-task="task-active"] .task-expand').click();
+    await settle();
+    ui.$('#result-card .task-expand').click();
+    await settle();
+    assert.equal(dialog.open, false);
+    ui.$('[data-task="task-ready"] .task-expand').click();
+    closeEvents.shift()();
+    await settle();
+    assert.equal(dialog.open, true);
+  };
+  await reopened();
+  const updated = state();
+  updated.tasks[0].result = 'A newer result';
+  ui.update(updated);
+  assert.match(ui.$('#result-card').textContent, /A newer result/, 'the open result follows the updates of its task');
+  ui.$('#result-card .task-expand').click();
+  await settle();
+  assert.equal(dialog.open, false, 'the collapse button closes it');
+  closeEvents.shift()();
+  await reopened();
+  dialog.click();
+  await settle();
+  assert.equal(dialog.open, false, 'a click on the backdrop closes it');
+});
+
 test('filtering out the open task closes its dialog', async (t) => {
   const ui = await fixture(t, { initial: state(), reduced: true });
   dialogStubs(ui);

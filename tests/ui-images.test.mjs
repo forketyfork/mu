@@ -98,6 +98,35 @@ test('a message shows a thumbnail per picture, fetched with the credential, and 
   assert.equal(ui.requests.filter((request) => request.path === '/api/messages/3/images/1').length, 1);
 });
 
+test('a picture opened right after another one closed stays in the viewer when the late close event arrives', async (t) => {
+  const ui = await fixture(t, { initial: withPictures(), route: pictures });
+  await openChat(ui);
+  // As in a browser: close() returns first, and the event follows in a task of its own.
+  const closeEvents = [];
+  ui.window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    closeEvents.push(() => this.dispatchEvent(new ui.window.Event('close')));
+  };
+  const tile = ui.$('#messages [data-message="3"] .message-image');
+  tile.click();
+  await settle();
+  const viewer = ui.$('dialog.image-viewer');
+  const shown = viewer.querySelector('.image-viewer-image');
+  viewer.querySelector('.image-viewer-close').click();
+  assert.equal(viewer.open, false);
+  tile.click();
+  closeEvents.shift()();
+  await settle();
+  assert.equal(viewer.open, true);
+  assert.match(shown.src, /^blob:/, 'the picture is drawn');
+  viewer.querySelector('.image-viewer-next').click();
+  assert.match(viewer.querySelector('.image-viewer-caption').textContent, /^Image 2 of 2/, 'Next still works');
+
+  viewer.querySelector('.image-viewer-close').click();
+  closeEvents.shift()();
+  assert.equal(shown.hasAttribute('src'), false, 'a closed viewer keeps no picture');
+});
+
 test('a message marks an unavailable upload without hiding its other files', async (t) => {
   const state = initialState();
   state.messages.push({

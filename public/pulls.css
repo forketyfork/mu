@@ -249,15 +249,28 @@
   font-size: var(--font-size-13px);
 }
 
+/* An open pull request scrolls its own panes, so it fills the content area like the chat does; an error above it takes
+   its height from it. */
+#pulls:has(> .pr-main > .pr-page) {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pr-main:has(> .pr-page) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .pr-page {
-  height: calc(100dvh - 86px);
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   position: relative;
-}
-
-.reimagined .pr-page {
-  height: calc(100dvh - 64px);
 }
 
 .pr-head {
