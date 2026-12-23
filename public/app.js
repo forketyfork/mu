@@ -1832,7 +1832,8 @@ function renderPauseControls() {
   $('continue-count').textContent = String(offered.resume);
   const name = offered.resume === 1 ? 'Continue 1 paused agent' : `Continue all ${offered.resume} paused agents`;
   $('continue-all').setAttribute('aria-label', name);
-  $('continue-all').title = `${name}: each paused turn goes on where it stopped, then the queued messages run`;
+  // The description is an attribute of its own: without it, a screen reader takes the title and reads the name twice.
+  $('continue-all').title = `${name}. ${$('continue-all').getAttribute('aria-description')}`;
   for (const [hidden, shown] of [
     ['pause-all', 'continue-all'],
     ['continue-all', 'pause-all'],

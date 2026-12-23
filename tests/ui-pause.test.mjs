@@ -54,9 +54,12 @@ test('cards and the top bar pause and continue agents, and a paused card says so
   assert.equal($('#continue-all').hidden, false);
   const continueAll = () => {
     const button = $('#continue-all');
-    return [$('#continue-count').textContent, button.getAttribute('aria-label'), button.title.split(':')[0]];
+    return [$('#continue-count').textContent, button.getAttribute('aria-label'), button.title.split('. ')[0]];
   };
   assert.deepEqual(continueAll(), ['1', 'Continue 1 paused agent', 'Continue 1 paused agent']);
+  const description = 'Each paused turn goes on where it stopped, then the queued messages run';
+  assert.equal($('#continue-all').getAttribute('aria-description'), description, 'the count is only in the name');
+  assert.equal($('#continue-all').title, `Continue 1 paused agent. ${description}`);
 
   actions('worker')[1].click();
   await ui.settle();

@@ -5169,7 +5169,7 @@ kbd {
 }
 
 /* Pause all and Continue keep their words only where the longest page name still fits beside them and a two-digit
-   count. */
+   count, at the default text size in the original theme; larger text or a wider font can still cut the name. */
 @media (width < 1440px) {
   .topbar-right :is(#pause-all, #continue-all) {
     padding-inline: var(--space-10px);
