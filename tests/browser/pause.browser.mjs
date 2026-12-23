@@ -112,6 +112,16 @@ test('the Pause buttons draw their icons, and pause and continue an agent', asyn
   assert.ok(app.store.agent('worker').paused);
   assert.equal(await visible('#continue-all'), true);
   assert.equal(await drawn('#continue-all .glyph'), true, 'the Continue icon draws');
+  const badge = await evaluate(`(() => {
+    const count = document.getElementById('continue-count');
+    const { width, height } = count.getBoundingClientRect();
+    return { text: count.textContent, width, height };
+  })()`);
+  assert.equal(badge.text, '1', 'the badge counts the paused agent');
+  assert.ok(
+    badge.height > 0 && Math.abs(badge.width - badge.height) <= 1,
+    `one digit is round: ${JSON.stringify(badge)}`,
+  );
   await shot('paused');
 
   // The top-bar button that hides once it has done its work hands the focus to the other one.
