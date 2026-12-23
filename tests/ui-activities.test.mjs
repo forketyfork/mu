@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { moveActivity, taskSquare } from '../public/model.js';
-import { createdAt, fixture, initialState } from './ui-fixture.mjs';
+import { createdAt, fixture, initialState, snapshotOf } from './ui-fixture.mjs';
 
 const activity = (id, text, lane, position, extra = {}) => ({
   id: `act-0000000${id}`,
@@ -292,6 +292,54 @@ test('a move the server rejects is undone by the saved state', async (t) => {
   await settle();
   assert.deepEqual(texts(ui, 'control'), ['Audit report']);
   assert.match(ui.$('#page-error').textContent, /Could not update the focus list: Not now/);
+});
+
+test('a dropped card keeps its place until the service sends the list, in a change or in a snapshot', async (t) => {
+  const ui = await fixture(t, {
+    initial: sample(),
+    // The answer to the drop is held back, so only the stream can move the card.
+    route: (path, options) => (options?.method === 'PATCH' ? /** @type {any} */ (new Promise(() => {})) : null),
+  });
+  const drop = () => {
+    mouse(ui, ui.$('[data-activity="act-00000002"]'), 'dragstart');
+    mouse(ui, ui.$('[data-lane-cards="control"]'), 'drop', 0);
+    assert.deepEqual(lanes(), [['Decide on the release'], ['Reply to the auditor', 'Audit report']]);
+  };
+  const lanes = () => [texts(ui, 'focus'), texts(ui, 'control')];
+  drop();
+
+  const taskChanged = sample();
+  taskChanged.tasks[0].status = 'ready';
+  ui.update(taskChanged);
+  assert.equal(
+    ui.$('[data-activity="act-00000001"] [data-task="task-a"]').className,
+    'task-square inactive',
+    'the list was drawn again',
+  );
+  assert.deepEqual(
+    lanes(),
+    [['Decide on the release'], ['Reply to the auditor', 'Audit report']],
+    'a task change says nothing about the order, so the card stays where it was dropped',
+  );
+
+  // Another card arrives while the service still has the dropped one in its old lane.
+  const listChanged = structuredClone(taskChanged);
+  listChanged.activities.push(activity(5, 'Arrived meanwhile', 'focus', 3));
+  ui.update(listChanged);
+  assert.deepEqual(
+    lanes(),
+    [['Decide on the release', 'Reply to the auditor', 'Arrived meanwhile'], ['Audit report']],
+    'the saved list replaces the guess at once',
+  );
+
+  ui.update(taskChanged);
+  drop();
+  ui.send('snapshot', snapshotOf(taskChanged, 3));
+  assert.deepEqual(
+    lanes(),
+    [['Decide on the release', 'Reply to the auditor'], ['Audit report']],
+    'so does the snapshot after a reconnect',
+  );
 });
 
 test('cards flow down two columns, so a drop lands by column first and height within it', async (t) => {
