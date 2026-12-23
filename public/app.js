@@ -1829,6 +1829,10 @@ function renderPauseControls() {
   const focused = focusedElement();
   $('pause-all').hidden = !offered.pause;
   $('continue-all').hidden = !offered.resume;
+  $('continue-count').textContent = String(offered.resume);
+  const name = offered.resume === 1 ? 'Continue 1 paused agent' : `Continue all ${offered.resume} paused agents`;
+  $('continue-all').setAttribute('aria-label', name);
+  $('continue-all').title = `${name}: each paused turn goes on where it stopped, then the queued messages run`;
   for (const [hidden, shown] of [
     ['pause-all', 'continue-all'],
     ['continue-all', 'pause-all'],

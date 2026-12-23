@@ -272,18 +272,20 @@ test('a paused agent offers Continue in place of Pause, and a manual agent neith
   assert.deepEqual(agentLifecycleActions({ status: 'stopped', paused: { at: 'x' } }), ['resume']);
 });
 
-test('the buttons at the top offer Pause all while a managed agent runs unpaused, and Continue while any is paused', () => {
+test('the buttons at the top offer Pause all while a managed agent runs unpaused, and Continue with the number of paused ones', () => {
   const agent = (overrides) => ({ adapter: 'claude', status: 'idle', paused: null, ...overrides });
-  assert.deepEqual(pauseControls([]), { pause: false, resume: false });
-  assert.deepEqual(pauseControls([agent({})]), { pause: true, resume: false });
-  assert.deepEqual(pauseControls([agent({ paused: { at: 'x' } })]), { pause: false, resume: true });
+  assert.deepEqual(pauseControls([]), { pause: false, resume: 0 });
+  assert.deepEqual(pauseControls([agent({})]), { pause: true, resume: 0 });
+  assert.deepEqual(pauseControls([agent({ paused: { at: 'x' } })]), { pause: false, resume: 1 });
   assert.deepEqual(pauseControls([agent({ paused: { at: 'x' } }), agent({ status: 'working' })]), {
     pause: true,
-    resume: true,
+    resume: 1,
   });
+  const many = Array.from({ length: 12 }, () => agent({ paused: { at: 'x' } }));
+  assert.deepEqual(pauseControls([...many, agent({})]), { pause: true, resume: 12 });
   assert.deepEqual(pauseControls([agent({ adapter: 'manual' }), agent({ status: 'stopped' })]), {
     pause: false,
-    resume: false,
+    resume: 0,
   });
 });
 

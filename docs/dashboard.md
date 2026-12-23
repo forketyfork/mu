@@ -30,7 +30,7 @@ An **agent card** shows the agent's name and status, its CLI, model, reasoning e
 
 ### Pause
 
-**Pause** on an agent card freezes the agent where it is, and **Continue** lets it go on from the same point, in the same turn. **Pause all** at the top pauses every agent whose turns Mu runs, the lead included; **Continue all** appears while any agent is paused. A paused card shows **Paused** beside its status, which still says what the agent was doing.
+**Pause** on an agent card freezes the agent where it is, and **Continue** lets it go on from the same point, in the same turn. **Pause all** at the top pauses every agent whose turns Mu runs, the lead included; **Continue** beside it appears while any agent is paused, with the number of agents it would let go on; in a narrow window only its tooltip says the number. Both show while some agents are paused and others are not. A paused card shows **Paused** beside its status, which still says what the agent was doing.
 
 - A paused agent makes no model call and starts no tool call. A command it had already started, such as a test run or a push, keeps running. Under Claude Code it finishes, and the agent reads its result after Continue. Under Codex and pi, a command that prints a lot stops when its output has no more room, and goes on after Continue.
 - Messages to a paused agent wait in its inbox. When you write to one, Mu says that the message waits for Continue.

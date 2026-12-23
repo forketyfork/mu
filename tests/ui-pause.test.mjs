@@ -52,6 +52,11 @@ test('cards and the top bar pause and continue agents, and a paused card says so
   assert.equal($('[data-agent="worker"] .paused-note'), null);
   assert.equal($('#pause-all').hidden, false);
   assert.equal($('#continue-all').hidden, false);
+  const continueAll = () => {
+    const button = $('#continue-all');
+    return [$('#continue-count').textContent, button.getAttribute('aria-label'), button.title.split(':')[0]];
+  };
+  assert.deepEqual(continueAll(), ['1', 'Continue 1 paused agent', 'Continue 1 paused agent']);
 
   actions('worker')[1].click();
   await ui.settle();
@@ -72,6 +77,7 @@ test('cards and the top bar pause and continue agents, and a paused card says so
   ui.push(state([agent('lead', { paused }), agent('worker', { paused }), agent('held', { paused })]));
   await ui.settle();
   assert.equal($('#pause-all').hidden, true, 'nobody is left to pause');
+  assert.deepEqual(continueAll(), ['3', 'Continue all 3 paused agents', 'Continue all 3 paused agents']);
   ui.push(state([agent('lead'), agent('worker', { status: 'stopped' }), agent('held')]));
   await ui.settle();
   assert.equal($('#continue-all').hidden, true, 'nobody is paused');

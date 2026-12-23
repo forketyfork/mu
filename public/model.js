@@ -379,10 +379,11 @@ export function agentLifecycleActions(agent) {
 }
 
 // What the buttons at the top offer: Pause all while an agent whose turns Mu runs is not paused, Continue while any is.
+// `resume` counts the agents that Continue would let go on, for its badge; at 0 the button hides.
 export function pauseControls(agents) {
   return {
     pause: agents.some((agent) => agent.adapter !== 'manual' && agent.status !== 'stopped' && !agent.paused),
-    resume: agents.some((agent) => agent.paused),
+    resume: agents.filter((agent) => agent.paused).length,
   };
 }
 
