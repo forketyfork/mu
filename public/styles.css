@@ -542,7 +542,9 @@ p {
 
 .workspace-shell {
   margin-left: var(--space-86px);
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
 }
 
@@ -703,7 +705,8 @@ p {
 }
 
 .workspace-content {
-  min-height: calc(100dvh - 86px);
+  position: relative;
+  flex: 1;
 }
 
 /* Every page that fills the content area shares one box: the full width, and the scrolling of the document, so that the
@@ -2770,30 +2773,18 @@ button.task-result {
   font-size: var(--font-size-16px);
 }
 
-/* The chat and the viewer of a visual scroll their own panes, so they fill the window below the header and, while it
-   shows, the notice that asks for a reload; the other pages scroll with the document. */
-.workspace-shell:has(.chat-pane:not([hidden]), .visuals-pane:not([hidden]) > .visual-viewer:not([hidden])) {
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-
-  > * {
-    flex-shrink: 0;
-  }
-
-  > .workspace-content {
-    flex: 1;
-    min-height: 0;
-  }
-
-  > .workspace-content > :is(.chat-pane, .visuals-pane) {
-    height: 100%;
-  }
+/* The chat and the viewer of a visual scroll their own panes, so they fill the content area, which is what the header
+   and, while it shows, the notice that asks for a reload leave of the window; the other pages scroll with the
+   document. The page shell must not ask with :has() which pane shows: the browser would then compute styles for the
+   whole page again on every change in it. */
+.chat-pane,
+.visuals-pane:has(.visual-viewer:not([hidden])) {
+  position: absolute;
+  inset: 0;
 }
 
 /* In a short window the messages give way, so that the message box stays whole. */
 .chat-pane {
-  position: relative;
   background: var(--chat-pane-surface);
   display: flex;
   flex-direction: column;
@@ -4745,10 +4736,6 @@ kbd {
     padding: 0 var(--space-24px);
   }
 
-  .workspace-content {
-    min-height: calc(100dvh - 76px);
-  }
-
   .main-pane,
   .brag-pane,
   .visuals-index {
@@ -4879,6 +4866,7 @@ kbd {
   .main-pane,
   .brag-pane,
   .visuals-index {
+    min-height: calc(100dvh - 72px);
     padding: var(--space-30px) var(--space-20px) var(--space-26px);
   }
 
@@ -5007,13 +4995,6 @@ kbd {
   .workspace-footer {
     font-size: var(--font-size-14px);
     gap: var(--space-10px);
-  }
-
-  .workspace-content,
-  .main-pane,
-  .brag-pane,
-  .visuals-index {
-    min-height: calc(100dvh - 72px);
   }
 
   .chat-header {

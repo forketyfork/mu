@@ -86,9 +86,11 @@ test('text typed before the first conversation is known goes under the stored dr
   assert.equal(ui.storedSession()['mu:draft:dm-lead'], 'Stored\n\nTyped early');
 });
 
-test('a draft that the browser refuses to store is reported and stays in the page', async (t) => {
+test('a draft that the browser refuses to store is reported until it is stored, and stays in the page', async (t) => {
   const ui = await fixture(t);
-  Object.getPrototypeOf(ui.window.sessionStorage).setItem = () => {
+  const storage = Object.getPrototypeOf(ui.window.sessionStorage);
+  const { setItem } = storage;
+  storage.setItem = () => {
     throw new Error('The quota has been exceeded.');
   };
   type(ui, 'Too much');
@@ -96,4 +98,11 @@ test('a draft that the browser refuses to store is reported and stays in the pag
   open(ui, 'room-a');
   open(ui, 'dm-lead');
   assert.equal(box(ui).value, 'Too much');
+
+  type(ui, 'Still too much');
+  assert.equal(ui.$('#chat-error').hidden, false);
+  storage.setItem = setItem;
+  type(ui, 'Less');
+  assert.equal(ui.$('#chat-error').hidden, true, 'the text is stored again');
+  assert.deepEqual(ui.storedSession(), { 'mu:draft:dm-lead': 'Less' });
 });
