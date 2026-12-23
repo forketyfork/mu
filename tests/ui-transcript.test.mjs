@@ -215,6 +215,73 @@ test('the viewer loads earlier turns, full entries, and reports a missing transc
   );
 });
 
+test('a transcript opened right after another one closed keeps its content when the late close event arrives', async (t) => {
+  const { window, $, click, transcriptRequests, settle } = await transcriptFixture(t);
+  // As in a browser: close() returns first, and the event follows in a task of its own.
+  const closeEvents = [];
+  window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    closeEvents.push(() => this.dispatchEvent(new window.Event('close')));
+  };
+  const open = () => click('[data-agent="worker"] [data-action="transcript"]');
+  open();
+  await settle();
+  click('#close-transcript');
+  assert.equal($('#transcript-dialog').open, false);
+  open();
+  closeEvents.shift()();
+  await settle();
+  assert.equal($('#transcript-dialog').open, true);
+  assert.equal($('#transcript-turns').querySelectorAll('.transcript-turn').length, 2, 'the new transcript is shown');
+  assert.match($('#transcript-meta').textContent, /7 turns/);
+
+  const loaded = transcriptRequests.length;
+  $('#transcript-turns').replaceChildren();
+  click('#transcript-reload');
+  await settle();
+  assert.deepEqual(
+    transcriptRequests.slice(loaded),
+    ['/api/agents/worker/transcript?conversation=room-a&limit=5'],
+    'Reload reads the open transcript again',
+  );
+  assert.equal($('#transcript-turns').querySelectorAll('.transcript-turn').length, 2);
+
+  click('#transcript-reload');
+  click('#close-transcript');
+  closeEvents.shift()();
+  $('#transcript-turns').replaceChildren();
+  await settle();
+  assert.equal($('#transcript-dialog').open, false);
+  assert.equal($('#transcript-turns').children.length, 0, 'an answer that arrives after closing is dropped');
+});
+
+test('a session that cannot be read leaves nothing of the previous one, and Reload shows it once it can', async (t) => {
+  const { window, $, click, settle } = await transcriptFixture(t);
+  click('[data-agent="worker"] [data-action="transcript"]');
+  await settle();
+  assert.match($('#transcript-meta').textContent, /session 11111111/);
+  const select = $('#transcript-conversation');
+  select.value = 'dm-worker';
+  select.dispatchEvent(new window.Event('change'));
+  assert.equal($('#transcript-meta').textContent, '', 'not even while the other session loads');
+  await settle();
+  assert.match($('#transcript-error').textContent, /No Claude Code session file/);
+  assert.equal($('#transcript-meta').textContent, '');
+
+  const found = page({ conversationId: 'dm-worker', sessionId: '22222222-2222-4333-8444-555555555555' });
+  window.fetch = async () => ({ ok: true, status: 200, json: async () => found });
+  click('#transcript-reload');
+  await settle();
+  assert.equal($('#transcript-error').hidden, true);
+  assert.match($('#transcript-meta').textContent, /session 22222222/);
+
+  window.fetch = async () => ({ ok: false, status: 404, json: async () => ({ error: 'The file is gone' }) });
+  click('#transcript-reload');
+  await settle();
+  assert.match($('#transcript-error').textContent, /The file is gone/);
+  assert.equal($('#transcript-meta').textContent, '', 'a failed reload clears the line too');
+});
+
 test('the viewer lays out tool calls as text, keeps the raw input, and loads a cut input in full', async (t) => {
   const { window, click, transcriptRequests, settle } = await transcriptFixture(t);
   const $$ = (selector) => [...window.document.querySelectorAll(selector)];

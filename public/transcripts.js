@@ -210,6 +210,15 @@ export function createTranscripts({ document, node, request, getState, markdown,
     return section;
   }
 
+  // Nothing of one session may stay on screen beside another one or beside an error.
+  function clearSession() {
+    $('transcript-meta').textContent = '';
+    $('transcript-note').textContent = '';
+    $('transcript-note').hidden = true;
+    $('transcript-earlier').hidden = true;
+    $('transcript-turns').replaceChildren();
+  }
+
   async function loadTranscript({ earlier = false } = {}) {
     const loading = transcript;
     showError('transcript-error', '');
@@ -240,12 +249,7 @@ export function createTranscripts({ document, node, request, getState, markdown,
           newest.getBoundingClientRect().top - $('transcript-turns').getBoundingClientRect().top;
     } catch (error) {
       if (transcript !== loading) return;
-      if (!earlier) {
-        $('transcript-turns').replaceChildren();
-        $('transcript-note').textContent = '';
-        $('transcript-note').hidden = true;
-        $('transcript-earlier').hidden = true;
-      }
+      if (!earlier) clearSession();
       showError('transcript-error', `Could not load the transcript: ${error.message}`);
     } finally {
       $('transcript-earlier').disabled = false;
@@ -259,11 +263,7 @@ export function createTranscripts({ document, node, request, getState, markdown,
     const conversationId = conversations.includes(agent.conversationId) ? agent.conversationId : conversations[0];
     transcript = { agentId, conversationId, start: 0 };
     $('transcript-title').textContent = `Transcript of ${agentId}`;
-    $('transcript-meta').textContent = '';
-    $('transcript-note').textContent = '';
-    $('transcript-note').hidden = true;
-    $('transcript-earlier').hidden = true;
-    $('transcript-turns').replaceChildren();
+    clearSession();
     $('transcript-conversation').replaceChildren(
       ...conversations.map((id) => {
         const conversation = state.conversations.find((item) => item.id === id);
@@ -278,14 +278,15 @@ export function createTranscripts({ document, node, request, getState, markdown,
   }
 
   $('close-transcript').addEventListener('click', () => $('transcript-dialog').close());
+  // The browser sends this event some time after the dialog closed; by then another transcript can be open in it.
   $('transcript-dialog').addEventListener('close', () => {
-    transcript = null;
+    if (!$('transcript-dialog').open) transcript = null;
   });
   $('transcript-reload').addEventListener('click', () => loadTranscript());
   $('transcript-earlier').addEventListener('click', () => loadTranscript({ earlier: true }));
   $('transcript-conversation').addEventListener('change', (event) => {
     transcript = { ...transcript, conversationId: event.target.value, start: 0 };
-    $('transcript-turns').replaceChildren();
+    clearSession();
     void loadTranscript();
   });
 
